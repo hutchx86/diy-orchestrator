@@ -23,7 +23,8 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		writeUnauthorized(w)
 		return
 	}
-	project, key, err := s.cfg.Store.Authenticate(token, s.now(), apikey.ScopeReport)
+	now := s.now().UTC()
+	project, key, err := s.cfg.Store.Authenticate(token, now, apikey.ScopeReport)
 	if err != nil {
 		id, _, _ := apikey.Parse(token)
 		s.cfg.Store.Audit("report_unauthorized", map[string]any{
@@ -32,6 +33,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		writeUnauthorized(w)
 		return
 	}
+	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
 	if !s.limiter.allow(key.ID) {
 		s.cfg.Store.Audit("report_rate_limited", map[string]any{
 			"remote": remoteHost(r), "project_id": project.ID, "key_id": key.ID,
@@ -66,7 +68,6 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := s.now().UTC()
 	if d.CollectedAt.IsZero() {
 		d.CollectedAt = now
 	}

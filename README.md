@@ -91,6 +91,8 @@ report is written to an audit log without the key itself.
 - **Stale-safe view**: the last good report survives a failed or stopped
   project; the card shows the age instead of disappearing.
 - **Light and dark**: a persisted per-user toggle, dark by default.
+- **Auto-renewing keys**: a key within 30 days of expiry is extended on use;
+  no re-enrollment while the project reports or polls commands.
 - **Grouped projects**: enrolled sites are grouped by kind, so the suite stays
   readable as it grows.
 - **JSON admin API**: create projects, list them, add, rotate and revoke keys.
@@ -220,6 +222,7 @@ The systemd unit is in `packaging/systemd/`. It reads
 | `-stale-after` | `5m` | Age after which a report is stale |
 | `-report-rate` | `60` | Reports per minute per key |
 | `-key-ttl` | `2160h` | Default API key lifetime |
+| `-key-renew-window` | `720h` | Extend a key when it is within this window before expiry. Must be shorter than `-key-ttl` |
 | `-tls-cert`, `-tls-key` | empty | Serve TLS directly |
 | `-behind-tls-proxy` | false | TLS is terminated by a trusted proxy |
 | `-allow-plaintext` | false | Explicitly allow plaintext on a non-loopback address |
@@ -286,6 +289,8 @@ redaction and destructive confirmation.
   agent advertises, with a confirmation for destructive ones.
 - Commands and their history are in memory only. A restart drops the queue.
 - No write path beyond the catalogued control actions.
+- Keys renew in place while active. They do not rotate automatically; use the
+  rotate action when you want a new secret.
 
 <details>
 <summary>Troubleshooting</summary>

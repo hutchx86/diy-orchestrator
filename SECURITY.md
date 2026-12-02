@@ -52,6 +52,18 @@ If a control key leaks, see below. If a malicious admin queues a command, the
 audit log records the action, project, command ID and requester, but not the
 parameters.
 
+## Key renewal
+
+Report and control keys renew their expiry automatically while they are in use.
+When a key is within the renewal window (30 days by default), an authenticated
+request extends it to now + the key TTL (90 days by default). The key value does
+not change, and the agent does nothing. A key that is unused for the full TTL
+expires.
+
+This keeps active projects enrolled without re-enrollment. It also means an
+active leaked key does not age out; revoke it. `key_renewed` events are written
+to the audit log with the old and new expiry dates.
+
 ## If a report key leaks
 
 1. Revoke the key in `/projects` or `POST .../keys/{keyID}/revoke`.

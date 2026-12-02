@@ -16,7 +16,7 @@ import (
 
 func testServer(t *testing.T, perMinute int, now time.Time) (*Server, *store.Store) {
 	t.Helper()
-	st, err := store.Open(t.TempDir(), bytes.Repeat([]byte{6}, 32), store.Options{KeyTTL: 24 * time.Hour})
+	st, err := store.Open(t.TempDir(), bytes.Repeat([]byte{6}, 32), store.Options{KeyTTL: 24 * time.Hour, KeyRenewWindow: 8 * time.Hour})
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -294,7 +294,7 @@ func TestProjectsGroupedByKind(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"<h3>diy-sdwan</h3>", "<h3>diy-key</h3>", "<h3>diy-port</h3>", "<h3>Unassigned</h3>"} {
+	for _, want := range []string{"<h3>diy-sdwan</h3>", "<h3>diy-key</h3>", "<h3>diy-port</h3>", "<h3>Unassigned</h3>", "auto-renews"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing group %q", want)
 		}

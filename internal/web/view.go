@@ -185,6 +185,7 @@ type keyRow struct {
 	LastUsed string
 	Status   string
 	Active   bool
+	Renewal  string
 }
 
 type createdData struct {
@@ -204,6 +205,7 @@ func (s *Server) projectsData(w http.ResponseWriter, r *http.Request, projects [
 	alerts := 0
 	rows := make([]projectRow, 0, len(projects))
 	now := s.now()
+	window := s.cfg.Store.KeyRenewWindow()
 	for _, p := range projects {
 		row := projectRow{ID: p.ID, Name: p.Name, Kind: p.Kind, LastReport: "never"}
 		if p.Kind == "" && p.Report != nil {
@@ -246,6 +248,14 @@ func (s *Server) projectsData(w http.ResponseWriter, r *http.Request, projects [
 			if k.RevokedAt != nil {
 				kr.Status = "revoked"
 				kr.Active = false
+			}
+			if k.ExpiresAt != nil && k.RevokedAt == nil && now.Before(*k.ExpiresAt) {
+				renewAfter := k.ExpiresAt.Add(-window)
+				if now.Before(renewAfter) {
+					kr.Renewal = "auto-renews " + renewAfter.Format("2006-01-02")
+				} else {
+					kr.Renewal = "renews on next use"
+				}
 			}
 			row.Keys = append(row.Keys, kr)
 		}

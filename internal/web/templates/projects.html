@@ -27,6 +27,7 @@
 
       <section class="panel">
         <h2>Enrolled projects</h2>
+        <p class="hint">Keys renew automatically while the project reports or polls commands. A key only expires after a long period of inactivity.</p>
         {{if .Groups}}
           {{range .Groups}}
           <div class="project-group">
@@ -46,6 +47,7 @@
                       <code>{{.ID}}</code>
                       <span class="status {{if eq .Status "active"}}ok{{else}}bad{{end}}">{{.Status}}</span>
                       <span class="muted">expires {{.Expires}}</span>
+                      {{if .Renewal}}<span class="muted">{{.Renewal}}</span>{{end}}
                       {{if .Active}}
                       <form method="post" action="/projects/{{$project.ID}}/keys/{{.ID}}/revoke">
                         <input type="hidden" name="csrf" value="{{$.CSRF}}">

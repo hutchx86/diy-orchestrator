@@ -26,7 +26,8 @@ func (s *Server) handleCommandNext(w http.ResponseWriter, r *http.Request) {
 		writeUnauthorized(w)
 		return
 	}
-	project, _, err := s.cfg.Store.Authenticate(token, s.now(), apikey.ScopeControl)
+	now := s.now()
+	project, key, err := s.cfg.Store.Authenticate(token, now, apikey.ScopeControl)
 	if err != nil {
 		id, _, _ := apikey.Parse(token)
 		s.cfg.Store.Audit("command_unauthorized", map[string]any{
@@ -35,6 +36,7 @@ func (s *Server) handleCommandNext(w http.ResponseWriter, r *http.Request) {
 		writeUnauthorized(w)
 		return
 	}
+	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
 	cmd, ok := s.cfg.Control.Next(project.ID)
 	if !ok {
 		w.WriteHeader(http.StatusNoContent)
@@ -55,11 +57,13 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		writeUnauthorized(w)
 		return
 	}
-	project, _, err := s.cfg.Store.Authenticate(token, s.now(), apikey.ScopeControl)
+	now := s.now()
+	project, key, err := s.cfg.Store.Authenticate(token, now, apikey.ScopeControl)
 	if err != nil {
 		writeUnauthorized(w)
 		return
 	}
+	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
 	var req commandResultRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())

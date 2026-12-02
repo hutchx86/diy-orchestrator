@@ -42,6 +42,7 @@ func run() error {
 		staleAfter     = flag.Duration("stale-after", 5*time.Minute, "age after which a report is stale")
 		reportRate     = flag.Int("report-rate", 60, "reports per minute per key")
 		keyTTL         = flag.Duration("key-ttl", 90*24*time.Hour, "default API key lifetime")
+		keyRenewWindow = flag.Duration("key-renew-window", 30*24*time.Hour, "renew a key's expiry when it is within this window before expiry")
 		tlsCert        = flag.String("tls-cert", "", "TLS certificate path")
 		tlsKey         = flag.String("tls-key", "", "TLS key path")
 		behindTLSProxy = flag.Bool("behind-tls-proxy", false, "TLS is terminated by a trusted reverse proxy")
@@ -92,7 +93,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(stateDir, pepper, store.Options{KeyTTL: *keyTTL})
+	st, err := store.Open(stateDir, pepper, store.Options{KeyTTL: *keyTTL, KeyRenewWindow: *keyRenewWindow})
 	if err != nil {
 		return err
 	}

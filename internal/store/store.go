@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,10 +19,11 @@ import (
 )
 
 const (
-	projectsSchema = "diy.orchestrator.projects/v1"
-	defaultTTL     = 90 * 24 * time.Hour
-	defaultMaxKeys = 5
-	defaultHistory = 40
+	projectsSchema     = "diy.orchestrator.projects/v1"
+	defaultTTL         = 90 * 24 * time.Hour
+	defaultRenewWindow = 30 * 24 * time.Hour
+	defaultMaxKeys     = 5
+	defaultHistory     = 40
 )
 
 var (
@@ -32,11 +34,12 @@ var (
 	ErrInvalid      = errors.New("store: invalid input")
 )
 
-// Options controls key lifetime and retained history.
+// Options controls key lifetime, renewal and retained history.
 type Options struct {
-	KeyTTL        time.Duration
-	MaxActiveKeys int
-	MaxHistory    int
+	KeyTTL         time.Duration
+	KeyRenewWindow time.Duration
+	MaxActiveKeys  int
+	MaxHistory     int
 }
 
 // Project is the persisted enrollment record.
@@ -91,6 +94,12 @@ func Open(dir string, pepper []byte, opts Options) (*Store, error) {
 	}
 	if opts.KeyTTL <= 0 {
 		opts.KeyTTL = defaultTTL
+	}
+	if opts.KeyRenewWindow <= 0 {
+		opts.KeyRenewWindow = defaultRenewWindow
+	}
+	if opts.KeyRenewWindow >= opts.KeyTTL {
+		return nil, fmt.Errorf("store: key renewal window (%s) must be shorter than the key TTL (%s)", opts.KeyRenewWindow, opts.KeyTTL)
 	}
 	if opts.MaxActiveKeys <= 0 {
 		opts.MaxActiveKeys = defaultMaxKeys
@@ -433,6 +442,48 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 
 // Audit records a security event. Callers pass identifiers, never secrets.
 func (s *Store) Audit(event string, fields map[string]any) { s.audit.Log(event, fields) }
+
+// KeyRenewWindow is the window before expiry in which a key is extended.
+func (s *Store) KeyRenewWindow() time.Duration { return s.opts.KeyRenewWindow }
+
+// MaybeRenewExpiry extends a key's expiry when it is within the renewal
+// window. The key value does not change. It returns the current expiry and
+// whether it changed.
+func (s *Store) MaybeRenewExpiry(projectID, keyID string, now time.Time) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	proj, ok := s.projects[projectID]
+	if !ok {
+		return time.Time{}, false
+	}
+	key := findKey(proj, keyID)
+	if key == nil || key.RevokedAt != nil || key.ExpiresAt == nil {
+		return time.Time{}, false
+	}
+	if now.Add(s.opts.KeyRenewWindow).Before(*key.ExpiresAt) {
+		return *key.ExpiresAt, false
+	}
+	if now.After(*key.ExpiresAt) {
+		return *key.ExpiresAt, false
+	}
+	newExpiry := now.Add(s.opts.KeyTTL)
+	if !newExpiry.After(*key.ExpiresAt) {
+		return *key.ExpiresAt, false
+	}
+	old := *key.ExpiresAt
+	key.ExpiresAt = &newExpiry
+	if err := s.saveLocked(); err != nil {
+		key.ExpiresAt = &old
+		log.Printf("store: persist key renewal: %v", err)
+		return old, false
+	}
+	s.audit.Log("key_renewed", map[string]any{
+		"project_id": projectID, "key_id": keyID,
+		"old_expires_at": old, "new_expires_at": newExpiry,
+	})
+	return newExpiry, true
+}
 
 // Snapshot returns a sorted, safe copy for rendering.
 func (s *Store) Snapshot() []ProjectView {

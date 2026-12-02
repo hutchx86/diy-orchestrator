@@ -17,7 +17,7 @@ var testPepper = bytes.Repeat([]byte{5}, 32)
 func openTest(t *testing.T, ttl time.Duration) (*Store, string) {
 	t.Helper()
 	dir := t.TempDir()
-	s, err := Open(dir, testPepper, Options{KeyTTL: ttl})
+	s, err := Open(dir, testPepper, Options{KeyTTL: ttl, KeyRenewWindow: ttl / 3})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestCreateAuthenticateReportReload(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := Open(dir, testPepper, Options{KeyTTL: time.Hour})
+	reopened, err := Open(dir, testPepper, Options{KeyTTL: time.Hour, KeyRenewWindow: time.Hour / 3})
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -203,6 +203,44 @@ func TestInvalidName(t *testing.T) {
 	}
 	if _, _, err := s.CreateProject(strings.Repeat("a", 65), "diy-key", 0); err == nil {
 		t.Fatal("overlong name was accepted")
+	}
+}
+
+func TestMaybeRenewExpiry(t *testing.T) {
+	s, dir := openTest(t, 90*24*time.Hour)
+	project, token, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := s.Authenticate(token, time.Now(), apikey.ScopeReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := key.CreatedAt
+
+	notDue := created.Add(10 * 24 * time.Hour)
+	if expiry, renewed := s.MaybeRenewExpiry(project.ID, key.ID, notDue); renewed || !expiry.Equal(*key.ExpiresAt) {
+		t.Fatalf("early renewal: renewed=%v expiry=%v", renewed, expiry)
+	}
+
+	due := created.Add(70 * 24 * time.Hour)
+	expiry, renewed := s.MaybeRenewExpiry(project.ID, key.ID, due)
+	if !renewed {
+		t.Fatal("key did not renew inside the window")
+	}
+	want := due.Add(90 * 24 * time.Hour)
+	if !expiry.Equal(want) {
+		t.Fatalf("expiry = %v, want %v", expiry, want)
+	}
+	if _, _, err := s.Authenticate(token, due.Add(24*time.Hour), apikey.ScopeReport); err != nil {
+		t.Fatalf("renewed key failed: %v", err)
+	}
+	audit, err := os.ReadFile(filepath.Join(dir, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(audit), "key_renewed") {
+		t.Fatal("audit log has no key_renewed event")
 	}
 }
 

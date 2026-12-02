@@ -366,17 +366,26 @@ limit is a provisioning problem and should be handled by revoking the keys.
 1. **Issue.** Create a project or add a key. Copy the key once, into the
    project's secret store. Never into a repository, a world-readable file, or a
    command line that lands in shell history.
-2. **Use.** The project posts reports. `last_used_at` and the audit log record
-   use; the key itself never appears.
-3. **Rotate.** Every 90 days, or on suspicion. `rotate` revokes the old key and
-   returns the replacement. Deploy the new key, confirm reports, then let the
-   old one stay revoked.
-4. **Revoke.** On decommission or compromise, revoke the key. It stops working
+2. **Use.** The project posts reports or polls commands. `last_used_at` and the
+   audit log record use; the key itself never appears.
+3. **Renew.** While a key is in use, the orchestrator extends its expiry
+   automatically. On any authenticated request, if the key is within
+   `-key-renew-window` (default 30 days) of expiry, its expiry moves to now +
+   `-key-ttl` (default 90 days). The key value does not change and the agent
+   does nothing. A key that is unused for the full TTL expires.
+4. **Rotate.** Optional. `rotate` revokes the old key and returns a replacement.
+   Use it when you want a new secret, or on suspicion. Deploy the new key,
+   confirm reports, then let the old one stay revoked.
+5. **Revoke.** On decommission or compromise, revoke the key. It stops working
    on the next request. Reports already stored remain until the project is
    removed from the store.
 
 Key expiry is enforced at authentication. An expired key returns `401`; the
-project page shows the expiry date and `expired` status.
+project page shows the expiry date, `auto-renews` or `renews on next use`, and
+`expired` status.
+
+Renewal is sliding expiry, not secret rotation. A leaked key that stays active
+does not age out; revoke it. Use `rotate` when you want a new secret.
 
 ## Automatic provisioning
 

@@ -66,6 +66,9 @@ Do not weaken these without an explicit maintainer decision:
   provide at-least-once delivery; the agent deduplicates by command ID.
 - State files are `0600` in a `0700` directory, written atomically.
 - The audit log never contains a token or a digest.
+- Keys renew their expiry in place when they are within the renewal window. The
+  renewal path must not change the key value or scopes. Record `key_renewed` in
+  the audit log.
 
 ## Contract discipline
 
