@@ -2,8 +2,13 @@
 /diyorchestrator
 *.test
 
-# local target documents and tokens, never commit
-/targets.json
-/targets.*.json
-.env
+# runtime state and secrets, never commit
+/state/
+orchestrator.env
 *.env
+*.key
+pepper
+session.key
+projects.json
+audit.jsonl
+/reports/

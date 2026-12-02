@@ -1,22 +1,29 @@
-// Command diyorchestrator polls the diy-* device daemons over the uniform
-// read-only info API and serves the Fleet view.
+// Command diyorchestrator issues report keys, accepts monitoring reports over
+// the push API, and serves the Fleet view.
 package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
-	"github.com/hutchx86/diy-orchestrator/internal/config"
-	"github.com/hutchx86/diy-orchestrator/internal/mock"
-	"github.com/hutchx86/diy-orchestrator/internal/poll"
+	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/demo"
+	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
+	"github.com/hutchx86/diy-orchestrator/internal/store"
 	"github.com/hutchx86/diy-orchestrator/internal/web"
 )
 
@@ -28,88 +35,260 @@ func main() {
 
 func run() error {
 	var (
-		configPath = flag.String("config", "/etc/diy-orchestrator/targets.json", "path to the target document")
-		listen     = flag.String("listen", "127.0.0.1:8095", "web listen address")
-		pollEvery  = flag.Duration("poll", 0, "poll interval override (0 uses the config value)")
-		mockMode   = flag.Bool("mock", false, "serve synthetic devices for UI development, no network")
+		stateDirFlag   = flag.String("state-dir", "", "state directory (default: $XDG_STATE_HOME/diy-orchestrator)")
+		listen         = flag.String("listen", "127.0.0.1:8095", "HTTP listen address")
+		publicURL      = flag.String("public-url", "", "external base URL used in issued endpoints")
+		staleAfter     = flag.Duration("stale-after", 5*time.Minute, "age after which a report is stale")
+		reportRate     = flag.Int("report-rate", 60, "reports per minute per key")
+		keyTTL         = flag.Duration("key-ttl", 90*24*time.Hour, "default API key lifetime")
+		tlsCert        = flag.String("tls-cert", "", "TLS certificate path")
+		tlsKey         = flag.String("tls-key", "", "TLS key path")
+		behindTLSProxy = flag.Bool("behind-tls-proxy", false, "TLS is terminated by a trusted reverse proxy")
+		allowPlaintext = flag.Bool("allow-plaintext", false, "allow plaintext HTTP on a non-loopback address")
+		devNoAuth      = flag.Bool("dev-insecure-no-auth", false, "disable admin authentication, loopback only")
+		mockMode       = flag.Bool("mock", false, "seed synthetic projects in a temporary state directory")
+		oidcIssuer     = flag.String("oidc-issuer", "", "Authentik issuer URL")
+		oidcClientID   = flag.String("oidc-client-id", "", "Authentik client ID")
+		oidcSecret     = flag.String("oidc-client-secret", "", "Authentik client secret (or DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET)")
+		oidcRedirect   = flag.String("oidc-redirect-url", "", "OIDC callback URL")
 	)
 	flag.Parse()
 
-	cfg, err := loadConfig(*configPath, *mockMode)
-	if err != nil {
-		return err
+	if *publicURL == "" {
+		*publicURL = os.Getenv("DIY_ORCHESTRATOR_PUBLIC_URL")
 	}
-	if *pollEvery > 0 {
-		cfg.PollIntervalSeconds = int((*pollEvery) / time.Second)
+	if *oidcIssuer == "" {
+		*oidcIssuer = os.Getenv("DIY_ORCHESTRATOR_OIDC_ISSUER")
 	}
-	interval := cfg.Interval()
+	if *oidcClientID == "" {
+		*oidcClientID = os.Getenv("DIY_ORCHESTRATOR_OIDC_CLIENT_ID")
+	}
+	if *oidcRedirect == "" {
+		*oidcRedirect = os.Getenv("DIY_ORCHESTRATOR_OIDC_REDIRECT_URL")
+	}
 
-	var src poll.Source = poll.HTTPSource{Timeout: 10 * time.Second}
+	stateDir := *stateDirFlag
+	if stateDir == "" {
+		stateDir = defaultStateDir()
+	}
 	if *mockMode {
-		src = &mock.Source{}
-	}
-
-	p := poll.New(cfg, src)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	if *mockMode {
-		for i := 0; i < poll.MaxHistory; i++ {
-			p.PollOnce(ctx)
+		*devNoAuth = true
+		if *stateDirFlag == "" {
+			dir, err := os.MkdirTemp("", "diy-orchestrator-mock-*")
+			if err != nil {
+				return fmt.Errorf("mock state dir: %w", err)
+			}
+			stateDir = dir
 		}
 	}
 
-	srv, err := web.New(p, interval)
-	if err != nil {
+	if err := validatePosture(*listen, *devNoAuth, *oidcIssuer, *tlsCert, *tlsKey,
+		*behindTLSProxy, *allowPlaintext, *publicURL); err != nil {
 		return err
 	}
 
-	go p.Run(ctx, interval)
+	pepper, err := apikey.LoadOrCreatePepper(filepath.Join(stateDir, "pepper"))
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(stateDir, pepper, store.Options{KeyTTL: *keyTTL})
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	if *mockMode {
+		if err := demo.Seed(st); err != nil {
+			return err
+		}
+		log.Printf("diy-orchestrator: mock mode, seeded state in %s", stateDir)
+	}
+
+	cookieSecure := *tlsCert != "" || *behindTLSProxy
+
+	var provider *oidcauth.Authenticator
+	if *oidcIssuer != "" {
+		secret := *oidcSecret
+		if secret == "" {
+			secret = os.Getenv("DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET")
+		}
+		if secret == "" {
+			return errors.New("OIDC client secret is missing; set -oidc-client-secret or DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET")
+		}
+		if *oidcClientID == "" || *oidcRedirect == "" {
+			return errors.New("OIDC requires -oidc-client-id and -oidc-redirect-url")
+		}
+		sessionKey, err := loadOrCreateSecret(filepath.Join(stateDir, "session.key"), "DIY_ORCHESTRATOR_SESSION_KEY")
+		if err != nil {
+			return err
+		}
+		provider, err = oidcauth.New(context.Background(), oidcauth.Config{
+			IssuerURL:    *oidcIssuer,
+			ClientID:     *oidcClientID,
+			ClientSecret: secret,
+			RedirectURL:  *oidcRedirect,
+			SessionKey:   sessionKey,
+			CookieSecure: cookieSecure,
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	srv, err := web.New(web.Config{
+		Store:            st,
+		PublicURL:        *publicURL,
+		StaleAfter:       *staleAfter,
+		ReportsPerMinute: *reportRate,
+		OIDC:             provider,
+		DevNoAuth:        *devNoAuth,
+		CookieSecure:     cookieSecure,
+		BehindTLSProxy:   *behindTLSProxy,
+	})
+	if err != nil {
+		return err
+	}
 
 	httpSrv := &http.Server{
 		Addr:              *listen,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = httpSrv.Shutdown(shutdownCtx)
+		_ = httpSrv.Shutdown(shutdown)
 	}()
 
-	log.Printf("diy-orchestrator: %d targets, polling %s, listening on %s", len(cfg.Targets), interval, *listen)
+	authMode := "oidc"
+	if *devNoAuth {
+		authMode = "dev-no-auth"
+	}
+	log.Printf("diy-orchestrator: state=%s listen=%s auth=%s rate=%d/min", stateDir, *listen, authMode, *reportRate)
+	if *devNoAuth {
+		log.Printf("warning: admin authentication is disabled; this is loopback-only test mode")
+	}
+	if *allowPlaintext {
+		log.Printf("warning: plaintext HTTP is explicitly allowed on %s", *listen)
+	}
+
+	if *tlsCert != "" {
+		if err := httpSrv.ListenAndServeTLS(*tlsCert, *tlsKey); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	}
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
 }
 
-func loadConfig(path string, mockMode bool) (*config.Config, error) {
-	if mockMode {
-		return &config.Config{
-			Schema:              config.SchemaV1,
-			PollIntervalSeconds: 15,
-			Targets: []config.Target{
-				{Name: "demo-hub", Kind: "diy-sdwan", URL: "http://mock.invalid/sdwan"},
-				{Name: "demo-key", Kind: "diy-key", URL: "http://mock.invalid/key"},
-				{Name: "demo-port", Kind: "diy-port", URL: "http://mock.invalid/port"},
-			},
-		}, nil
+func validatePosture(listen string, devNoAuth bool, oidcIssuer, tlsCert, tlsKey string,
+	behindTLSProxy, allowPlaintext bool, publicURL string) error {
+	if (tlsCert == "") != (tlsKey == "") {
+		return errors.New("both -tls-cert and -tls-key are required, or neither")
+	}
+	loopback := isLoopback(listen)
+	if devNoAuth && !loopback {
+		return errors.New("-dev-insecure-no-auth is only allowed on a loopback listen address")
+	}
+	if !loopback {
+		if tlsCert == "" && !behindTLSProxy && !allowPlaintext {
+			return errors.New("non-loopback listen requires TLS, -behind-tls-proxy, or explicit -allow-plaintext")
+		}
+		if publicURL == "" {
+			return errors.New("non-loopback listen requires -public-url so issued endpoints are correct")
+		}
+		if oidcIssuer == "" && !devNoAuth {
+			return errors.New("non-loopback listen requires OIDC, not dev auth")
+		}
+	}
+	if oidcIssuer == "" && !devNoAuth {
+		return errors.New("admin UI needs OIDC or explicit -dev-insecure-no-auth (loopback only)")
+	}
+	return nil
+}
+
+func isLoopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func defaultStateDir() string {
+	if v := os.Getenv("XDG_STATE_HOME"); v != "" {
+		return filepath.Join(v, "diy-orchestrator")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ".diy-orchestrator"
+	}
+	return filepath.Join(home, ".local", "state", "diy-orchestrator")
+}
+
+func loadOrCreateSecret(path, envName string) ([]byte, error) {
+	if v := strings.TrimSpace(os.Getenv(envName)); v != "" {
+		return decodeSecret(v, envName)
+	}
+	if raw, err := os.ReadFile(path); err == nil {
+		return decodeSecret(strings.TrimSpace(string(raw)), path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 
-	cfg, err := config.Load(path)
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		return decodeSecret(strings.TrimSpace(string(raw)), path)
+	}
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range cfg.Targets {
-		if t.TokenEnv == "" {
-			log.Printf("warning: target %q has no token_env, requests will be unauthenticated", t.Name)
-			continue
-		}
-		if t.Token() == "" {
-			return nil, fmt.Errorf("target %q: token_env %q is not set", t.Name, t.TokenEnv)
-		}
+	if _, err := f.WriteString(hex.EncodeToString(b) + "\n"); err != nil {
+		f.Close()
+		return nil, err
 	}
-	return cfg, nil
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func decodeSecret(v, name string) ([]byte, error) {
+	if b, err := hex.DecodeString(v); err == nil && len(b) >= 32 {
+		return b, nil
+	}
+	if b, err := base64.RawStdEncoding.DecodeString(v); err == nil && len(b) >= 32 {
+		return b, nil
+	}
+	return nil, fmt.Errorf("%s must be at least 32 bytes, hex or base64 encoded", name)
 }

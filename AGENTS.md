@@ -1,9 +1,13 @@
 # AGENTS.md
 
-Guidance for coding agents working in this repository. Read `README.md` first
-for what the project is; this file covers how to change it.
+Guidance for coding agents working in this repository. Read `README.md` and
+`docs/api.md` first; this file covers how to change the code.
 
 ## Build and verify
+
+`go.mod` selects Go 1.25 or newer. The host may have an older system compiler,
+so the first command can download a toolchain. An offline cache may require
+`GOTOOLCHAIN=go1.26.11`.
 
     gofmt -l .            # must print nothing
     go vet ./...
@@ -13,22 +17,53 @@ for what the project is; this file covers how to change it.
 Run the real commands before claiming a change works, and report the exact
 command and result.
 
-A live smoke test that needs no device:
+Live smoke test, no device required:
 
     ./diyorchestrator -mock -listen 127.0.0.1:8095 &
     curl -fsS http://127.0.0.1:8095/healthz
+    curl -fsS http://127.0.0.1:8095/api/v1/fleet
 
 ## Layout
 
-- `cmd/diyorchestrator/`: flags, startup, mock target list.
-- `internal/info/`: the `diy.info/v1` types and validation. This is the shared
-  contract; other projects implement it.
-- `internal/config/`: target document, token lookup, pin validation.
-- `internal/poll/`: HTTP source, TLS pin, poll loop, in-memory history.
-- `internal/mock/`: synthetic devices for UI work. Never used in production.
-- `internal/web/`: templates, embedded CSS/JS, JSON snapshot.
-- `packaging/`: systemd unit, container files, example target document.
-- `docs/images/`: README screenshots.
+- `cmd/diyorchestrator/`: flags, posture checks, startup.
+- `internal/apikey/`: key format, generation, HMAC digest, constant-time verify.
+- `internal/store/`: project registry, key lifecycle, reports, atomic
+  persistence, audit.
+- `internal/web/`: ingest, admin API, pages, CSRF, rate limits, headers.
+- `internal/oidcauth/`: Authentik OIDC relying party.
+- `internal/websession/`: signed session cookie.
+- `internal/info/`: the `diy.info/v1` types and validation.
+- `internal/demo/`: synthetic projects for `-mock`.
+- `packaging/`: systemd unit, container files, example report and environment.
+- `docs/api.md`: the public contract. Keep it in step with the handlers.
+
+## Security invariants
+
+Do not weaken these without an explicit maintainer decision:
+
+- Report keys are 256-bit `crypto/rand` values. Only an HMAC-SHA256 digest is
+  stored. Compare in constant time.
+- The plaintext key is returned once and never logged, persisted, or echoed by
+  a later response.
+- Ingest errors are generic. A 401 must not reveal whether a key ID exists.
+- Every state-changing admin request is CSRF-checked. JSON requests use
+  `X-CSRF-Token`; HTML forms use the `csrf` field.
+- The OIDC session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` under TLS.
+  The CSRF cookie is `HttpOnly` and `SameSite=Strict`.
+- `-dev-insecure-no-auth` is loopback only. A non-loopback listen needs TLS, a
+  trusted proxy, `-public-url`, and OIDC.
+- Report bodies are capped at 256 KiB and rate-limited per key.
+- State files are `0600` in a `0700` directory, written atomically.
+- The audit log never contains a token or a digest.
+
+## Contract discipline
+
+- `diy.info/v1` is shared with the reporting daemons. Adding a field is
+  compatible. Removing or renaming a field, changing a unit's meaning, or
+  changing an endpoint needs a new schema value.
+- This service is a push receiver. Do not add a poller or a write path without
+  a new contract and a maintainer decision.
+- If `kind` is set on a project, reports of another kind are rejected.
 
 ## Code
 
@@ -37,26 +72,16 @@ A live smoke test that needs no device:
 - Comments explain why, not what. No commented-out code, banner art, or author
   tags.
 - Handle errors at boundaries and fail loudly. Never swallow an error or add a
-  silent fallback. Validate a target payload before caching it.
-- Prefer the standard library. Justify any new dependency.
+  silent fallback. Validate a report before storing it.
+- Prefer the standard library. `go-oidc` and `oauth2` are the only non-stdlib
+  runtime dependencies; justify anything new.
 - Add a regression test for every fix.
-
-## Contract discipline
-
-- `diy.info/v1` is shared with `diy-key`, `diy-port` and `diy-sdwan`. Adding a
-  field is compatible within v1. Removing or renaming a field, changing a unit's
-  meaning, or changing an endpoint needs a new schema value.
-- The UI must render an unknown kind from `metrics`, `states` and `entities`
-  alone. Never require a per-kind parser for the page to work.
-- The orchestrator is read-only. Do not add a write path without a new,
-  reviewed contract.
 
 ## Boundaries
 
-- Never commit a real target document, a bearer token, a private key or a
-  certificate.
-- The UI has no authentication in v1. Keep the default listen address on
-  loopback. Do not make a public bind the default.
+- Never commit a real report key, pepper, session key, client secret, state
+  file or audit log.
+- Do not make a public bind the default.
 - Do not push, force-push, or rewrite published history unless the maintainer
   asks.
 

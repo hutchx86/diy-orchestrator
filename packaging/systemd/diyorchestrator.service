@@ -1,16 +1,19 @@
 [Unit]
-Description=diy-orchestrator info plane
+Description=diy-orchestrator report API and fleet view
 Documentation=https://github.com/hutchx86/diy-orchestrator
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-# Create this user with: useradd --system --no-create-home --shell /usr/sbin/nologin diyorchestrator
+# useradd --system --no-create-home --shell /usr/sbin/nologin diyorchestrator
 User=diyorchestrator
 Group=diyorchestrator
+UMask=0077
+StateDirectory=diyorchestrator
+StateDirectoryMode=0700
 EnvironmentFile=-/etc/diy-orchestrator/env
-ExecStart=/usr/local/bin/diyorchestrator -config /etc/diy-orchestrator/targets.json -listen 127.0.0.1:8095
+ExecStart=/usr/local/bin/diyorchestrator -state-dir /var/lib/diyorchestrator -listen 127.0.0.1:8095 -behind-tls-proxy
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=true
@@ -19,8 +22,12 @@ ProtectSystem=strict
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectControlGroups=true
-RestrictAddressFamilies=AF_INET AF_INET6
+ProtectKernelModules=true
+MemoryDenyWriteExecute=true
 LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
 
 [Install]
 WantedBy=multi-user.target

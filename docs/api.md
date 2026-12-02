@@ -1,0 +1,458 @@
+# diy-orchestrator API v1
+
+The orchestrator is a push receiver. It issues a report key per project, the
+project posts a monitoring report to the orchestrator, and the orchestrator
+renders the last report. There is no device polling and no write path.
+
+Base URL: `https://orchestrator.example` (or the `-public-url` value). Every
+API path below is relative to it.
+
+## Authentication
+
+Two independent mechanisms:
+
+| Caller | Mechanism | Credential |
+| --- | --- | --- |
+| A project posting a report | Bearer token | A report key |
+| A human or admin tool | OIDC session, or dev mode on loopback | Authentik login or local dev |
+| A JSON admin client | OIDC session plus CSRF token | Session cookie and `X-CSRF-Token` |
+
+The report key is bound to one project. It is not a user credential and it
+cannot call the admin API.
+
+Send the key on every report:
+
+    Authorization: Bearer diyo_<key-id>_<secret>
+
+The scheme is case-insensitive. The token must not be placed in a query string,
+a URL, a log line or a referrer.
+
+Deployment values can come from flags or, when the flag is empty, from the
+environment: `DIY_ORCHESTRATOR_PUBLIC_URL`, `DIY_ORCHESTRATOR_OIDC_ISSUER`,
+`DIY_ORCHESTRATOR_OIDC_CLIENT_ID`, `DIY_ORCHESTRATOR_OIDC_REDIRECT_URL`,
+`DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET`, `DIY_ORCHESTRATOR_PEPPER`, and
+`DIY_ORCHESTRATOR_SESSION_KEY`.
+
+## Report key format
+
+    diyo_<16 hex chars>_<64 hex chars>
+
+- `diyo` identifies an orchestrator key.
+- The first 16 hex characters are the key ID. It is public and used for lookup.
+- The last 64 hex characters are 256 bits of `crypto/rand` output.
+
+Only an HMAC-SHA256 digest of the secret is stored, keyed by a server pepper.
+The plaintext key is returned once, when it is created. It cannot be recovered
+from the orchestrator. Compare is constant time.
+
+Keys carry the scope `report:write` and have an expiry. The default lifetime is
+90 days (`-key-ttl`); a creation request can shorten or lengthen it with
+`ttl_seconds`. A project may have at most five active keys.
+
+## Enrolling a project
+
+### In the UI
+
+1. Open `/projects`.
+2. Enter a project name and an optional kind.
+3. The next page shows the report endpoint and the API key once.
+4. Copy both into the project's secret store and restart the project.
+
+The key page is a one-time reference. Refreshing it, or opening the link again,
+shows an expired message instead of the key.
+
+### Over the admin API
+
+1. Fetch a CSRF token and its cookie:
+
+       curl -c cookies.txt https://orchestrator.example/csrf
+
+2. Create the project:
+
+       curl -b cookies.txt \
+         -H "X-CSRF-Token: <token>" \
+         -H "Content-Type: application/json" \
+         -d '{"name":"demo-key","kind":"diy-key","ttl_seconds":2592000}' \
+         https://orchestrator.example/api/v1/admin/projects
+
+Response `201`:
+
+    {
+      "project": {
+        "id": "prj_9f2c1a44b7d8e310",
+        "name": "demo-key",
+        "kind": "diy-key",
+        "created_at": "2026-12-02T16:14:03Z",
+        "keys": [
+          {
+            "id": "38e0fce522589a09",
+            "name": "default",
+            "scopes": ["report:write"],
+            "created_at": "2026-12-02T16:14:03Z",
+            "expires_at": "2027-03-02T16:14:03Z"
+          }
+        ],
+        "last_report_at": null
+      },
+      "endpoint": "https://orchestrator.example/api/v1/report",
+      "api_key": "diyo_<key-id>_<secret>",
+      "warning": "Store this key now. It is not shown again."
+    }
+
+The `api_key` is absent from every later response.
+
+If `kind` is set, every report for the project must use the same kind. If it is
+empty, the first report fixes the kind in the UI but the key is not kind-bound.
+
+## Reporting
+
+    POST /api/v1/report
+    Authorization: Bearer diyo_<id>_<secret>
+    Content-Type: application/json
+
+Rules:
+
+- `Content-Type` must be `application/json` (a charset parameter is accepted).
+- The body must contain exactly one JSON object and be at most 256 KiB.
+- The payload must validate against `diy.info/v1`.
+- `collected_at` is optional. If omitted, the orchestrator uses its own clock.
+  A timestamp more than five minutes in the future is rejected.
+- If the project has a kind, `kind` must match it.
+
+Response `202 Accepted`:
+
+    {
+      "accepted": true,
+      "project_id": "prj_9f2c1a44b7d8e310",
+      "received_at": "2026-12-02T16:15:10Z"
+    }
+
+A report replaces the previous report for the project. There is no history
+endpoint in v1; the orchestrator keeps a short in-memory numeric history for
+sparklines and drops it on restart.
+
+Status codes:
+
+| Code | Meaning |
+| --- | --- |
+| 202 | Accepted and stored |
+| 400 | Malformed JSON, invalid payload, or future `collected_at` |
+| 401 | Missing, unknown, expired or revoked key |
+| 409 | Report kind does not match the project kind |
+| 413 | Body over 256 KiB |
+| 415 | Wrong `Content-Type` |
+| 429 | Per-key rate limit exceeded |
+| 500 | Server-side storage failure |
+
+The 401 response is deliberately generic. It does not say whether the key ID
+exists, is revoked, or is expired.
+
+## The diy.info/v1 payload
+
+    {
+      "schema": "diy.info/v1",
+      "collected_at": "2026-12-02T16:15:10Z",
+      "kind": "diy-key",
+      "instance": {
+        "id": "hallway-key",
+        "name": "hallway-key",
+        "model": "UP-AI-KEY",
+        "version": "1.4.2",
+        "address": "192.0.2.41",
+        "uptime_seconds": 1036800,
+        "health": "ok",
+        "adopted": true
+      },
+      "metrics": [
+        {"key":"cpu.percent","label":"CPU","unit":"percent","value":12.4},
+        {"key":"npu.percent","label":"NPU","unit":"percent","value":31.0},
+        {"key":"temp.celsius","label":"Temp","unit":"celsius","value":47.5}
+      ],
+      "states": [
+        {"key":"adopted","label":"Adopted","value":true,"severity":"ok"},
+        {"key":"console","label":"Console","value":"console.example","severity":"ok"}
+      ],
+      "entities": [
+        {
+          "id":"queue.second_verifier",
+          "kind":"queue",
+          "name":"Second verifier",
+          "health":"ok",
+          "metrics":[
+            {"key":"queued","label":"Queued","unit":"count","value":0},
+            {"key":"running","label":"Running","unit":"count","value":1}
+          ],
+          "states":[]
+        }
+      ],
+      "links": {"ui": "/", "health": "/healthz"}
+    }
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `schema` | string | yes | Must be `diy.info/v1` |
+| `collected_at` | RFC 3339 | no | Defaults to receive time |
+| `kind` | string | yes | `diy-key`, `diy-port`, `diy-sdwan` or another label |
+| `instance.id` | string | yes | Stable id inside the project |
+| `instance.name` | string | no | Display name; falls back to the project name |
+| `instance.model` | string | no | Shown in the project view |
+| `instance.version` | string | no | Firmware or software version |
+| `instance.address` | string | no | Management address |
+| `instance.uptime_seconds` | integer | no | Seconds since start |
+| `instance.health` | string | yes | `ok`, `degraded`, `error`, `unknown` |
+| `instance.adopted` | boolean | no | Whether a console adopted the device |
+| `metrics[]` | array | no | Named readings |
+| `states[]` | array | no | Named facts with a severity |
+| `entities[]` | array | no | Sub-devices or work units |
+| `links` | object | no | Relative links for the UI |
+
+A metric:
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `key` | string | yes | Stable identifier, for example `cpu.percent` |
+| `label` | string | no | Display label; falls back to `key` |
+| `unit` | string | yes | See the units table |
+| `value` | number, string or boolean | yes | Numeric values feed sparklines |
+
+Units: `percent`, `bytes`, `bytes_per_second`, `seconds`, `celsius`, `count`,
+`hertz`, `ratio`, `text`. `ratio` is `0.0` to `1.0`. An unknown unit is
+rendered as text.
+
+A state:
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `key` | string | yes | Stable identifier |
+| `label` | string | no | Display label |
+| `value` | number, string or boolean | yes | Rendered as text |
+| `severity` | string | yes | `ok`, `warn`, `error`, `info` |
+
+An entity:
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | string | yes | Stable identifier |
+| `kind` | string | yes | `site`, `peer`, `camera`, `stream`, `queue`, `model`, ... |
+| `name` | string | no | Display name |
+| `health` | string | yes | `ok`, `degraded`, `error`, `unknown` |
+| `metrics[]` | array | no | Same metric shape |
+| `states[]` | array | no | Same state shape |
+
+Adding fields is compatible within v1. Removing or renaming a field, changing a
+unit's meaning, or changing an endpoint needs a new schema value. Clients and
+the orchestrator ignore unknown fields.
+
+## Admin API
+
+All admin endpoints require the OIDC session, or dev mode on loopback. All
+state-changing requests also require a CSRF token.
+
+### Get a CSRF token
+
+    GET /csrf
+
+Returns `{"token":"..."}` and sets `diyo_csrf`, an `HttpOnly`, `SameSite=Strict`
+cookie. Send the token back in `X-CSRF-Token` for JSON requests, or as the
+`csrf` form field for HTML forms. Tokens live for 12 hours.
+
+### List projects
+
+    GET /api/v1/admin/projects
+
+Returns `{"schema":"diy.orchestrator.projects/v1","projects":[...]}`. Keys are
+returned as metadata only; the secret is never present.
+
+### Create a project
+
+    POST /api/v1/admin/projects
+    Content-Type: application/json
+
+    {"name":"demo-key","kind":"diy-key","ttl_seconds":2592000}
+
+`name` is 1 to 64 characters, unique case-insensitively, and must not contain
+control characters. `kind` is optional and limited to `a-z`, `0-9`, `.` and `-`.
+`ttl_seconds` is optional; `0` uses the daemon default.
+
+Returns `201` with the project, the report endpoint and the one-time `api_key`.
+
+### Add a key
+
+    POST /api/v1/admin/projects/{id}/keys
+    Content-Type: application/json
+
+    {"name":"backup","ttl_seconds":2592000}
+
+Returns `201` with the project and the one-time `api_key`. At most five active
+keys per project.
+
+### Revoke a key
+
+    POST /api/v1/admin/projects/{id}/keys/{keyID}/revoke
+
+Returns `200` with `{"revoked":true}`. Revocation is immediate and idempotent.
+The key stays visible in the project view with status `revoked`.
+
+### Rotate a key
+
+    POST /api/v1/admin/projects/{id}/keys/{keyID}/rotate
+    Content-Type: application/json
+
+    {"ttl_seconds":2592000}
+
+Revokes the old key and issues a replacement with the same name and scopes in
+one write. Returns `201` with the one-time `api_key`. Use this for scheduled
+rotation; do not delete the old key and create an unrelated one.
+
+### Fleet snapshot
+
+    GET /api/v1/fleet
+
+Returns `{"schema":"diy.orchestrator.fleet/v1","generated_at":"...","projects":[...]}`,
+including each project's last report.
+
+### Health
+
+    GET /healthz
+
+Unauthenticated liveness probe. Returns `{"status":"ok"}`.
+
+## Errors
+
+Every JSON error has this shape:
+
+    {"error":{"code":"kind_mismatch","message":"report kind does not match the project kind"}}
+
+| `code` | HTTP | Meaning |
+| --- | --- | --- |
+| `unauthorized` | 401 | Missing or invalid report key |
+| `csrf_failed` | 403 | Missing or invalid CSRF token |
+| `not_found` | 404 | Project or key does not exist |
+| `invalid` | 400 | Invalid project name or kind |
+| `invalid_json` | 400 | Body is not one JSON object |
+| `invalid_report` | 400 | Payload failed `diy.info/v1` validation |
+| `kind_mismatch` | 409 | Report kind differs from the project kind |
+| `too_many_keys` | 409 | Five active keys already exist |
+| `payload_too_large` | 413 | Report over 256 KiB |
+| `unsupported_media_type` | 415 | Content-Type is not JSON |
+| `rate_limited` | 429 | Per-key report rate exceeded |
+| `auth_not_configured` | 503 | No OIDC and no dev mode |
+| `internal` | 500 | Server-side failure |
+
+## Rate limits
+
+The report endpoint allows 60 requests per minute per key by default
+(`-report-rate`), with a burst of `max(5, perMinute/6)`. The bucket refills
+continuously. A `429` includes `Retry-After: 1`.
+
+The rate limit is per key, not per IP. A client that rotates keys to evade the
+limit is a provisioning problem and should be handled by revoking the keys.
+
+## Key lifecycle
+
+1. **Issue.** Create a project or add a key. Copy the key once, into the
+   project's secret store. Never into a repository, a world-readable file, or a
+   command line that lands in shell history.
+2. **Use.** The project posts reports. `last_used_at` and the audit log record
+   use; the key itself never appears.
+3. **Rotate.** Every 90 days, or on suspicion. `rotate` revokes the old key and
+   returns the replacement. Deploy the new key, confirm reports, then let the
+   old one stay revoked.
+4. **Revoke.** On decommission or compromise, revoke the key. It stops working
+   on the next request. Reports already stored remain until the project is
+   removed from the store.
+
+Key expiry is enforced at authentication. An expired key returns `401`; the
+project page shows the expiry date and `expired` status.
+
+## Automatic provisioning
+
+When the orchestrator provisions a project itself, it must inject the same two
+values a human would copy:
+
+- the report endpoint: `https://orchestrator.example/api/v1/report`
+- a project-scoped report key
+
+The injection must use a secret channel: cloud-init `write_files` with mode
+`0600`, a systemd `LoadCredential`, an Ansible `no_log` task, or the platform's
+secret store. The key must not be baked into an image, a public repo, a
+world-readable environment file, or a command-line argument.
+
+The provisioning job should call `POST /api/v1/admin/projects`, keep the
+returned `api_key` only long enough to install it, and record the project ID.
+The key is scoped to `report:write`, bound to one project, and expires. The
+same OIDC/CSRF rules apply to the provisioning job as to a human admin.
+
+A future enrollment-token flow can remove the long-lived key from the image
+entirely: the provisioned project exchanges a short-lived one-time token for
+its report key on first boot. That is not implemented in v1; until then, the
+issued key is the credential.
+
+## Security model
+
+What the implementation does:
+
+- **256-bit keys** from `crypto/rand`; the secret is never stored, only an
+  HMAC-SHA256 digest keyed by a server pepper (`apikey.LoadOrCreatePepper`).
+- **Constant-time comparison** of the digest.
+- **One-time display** for issued keys. The plaintext key is not in the store,
+  the API responses, or the audit log.
+- **Scoped, expiring keys**: `report:write`, 90-day default, five active keys
+  maximum, immediate revocation and rotation.
+- **Generic 401**: no key-ID existence oracle.
+- **Per-key rate limiting** and a 256 KiB body cap.
+- **Strict payload validation** before storage.
+- **Project-kind binding**: a key for one kind cannot post another kind.
+- **TLS enforcement**: a non-loopback listen needs `-tls-cert`/`-tls-key`, a
+  trusted `-behind-tls-proxy`, or an explicit `-allow-plaintext`. Production
+  also needs `-public-url`.
+- **OIDC for humans**, with a signed session cookie (`HttpOnly`,
+  `SameSite=Lax`, `Secure` under TLS) and an ID-token verifier from
+  `go-oidc`. Authentik must have an explicit signing key selected.
+- **CSRF**: a double-submit token for every state-changing admin request.
+- **Security headers**: CSP without inline script, `nosniff`, `DENY` framing,
+  `no-referrer`, HSTS under TLS.
+- **Loopback-only dev mode**: `-dev-insecure-no-auth` refuses a non-loopback
+  listen.
+- **Audit log**: append-only JSON lines for project creation, key creation,
+  rotation, revocation, accepted reports, rejected auth and rate limits. No
+  tokens or hashes.
+- **File permissions**: state directory `0700`, `projects.json`, report files,
+  pepper and session key `0600`. Atomic writes with `fsync`.
+
+Out of scope for v1:
+
+- Multi-tenant isolation between projects. A key can only affect its own
+  project, but every project is visible to every admin.
+- Report history and long-term storage. Only the latest report and a short
+  numeric sparkline history are kept.
+- A write or command channel. The API is monitoring-only.
+- Key scopes beyond `report:write`.
+- Hardware-backed key storage. The pepper and session key are files.
+
+## Examples
+
+Create a project and capture the key:
+
+    export ORCH=https://orchestrator.example
+    TOKEN=$(curl -s -c cookies.txt "$ORCH/csrf" | jq -r .token)
+    curl -s -b cookies.txt -H "X-CSRF-Token: $TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"name":"demo-key","kind":"diy-key"}' \
+      "$ORCH/api/v1/admin/projects" > project.json
+    KEY=$(jq -r .api_key project.json)
+
+Post a report:
+
+    curl -s -o /dev/null -w '%{http_code}\n' \
+      -H "Authorization: Bearer $KEY" \
+      -H "Content-Type: application/json" \
+      --data @report.json \
+      "$ORCH/api/v1/report"
+
+Revoke:
+
+    PID=$(jq -r .project.id project.json)
+    KID=$(jq -r .project.keys[0].id project.json)
+    curl -s -b cookies.txt -H "X-CSRF-Token: $TOKEN" -X POST \
+      "$ORCH/api/v1/admin/projects/$PID/keys/$KID/revoke"

@@ -8,6 +8,7 @@ services:
     ports:
       - "127.0.0.1:8095:8095"
     volumes:
-      - ./targets.json:/etc/diy-orchestrator/targets.json:ro
+      # Bind mount so the state survives. Run: chown 65532:65532 ./state
+      - ./state:/var/lib/diy-orchestrator
     env_file:
       - ./orchestrator.env

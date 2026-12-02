@@ -1,22 +1,21 @@
-# diy-orchestrator: a read-only info plane for the diy-* device daemons
+# diy-orchestrator: report keys and a fleet view for the diy-* daemons
 
 <div align="center">
 
 <a href="LICENSE"><img src="https://img.shields.io/github/license/hutchx86/diy-orchestrator" alt="License"></a>
 <a href="../../actions/workflows/ci.yml"><img src="https://github.com/hutchx86/diy-orchestrator/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 
-**One Fleet view over the diy-key, diy-port and diy-sdwan daemons, using one
-read-only JSON contract instead of one console per project.**
+**A small Go service that issues a report key per project and renders the
+latest monitoring report pushed by each `diy-*` device.**
 
 <img src="docs/images/fleet-dark.png" width="720" alt="Fleet view in dark mode">
 
 </div>
 
 > [!WARNING]
-> This is an early info plane. It reads device state only and cannot change a
-> device. The web UI has no authentication in v1 and binds to `127.0.0.1` by
-> default. Do not expose it to a network you do not control, and keep tokens in
-> the environment, never in the target file.
+> This service issues credentials. Run it behind TLS or a trusted reverse
+> proxy, keep `-dev-insecure-no-auth` on loopback, and store issued keys in the
+> project's secret store, never in a repository or a world-readable file.
 
 > [!NOTE]
 > Not affiliated with Ubiquiti Inc. No vendor firmware or binaries are
@@ -30,130 +29,169 @@ go build ./...
 ./diyorchestrator -mock -listen 127.0.0.1:8095
 ```
 
-Open `http://127.0.0.1:8095/`. `-mock` serves three synthetic devices and makes
-no network calls. See [Install / Usage](#install--usage) for a real target list.
+Open `http://127.0.0.1:8095/`. `-mock` seeds three synthetic projects in a
+temporary state directory and disables admin auth on loopback only. For a real
+project, open `/projects`, create one, copy the endpoint and key, and post a
+report. The full contract is in [docs/api.md](docs/api.md).
 
 ## At a glance
 
 |  |  |
 | --- | --- |
-| **What** | Polls several `diy-*` device daemons and renders their health, metrics and entities in one Fleet view |
-| **Hardware** | Any Linux host for the orchestrator; the polled daemons run on their own boards |
-| **Interface** | Read-only HTTP JSON, `diy.info/v1`, plus a small JSON snapshot endpoint |
+| **What** | Issues per-project report keys and receives monitoring reports pushed by `diy-*` daemons |
+| **Hardware** | Any Linux host; the reporting devices run on their own boards |
+| **Interface** | HTTPS JSON. `POST /api/v1/report` for projects, a small admin API for humans, OIDC via Authentik |
 | **Language** | Go |
-| **Status** | First slice: poller, cache, Fleet UI, light/dark toggle. No sister daemon serves the API yet |
+| **Status** | First push-API slice. No reporting daemon implements the client side yet |
 | **License** | AGPL-3.0-or-later |
 
 ## How it works
 
-The orchestrator reads a target document, polls every target at
-`/api/v1/info`, validates the payload against `diy.info/v1`, and keeps the last
-good sample per target. A failed poll marks the card stale and keeps the old
-data, so one broken device does not blank the page. Numeric metrics are kept in
-a small in-memory ring for sparklines.
+The orchestrator is a push receiver, not a poller. An admin creates a project
+and the orchestrator returns two things: the report endpoint and a 256-bit
+report key. The key is shown once. The project posts a `diy.info/v1` report to
+`/api/v1/report` with that key. The orchestrator authenticates the key, binds
+the payload to the project, validates it, stores the latest report, and renders
+it in the Fleet view.
 
-The UI is server-rendered HTML with embedded CSS and JavaScript. The only
-client state is the light/dark preference in `localStorage`.
+A stale or missing report marks the card, but the last good report is kept. A
+revoked key stops working on the next request. Every key event and accepted
+report is written to an audit log without the key itself.
 
-<img src="docs/images/fleet-light.png" width="720" alt="Fleet view in light mode">
+<img src="docs/images/projects.png" width="720" alt="Projects page with the report endpoint and enrolled projects">
 
 | Component | Language | Role |
 | --- | --- | --- |
-| `diyorchestrator` | Go | Poller, cache, HTTP server, Fleet view |
-| `internal/info` | Go | The `diy.info/v1` types and validation |
-| `internal/poll` | Go | HTTP source, TLS pinning, poll loop, history |
-| `internal/web` | Go | Templates, static assets, JSON snapshot |
-| Target daemons | any | Serve `/api/v1/info` behind a bearer token |
+| `diyorchestrator` | Go | Ingest, key lifecycle, admin API, Fleet UI |
+| `internal/apikey` | Go | 256-bit key generation, HMAC digest, constant-time verify |
+| `internal/store` | Go | Project registry, reports, key rotation, audit, atomic persistence |
+| `internal/web` | Go | Ingest, admin API, pages, CSRF, rate limits, security headers |
+| `internal/oidcauth` | Go | OIDC relying party for Authentik |
+| Reporting daemons | any | Post `diy.info/v1` over HTTPS with their report key |
 
 ## Features
 
-- **Uniform schema**: one `diy.info/v1` envelope for every kind, with
-  `metrics`, `states` and `entities`. The UI renders an unknown kind from the
-  same fields.
-- **Fleet view**: one card per target with health, the first three metrics, a
-  sparkline from poll history, entity count and last-poll age.
-- **Stale-safe cache**: a failed poll keeps the last good payload and shows the
-  error instead of dropping the card.
+- **Per-project report keys**: 256 bits from `crypto/rand`, shown once, stored
+  only as an HMAC-SHA256 digest under a server pepper.
+- **Key lifecycle**: 90-day default expiry, five active keys per project,
+  immediate revocation, and one-write rotation.
+- **Push reports**: `POST /api/v1/report` with a bearer key and a strict
+  `diy.info/v1` payload.
+- **Kind binding**: a project created as `diy-key` cannot accept a
+  `diy-port` report.
+- **OIDC via Authentik**: human admin auth through a signed session cookie. Off
+  by default so local testing needs no IdP.
+- **CSRF protection**: a double-submit token on every state-changing admin
+  request.
+- **Abuse limits**: 256 KiB body cap, per-key token bucket, generic 401s.
+- **Audit log**: append-only JSON lines for project and key events, accepted
+  reports, rejected auth and rate limits.
+- **Stale-safe view**: the last good report survives a failed or stopped
+  project; the card shows the age instead of disappearing.
 - **Light and dark**: a persisted per-user toggle, dark by default.
-- **Pinned TLS**: optional SHA-256 leaf-certificate pin per target, for the
-  self-signed certificates the device daemons use.
-- **Bearer tokens**: one token per target, read from an environment variable.
-- **JSON snapshot**: `GET /api/v1/fleet` returns the cached fleet for scripts.
-- **No build step**: server-rendered templates with embedded assets.
+- **JSON admin API**: create projects, list them, add, rotate and revoke keys.
 
 ## Requirements
 
-- Go 1.24 or newer to build.
-- For a real deployment, each target daemon must implement `diy.info/v1`. None
-  of the integrated daemons does yet; see
-  [Roadmap / known limitations](#roadmap--known-limitations).
-- One bearer token per target, exported in the environment of the orchestrator.
-- Optional: a TLS certificate pin for each target.
+- Go 1.25 or newer to build. `go.mod` selects a newer toolchain when the host
+  compiler is older.
+- For OIDC: an Authentik application with an explicit signing key selected.
+  Leaving the signing key blank can produce tokens the verifier rejects.
+- TLS, or a TLS-terminating reverse proxy, for anything that is not loopback.
+- A writable state directory for the registry, reports, pepper, session key and
+  audit log.
 
 ## Repository layout
 
 ```
-cmd/diyorchestrator/   entry point, flags, mock target list
-internal/info/         diy.info/v1 types and validation
-internal/config/       target document, token lookup, pin validation
-internal/poll/         HTTP source, TLS pin, poller, history
-internal/mock/         synthetic devices for UI work
-internal/web/          templates, static assets, JSON snapshot
-packaging/             systemd unit, container, example target document
+cmd/diyorchestrator/   entry point, flags, posture checks
+internal/apikey/       key generation, HMAC digest, constant-time verify
+internal/store/        projects, keys, reports, persistence, audit
+internal/web/          ingest, admin API, pages, CSRF, rate limits, headers
+internal/oidcauth/     Authentik OIDC relying party
+internal/websession/   signed session cookie
+internal/info/         the diy.info/v1 types and validation
+internal/demo/         synthetic projects for -mock
+packaging/             systemd unit, container, example report/environment
+docs/api.md            full API reference
 docs/images/           README screenshots
-.github/workflows/     CI (gofmt, vet, test, build)
+.github/workflows/     CI
 ```
 
 ## Install / Usage
 
-Build and run against real targets:
+Build and install:
 
 ```
 go build -o diyorchestrator ./cmd/diyorchestrator
 install -m 0755 diyorchestrator /usr/local/bin/diyorchestrator
-install -d -m 0750 /etc/diy-orchestrator
-install -m 0640 packaging/targets.example.json /etc/diy-orchestrator/targets.json
+install -d -m 0700 /var/lib/diy-orchestrator
 ```
 
-Set the token for each target and start the daemon:
+Run on loopback with local dev auth:
 
 ```
-export DIY_KEY_DEMO_01_TOKEN='...'
-diyorchestrator -config /etc/diy-orchestrator/targets.json -listen 127.0.0.1:8095
+diyorchestrator \
+  -state-dir /var/lib/diy-orchestrator \
+  -listen 127.0.0.1:8095 \
+  -dev-insecure-no-auth
 ```
 
-The systemd unit and container files are under `packaging/`. The unit reads
-`/etc/diy-orchestrator/env` for tokens, so they do not appear in the unit file.
+Create a project in the UI, then copy the report endpoint and key. A project
+reports with:
+
+```
+curl -s -o /dev/null -w '%{http_code}\n' \
+  -H "Authorization: Bearer diyo_..." \
+  -H "Content-Type: application/json" \
+  --data @report.json \
+  https://orchestrator.example/api/v1/report
+```
+
+The payload and the admin flow are documented in [docs/api.md](docs/api.md).
+
+The systemd unit is in `packaging/systemd/`. It reads
+`/etc/diy-orchestrator/env` for secrets so they do not appear in the unit file.
 
 ## Configuration
 
-`targets.json`:
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `-state-dir` | `$XDG_STATE_HOME/diy-orchestrator` | Registry, reports, pepper, session key, audit |
+| `-listen` | `127.0.0.1:8095` | HTTP listen address |
+| `-public-url` | empty | External base URL used in issued endpoints |
+| `-stale-after` | `5m` | Age after which a report is stale |
+| `-report-rate` | `60` | Reports per minute per key |
+| `-key-ttl` | `2160h` | Default API key lifetime |
+| `-tls-cert`, `-tls-key` | empty | Serve TLS directly |
+| `-behind-tls-proxy` | false | TLS is terminated by a trusted proxy |
+| `-allow-plaintext` | false | Explicitly allow plaintext on a non-loopback address |
+| `-dev-insecure-no-auth` | false | Disable admin auth, loopback only |
+| `-oidc-issuer` | empty | Authentik issuer URL |
+| `-oidc-client-id` | empty | Authentik client ID |
+| `-oidc-client-secret` | empty | Authentik client secret, or the environment variable |
+| `-oidc-redirect-url` | empty | OIDC callback URL |
+| `-mock` | false | Seed synthetic projects in a temporary state directory |
 
-```json
-{
-  "schema": "diy.orchestrator.targets/v1",
-  "poll_interval_seconds": 15,
-  "targets": [
-    {
-      "name": "demo-key",
-      "kind": "diy-key",
-      "url": "https://192.0.2.41:8080",
-      "token_env": "DIY_KEY_DEMO_01_TOKEN",
-      "ca_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    }
-  ]
-}
-```
+Environment variables:
 
-- `name` is the host or target identifier and must be unique. It is shown as
-  the card sub-line.
-- `kind` is `diy-key`, `diy-port` or `diy-sdwan`. Other values are allowed and
-  render with a neutral badge.
-- `url` is the base URL. The poller appends `/api/v1/info`.
-- `token_env` names the environment variable holding the bearer token. If it is
-  empty the request is unauthenticated and the daemon logs a warning.
-- `ca_sha256` is optional. When set, the leaf certificate must match the pin;
-  the chain is not otherwise verified.
+| Variable | Use |
+| --- | --- |
+| `DIY_ORCHESTRATOR_PUBLIC_URL` | External base URL, same as `-public-url` |
+| `DIY_ORCHESTRATOR_OIDC_ISSUER` | Authentik issuer URL |
+| `DIY_ORCHESTRATOR_OIDC_CLIENT_ID` | Authentik client ID |
+| `DIY_ORCHESTRATOR_OIDC_REDIRECT_URL` | OIDC callback URL |
+| `DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET` | Authentik client secret |
+| `DIY_ORCHESTRATOR_PEPPER` | HMAC pepper, 32+ bytes hex or base64. Losing it invalidates every key |
+| `DIY_ORCHESTRATOR_SESSION_KEY` | Session cookie signing key, 32+ bytes hex or base64 |
+
+State files, all `0600` inside a `0700` directory:
+
+- `projects.json`: project registry and key digests.
+- `reports/<project-id>.json`: the latest report.
+- `pepper`: the HMAC pepper.
+- `session.key`: the session signing key.
+- `audit.jsonl`: append-only security events.
 
 ## Verification
 
@@ -164,44 +202,47 @@ go test ./...
 go build ./...
 ```
 
-A live smoke test without any device:
+A live smoke test without a device:
 
 ```
 ./diyorchestrator -mock -listen 127.0.0.1:8095 &
 curl -fsS http://127.0.0.1:8095/healthz
-curl -fsS http://127.0.0.1:8095/api/v1/fleet | head
+curl -fsS http://127.0.0.1:8095/api/v1/fleet
 ```
+
+The test suite covers key generation and tampering, expiry, revocation,
+rotation, store persistence and reload, report validation, the 202/400/401/409/
+413/415/429 paths, CSRF rejection, the one-time key page, and session signing.
 
 ## Roadmap / known limitations
 
-- `diy-key`, `diy-port` and `diy-sdwan` do not serve `/api/v1/info` yet. The
-  per-project change is written up in the project's `implementation.md`, not in
-  this repository.
-- History is in memory only and is lost on restart. It holds 40 samples per
-  target.
-- The web UI has no authentication in v1. It binds to loopback by default. Put
-  an authenticating proxy in front before listening on a network.
-- No write path. Actuation is a later contract.
-- The JSON snapshot is a local convenience, not a stable public API.
+- No reporting daemon implements the client side yet. The per-project change is
+  tracked in the parent workspace, not in this repository.
+- Only the latest report is stored. History is a short in-memory numeric series
+  for sparklines and is lost on restart.
+- No multi-tenant admin roles. Every authenticated admin sees every project.
+- No automatic provisioning yet. The design and the secret-injection rules are
+  in [docs/api.md](docs/api.md#automatic-provisioning).
+- No write path. The API is monitoring only.
 
 <details>
 <summary>Troubleshooting</summary>
 
-**Cards say "No data" or "error".** The poll failed. Check the daemon log for
-the target name, the HTTP status and the token variable. A target that has never
-answered has no last-good payload to keep.
+**A project shows 401.** The key is missing, wrong, expired or revoked. Check
+the project page for the key status and expiry, then rotate or issue a new key.
 
-**401 from a target.** The bearer token is missing or wrong. Confirm
-`token_env` names an exported variable in the orchestrator's environment, not
-just your shell.
+**A project shows 403 on an admin call.** The CSRF token is missing or stale.
+Fetch `/csrf` again and send its value in `X-CSRF-Token` with the same cookie.
 
-**Certificate pin mismatch.** The target's leaf certificate changed. Read the
-new SHA-256 fingerprint from the daemon's certificate and update `ca_sha256`.
-Do not remove the pin unless you are switching to a publicly trusted
-certificate.
+**The daemon refuses to start.** A non-loopback listen needs TLS, a trusted
+proxy, or an explicit `-allow-plaintext`, plus `-public-url` and OIDC. Dev mode
+is loopback only.
 
-**Address already in use.** Another instance is bound to the listen address.
-Use `-listen 127.0.0.1:8096` for a second run.
+**Issued endpoints show the wrong host.** Set `-public-url` to the external
+base URL. Without it the endpoint is derived from the request Host header.
+
+**Every key stopped working after a restart.** The pepper changed. Keep
+`pepper` stable, or set `DIY_ORCHESTRATOR_PEPPER` to a stable value.
 
 </details>
 

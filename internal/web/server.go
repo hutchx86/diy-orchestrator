@@ -1,453 +1,322 @@
-// Package web serves the Fleet view and a small JSON snapshot of the poller.
+// Package web serves the ingest API, the admin API and the Fleet UI.
 package web
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html/template"
 	"io/fs"
-	"math"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/hutchx86/diy-orchestrator/internal/info"
-	"github.com/hutchx86/diy-orchestrator/internal/poll"
+	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
+	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
 //go:embed templates/*.html static/*
 var content embed.FS
 
-// Server renders the info plane.
+const csrfCookie = "diyo_csrf"
+const csrfHeader = "X-CSRF-Token"
+
+// Config wires the server.
+type Config struct {
+	Store            *store.Store
+	PublicURL        string
+	StaleAfter       time.Duration
+	ReportsPerMinute int
+	OIDC             *oidcauth.Authenticator
+	DevNoAuth        bool
+	CookieSecure     bool
+	BehindTLSProxy   bool
+	Now              func() time.Time
+}
+
+// Server owns the HTTP surface.
 type Server struct {
-	poller   *poll.Poller
-	tmpl     *template.Template
-	static   http.Handler
-	now      func() time.Time
-	interval time.Duration
+	cfg     Config
+	tmpl    *template.Template
+	static  http.Handler
+	limiter *limiter
+	oneTime *oneTime
+	now     func() time.Time
 }
 
 // New parses the embedded assets.
-func New(p *poll.Poller, interval time.Duration) (*Server, error) {
-	tmpl, err := template.New("fleet").Funcs(template.FuncMap{}).ParseFS(content, "templates/*.html")
+func New(cfg Config) (*Server, error) {
+	if cfg.Store == nil {
+		return nil, fmt.Errorf("web: store is required")
+	}
+	if cfg.StaleAfter <= 0 {
+		cfg.StaleAfter = 5 * time.Minute
+	}
+	if cfg.ReportsPerMinute <= 0 {
+		cfg.ReportsPerMinute = 60
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	tmpl, err := template.ParseFS(content, "templates/*.html")
 	if err != nil {
-		return nil, fmt.Errorf("parse templates: %w", err)
+		return nil, fmt.Errorf("web: parse templates: %w", err)
 	}
 	staticFS, err := fs.Sub(content, "static")
 	if err != nil {
-		return nil, fmt.Errorf("static fs: %w", err)
+		return nil, fmt.Errorf("web: static fs: %w", err)
 	}
 	return &Server{
-		poller:   p,
-		tmpl:     tmpl,
-		static:   http.FileServer(http.FS(staticFS)),
-		now:      time.Now,
-		interval: interval,
+		cfg:     cfg,
+		tmpl:    tmpl,
+		static:  http.FileServer(http.FS(staticFS)),
+		limiter: newLimiter(cfg.ReportsPerMinute, cfg.Now),
+		oneTime: newOneTime(),
+		now:     cfg.Now,
 	}, nil
 }
 
-// Handler returns the HTTP routes.
+// Handler returns the route table.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", s.handleFleet)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
-	mux.HandleFunc("GET /api/v1/fleet", s.handleFleetJSON)
+	mux.HandleFunc("POST /api/v1/report", s.handleReport)
+
+	if s.cfg.OIDC != nil {
+		mux.HandleFunc("GET /auth/login", s.cfg.OIDC.LoginHandler)
+		mux.HandleFunc("GET /auth/callback", s.cfg.OIDC.CallbackHandler)
+		mux.HandleFunc("GET /auth/logout", s.cfg.OIDC.LogoutHandler)
+	}
+
 	mux.Handle("GET /static/", http.StripPrefix("/static/", s.static))
-	return mux
+
+	mux.Handle("GET /", s.admin(http.HandlerFunc(s.handleFleet)))
+	mux.Handle("GET /projects", s.admin(http.HandlerFunc(s.handleProjects)))
+	mux.Handle("POST /projects", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateProjectForm))))
+	mux.Handle("POST /projects/{id}/keys", s.admin(s.csrfHTML(http.HandlerFunc(s.handleAddKeyForm))))
+	mux.Handle("POST /projects/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRevokeKeyForm))))
+	mux.Handle("GET /projects/created/{token}", s.admin(http.HandlerFunc(s.handleCreated)))
+	mux.Handle("GET /csrf", s.admin(http.HandlerFunc(s.handleCSRF)))
+
+	mux.Handle("GET /api/v1/fleet", s.adminAPI(http.HandlerFunc(s.handleFleetJSON)))
+	mux.Handle("GET /api/v1/admin/projects", s.adminAPI(http.HandlerFunc(s.handleListProjects)))
+	mux.Handle("POST /api/v1/admin/projects", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleCreateProject))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/keys", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleAddKey))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/revoke", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleRevokeKey))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/rotate", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleRotateKey))))
+
+	return s.securityHeaders(mux)
+}
+
+func (s *Server) admin(h http.Handler) http.Handler {
+	if s.cfg.OIDC != nil {
+		return s.cfg.OIDC.Middleware(h)
+	}
+	if s.cfg.DevNoAuth {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "admin authentication is not configured", http.StatusServiceUnavailable)
+	})
+}
+
+func (s *Server) adminAPI(h http.Handler) http.Handler {
+	if s.cfg.OIDC != nil {
+		return s.cfg.OIDC.APIMiddleware(h)
+	}
+	if s.cfg.DevNoAuth {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSONError(w, http.StatusServiceUnavailable, "auth_not_configured", "admin authentication is not configured")
+	})
+}
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+		h.Set("Content-Security-Policy",
+			"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "+
+				"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		if s.cfg.CookieSecure {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
 }
 
-func (s *Server) handleFleet(w http.ResponseWriter, _ *http.Request) {
-	entries := s.poller.Snapshot()
-	now := s.now()
-
-	data := pageData{
-		Now:          now,
-		PollInterval: shortDuration(s.interval),
-		DevicesCount: len(entries),
-		Devices:      make([]deviceView, 0, len(entries)),
-	}
-	for _, e := range entries {
-		v := buildView(e, now)
-		if v.Health == "ok" && !v.Stale {
-			data.HealthyCount++
+func (s *Server) csrfHTML(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.checkCSRF(r, true) {
+			http.Error(w, "invalid CSRF token", http.StatusForbidden)
+			return
 		}
-		if v.Health != "ok" || v.Stale {
-			data.DegradedCount++
-		}
-		if v.Stale || v.Health == "error" || v.Alert {
-			data.AlertCount++
-		}
-		data.Devices = append(data.Devices, v)
-	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "fleet", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+		next.ServeHTTP(w, r)
+	})
 }
 
-type pageData struct {
-	Now           time.Time
-	PollInterval  string
-	DevicesCount  int
-	HealthyCount  int
-	DegradedCount int
-	AlertCount    int
-	Devices       []deviceView
+func (s *Server) csrfJSON(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.checkCSRF(r, false) {
+			writeJSONError(w, http.StatusForbidden, "csrf_failed", "missing or invalid CSRF token")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
-type deviceView struct {
-	TargetName  string
-	Kind        string
-	KindClass   string
-	KindLabel   string
-	Name        string
-	Address     string
-	Health      string
-	HealthClass string
-	HealthLabel string
-	Metrics     []metricView
-	States      []stateView
-	EntityCount int
-	Footer      string
-	SparkLine   string
-	SparkArea   string
-	Stale       bool
-	Error       string
-	LastPoll    string
-	Alert       bool
+func (s *Server) checkCSRF(r *http.Request, allowForm bool) bool {
+	c, err := r.Cookie(csrfCookie)
+	if err != nil || len(c.Value) < 32 {
+		return false
+	}
+	got := r.Header.Get(csrfHeader)
+	if got == "" && allowForm {
+		got = r.PostFormValue("csrf")
+	}
+	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(got)) == 1
 }
 
-type metricView struct {
-	Label string
-	Value string
+func (s *Server) csrfToken(w http.ResponseWriter, r *http.Request) string {
+	if c, err := r.Cookie(csrfCookie); err == nil && len(c.Value) >= 32 {
+		return c.Value
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	token := base64.RawURLEncoding.EncodeToString(b)
+	http.SetCookie(w, &http.Cookie{
+		Name:     csrfCookie,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   s.cfg.CookieSecure,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   12 * 3600,
+	})
+	return token
 }
 
-type stateView struct {
-	Label    string
-	Value    string
-	Severity string
+func (s *Server) handleCSRF(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"token": s.csrfToken(w, r)})
 }
 
-func buildView(e poll.Entry, now time.Time) deviceView {
-	v := deviceView{
-		TargetName:  e.Target.Name,
-		Kind:        e.Target.Kind,
-		KindClass:   kindClass(e.Target.Kind),
-		KindLabel:   e.Target.Kind,
-		Health:      "error",
-		HealthClass: "bad",
-		HealthLabel: "No data",
-		Stale:       e.Err != nil,
-	}
-	if e.Err != nil {
-		v.Error = e.Err.Error()
-	}
-	if !e.HasInfo {
-		v.Name = e.Target.Name
-		v.Footer = "never polled"
-		return v
-	}
-
-	d := e.Info
-	v.Name = d.Instance.Name
-	if v.Name == "" {
-		v.Name = e.Target.Name
-	}
-	v.Address = d.Instance.Address
-	v.Health = d.Instance.Health
-	v.HealthClass = healthClass(d.Instance.Health)
-	v.HealthLabel = healthLabel(d.Instance.Health)
-
-	for _, m := range d.Metrics {
-		if len(v.Metrics) == 3 {
-			break
+func (s *Server) reportEndpoint(r *http.Request) string {
+	base := s.cfg.PublicURL
+	if base == "" {
+		scheme := "http"
+		if r.TLS != nil || s.cfg.BehindTLSProxy {
+			scheme = "https"
 		}
-		v.Metrics = append(v.Metrics, metricView{
-			Label: metricLabel(m),
-			Value: formatMetric(m),
-		})
+		base = scheme + "://" + r.Host
 	}
-	for _, st := range d.States {
-		v.States = append(v.States, stateView{
-			Label:    st.Label,
-			Value:    formatState(st.Value),
-			Severity: st.Severity,
-		})
-		if st.Severity == "warn" || st.Severity == "error" {
-			v.Alert = true
-		}
-	}
-	for _, ent := range d.Entities {
-		if ent.Health == "error" {
-			v.Alert = true
-		}
-		for _, st := range ent.States {
-			if st.Severity == "warn" || st.Severity == "error" {
-				v.Alert = true
-			}
-		}
-	}
-	v.EntityCount = len(d.Entities)
-	v.Stale = e.Err != nil
-	v.LastPoll = ago(e.FetchedAt, now)
-	if v.Stale {
-		v.Footer = fmt.Sprintf("stale, last good %s ago", v.LastPoll)
-	} else {
-		v.Footer = fmt.Sprintf("%d entities, polled %s ago", v.EntityCount, v.LastPoll)
-	}
-	points := history(e.History, primaryKey(d.Kind))
-	v.SparkLine, v.SparkArea = spark(points)
-	return v
+	return strings.TrimRight(base, "/") + "/api/v1/report"
 }
 
-func (s *Server) handleFleetJSON(w http.ResponseWriter, _ *http.Request) {
-	entries := s.poller.Snapshot()
-	resp := fleetResponse{
-		Schema:      "diy.orchestrator.fleet/v1",
-		GeneratedAt: s.now().UTC(),
-		Devices:     make([]fleetDevice, 0, len(entries)),
+func (s *Server) newBase(w http.ResponseWriter, r *http.Request, title, subtitle, active string) baseData {
+	b := baseData{
+		Title:    title,
+		Subtitle: subtitle,
+		Active:   active,
+		CSRF:     s.csrfToken(w, r),
+		Now:      s.now(),
+		DevMode:  s.cfg.DevNoAuth,
 	}
-	for _, e := range entries {
-		fd := fleetDevice{
-			Target: e.Target.Name,
-			Kind:   e.Target.Kind,
-			Stale:  e.Err != nil,
+	if s.cfg.OIDC != nil {
+		if sess, ok := oidcauth.SessionFromContext(r.Context()); ok {
+			b.SessionEmail = sess.Email
 		}
-		if e.Err != nil {
-			fd.Error = e.Err.Error()
-		}
-		if !e.FetchedAt.IsZero() {
-			fd.LastPoll = e.FetchedAt.UTC()
-		}
-		if e.HasInfo {
-			d := e.Info
-			fd.Info = &d
-		}
-		resp.Devices = append(resp.Devices, fd)
 	}
+	return b
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(resp)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
 }
 
-type fleetResponse struct {
-	Schema      string        `json:"schema"`
-	GeneratedAt time.Time     `json:"generated_at"`
-	Devices     []fleetDevice `json:"devices"`
+func writeJSONError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{
+		"error": map[string]string{"code": code, "message": message},
+	})
 }
 
-type fleetDevice struct {
-	Target   string           `json:"target"`
-	Kind     string           `json:"kind"`
-	Stale    bool             `json:"stale"`
-	Error    string           `json:"error,omitempty"`
-	LastPoll time.Time        `json:"last_poll,omitempty"`
-	Info     *info.DeviceInfo `json:"info,omitempty"`
+// baseData is shared by every page.
+type baseData struct {
+	Title        string
+	Subtitle     string
+	Active       string
+	CSRF         string
+	DevicesCount int
+	AlertCount   int
+	SessionEmail string
+	DevMode      bool
+	Now          time.Time
 }
 
-func kindClass(kind string) string {
-	switch kind {
-	case "diy-sdwan":
-		return "k-sdwan"
-	case "diy-key":
-		return "k-key"
-	case "diy-port":
-		return "k-port"
+type oneTime struct {
+	mu    sync.Mutex
+	items map[string]oneTimeItem
+}
+
+type oneTimeItem struct {
+	Action      string
+	ProjectName string
+	Kind        string
+	Endpoint    string
+	APIKey      string
+	Expires     time.Time
+}
+
+func newOneTime() *oneTime {
+	return &oneTime{items: make(map[string]oneTimeItem)}
+}
+
+func (o *oneTime) stash(item oneTimeItem) (string, error) {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
 	}
-	return "k-other"
-}
-
-func healthClass(h string) string {
-	switch h {
-	case "ok":
-		return "ok"
-	case "degraded":
-		return "warn"
-	case "error":
-		return "bad"
+	token := base64.RawURLEncoding.EncodeToString(b)
+	item.Expires = time.Now().Add(5 * time.Minute)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for k, v := range o.items {
+		if time.Now().After(v.Expires) {
+			delete(o.items, k)
+		}
 	}
-	return "warn"
+	o.items[token] = item
+	return token, nil
 }
 
-func healthLabel(h string) string {
-	switch h {
-	case "ok":
-		return "Healthy"
-	case "degraded":
-		return "Degraded"
-	case "error":
-		return "Error"
-	}
-	return "Unknown"
-}
-
-func metricLabel(m info.Metric) string {
-	if m.Label != "" {
-		return m.Label
-	}
-	return m.Key
-}
-
-func formatMetric(m info.Metric) string {
-	f, ok := info.Number(m.Value)
+func (o *oneTime) take(token string) (oneTimeItem, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	item, ok := o.items[token]
 	if !ok {
-		return fmt.Sprint(m.Value)
+		return oneTimeItem{}, false
 	}
-	switch m.Unit {
-	case "percent":
-		return num(f) + "%"
-	case "bytes":
-		return humanBytes(f)
-	case "bytes_per_second":
-		return humanRate(f)
-	case "celsius":
-		return num(f) + " °C"
-	case "seconds":
-		return shortDuration(time.Duration(f * float64(time.Second)))
-	case "hertz":
-		return num(f) + " Hz"
-	case "ratio":
-		return fmt.Sprintf("%.0f%%", f*100)
-	case "count":
-		return fmt.Sprintf("%.0f", f)
+	delete(o.items, token)
+	if time.Now().After(item.Expires) {
+		return oneTimeItem{}, false
 	}
-	return num(f)
-}
-
-func formatState(v any) string {
-	switch x := v.(type) {
-	case bool:
-		if x {
-			return "yes"
-		}
-		return "no"
-	}
-	return fmt.Sprint(v)
-}
-
-func num(f float64) string {
-	a := math.Abs(f)
-	switch {
-	case a >= 100:
-		return fmt.Sprintf("%.0f", f)
-	case a >= 10:
-		return fmt.Sprintf("%.1f", f)
-	default:
-		return fmt.Sprintf("%.2f", f)
-	}
-}
-
-func humanBytes(f float64) string {
-	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
-	i := 0
-	for math.Abs(f) >= 1024 && i < len(units)-1 {
-		f /= 1024
-		i++
-	}
-	if i == 0 {
-		return fmt.Sprintf("%.0f %s", f, units[i])
-	}
-	return fmt.Sprintf("%.1f %s", f, units[i])
-}
-
-func humanRate(f float64) string {
-	units := []string{"B", "K", "M", "G", "T"}
-	i := 0
-	for math.Abs(f) >= 1000 && i < len(units)-1 {
-		f /= 1000
-		i++
-	}
-	if i == 0 {
-		return fmt.Sprintf("%.0f%s/s", f, units[i])
-	}
-	return fmt.Sprintf("%.1f%s/s", f, units[i])
-}
-
-func shortDuration(d time.Duration) string {
-	if d < 0 {
-		d = 0
-	}
-	switch {
-	case d >= 24*time.Hour:
-		return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
-	case d >= time.Hour:
-		return fmt.Sprintf("%dh", int(d/time.Hour))
-	case d >= time.Minute:
-		return fmt.Sprintf("%dm", int(d/time.Minute))
-	}
-	return fmt.Sprintf("%ds", int(d/time.Second))
-}
-
-func ago(t, now time.Time) string {
-	if t.IsZero() {
-		return "never"
-	}
-	return shortDuration(now.Sub(t))
-}
-
-func primaryKey(kind string) string {
-	switch kind {
-	case "diy-sdwan":
-		return "rx.bytes_per_second"
-	case "diy-key", "diy-port":
-		return "npu.percent"
-	}
-	return ""
-}
-
-func history(samples []map[string]float64, key string) []float64 {
-	if key == "" {
-		return nil
-	}
-	out := make([]float64, 0, len(samples))
-	for _, s := range samples {
-		if v, ok := s[key]; ok {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-func spark(points []float64) (string, string) {
-	const w, h, pad = 300.0, 42.0, 3.0
-	if len(points) == 0 {
-		return "", ""
-	}
-	if len(points) == 1 {
-		points = []float64{points[0], points[0]}
-	}
-	min, max := points[0], points[0]
-	for _, v := range points {
-		if v < min {
-			min = v
-		}
-		if v > max {
-			max = v
-		}
-	}
-	if max == min {
-		max = min + 1
-	}
-	x := func(i int) float64 {
-		return pad + float64(i)*(w-2*pad)/float64(len(points)-1)
-	}
-	y := func(v float64) float64 {
-		return h - pad - (v-min)/(max-min)*(h-2*pad)
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "M%.1f %.1f", x(0), y(points[0]))
-	for i := 1; i < len(points); i++ {
-		fmt.Fprintf(&b, "L%.1f %.1f", x(i), y(points[i]))
-	}
-	line := b.String()
-	area := fmt.Sprintf("%sL%.1f %.1fL%.1f %.1fZ", line, x(len(points)-1), h-pad, x(0), h-pad)
-	return line, area
+	return item, true
 }

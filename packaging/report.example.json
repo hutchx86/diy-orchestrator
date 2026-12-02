@@ -1,0 +1,36 @@
+{
+  "schema": "diy.info/v1",
+  "kind": "diy-key",
+  "instance": {
+    "id": "hallway-key",
+    "name": "hallway-key",
+    "model": "UP-AI-KEY",
+    "version": "1.4.2",
+    "address": "192.0.2.41",
+    "uptime_seconds": 1036800,
+    "health": "ok",
+    "adopted": true
+  },
+  "metrics": [
+    {"key": "cpu.percent", "label": "CPU", "unit": "percent", "value": 12.4},
+    {"key": "npu.percent", "label": "NPU", "unit": "percent", "value": 31.0},
+    {"key": "temp.celsius", "label": "Temp", "unit": "celsius", "value": 47.5}
+  ],
+  "states": [
+    {"key": "adopted", "label": "Adopted", "value": true, "severity": "ok"},
+    {"key": "console", "label": "Console", "value": "console.example", "severity": "ok"}
+  ],
+  "entities": [
+    {
+      "id": "queue.second_verifier",
+      "kind": "queue",
+      "name": "Second verifier",
+      "health": "ok",
+      "metrics": [
+        {"key": "queued", "label": "Queued", "unit": "count", "value": 0},
+        {"key": "running", "label": "Running", "unit": "count", "value": 1}
+      ],
+      "states": []
+    }
+  ]
+}

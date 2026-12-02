@@ -1,94 +1,332 @@
 package web
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/hutchx86/diy-orchestrator/internal/config"
-	"github.com/hutchx86/diy-orchestrator/internal/mock"
-	"github.com/hutchx86/diy-orchestrator/internal/poll"
+	"github.com/hutchx86/diy-orchestrator/internal/info"
+	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
-func testServer(t *testing.T) *Server {
+func testServer(t *testing.T, perMinute int, now time.Time) (*Server, *store.Store) {
 	t.Helper()
-	cfg := &config.Config{Targets: []config.Target{
-		{Name: "demo-hub", Kind: "diy-sdwan", URL: "http://mock.invalid/sdwan"},
-		{Name: "demo-key", Kind: "diy-key", URL: "http://mock.invalid/key"},
-	}}
-	p := poll.New(cfg, &mock.Source{})
-	p.PollOnce(context.Background())
-	s, err := New(p, 15*time.Second)
+	st, err := store.Open(t.TempDir(), bytes.Repeat([]byte{6}, 32), store.Options{KeyTTL: 24 * time.Hour})
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("store.Open: %v", err)
 	}
-	return s
+	srv, err := New(Config{
+		Store:            st,
+		DevNoAuth:        true,
+		StaleAfter:       time.Minute,
+		ReportsPerMinute: perMinute,
+		Now:              func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+	return srv, st
 }
 
-func get(t *testing.T, s *Server, path string) *httptest.ResponseRecorder {
+func project(t *testing.T, st *store.Store, name, kind string) (store.ProjectView, string) {
 	t.Helper()
+	p, token, err := st.CreateProject(name, kind, 0)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	return p, token
+}
+
+func reportBody(kind string, at time.Time) []byte {
+	d := info.DeviceInfo{
+		Schema:      info.SchemaV1,
+		CollectedAt: at,
+		Kind:        kind,
+		Instance: info.Instance{
+			ID:     "dev-1",
+			Name:   "dev-1",
+			Health: "ok",
+		},
+		Metrics: []info.Metric{
+			{Key: "cpu.percent", Label: "CPU", Unit: "percent", Value: 12.0},
+		},
+	}
+	b, _ := json.Marshal(d)
+	return b
+}
+
+func serve(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
 	rr := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+	h.ServeHTTP(rr, req)
 	return rr
 }
 
+func TestReportAccepted(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	_, token := project(t, st, "key-1", "diy-key")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/report", bytes.NewReader(reportBody("diy-key", now)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	if got := st.Snapshot(); len(got) != 1 || got[0].Report == nil {
+		t.Fatal("report was not stored")
+	}
+}
+
+func TestReportUnauthorized(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	_, token := project(t, st, "key-1", "diy-key")
+
+	for _, auth := range []string{"", "Bearer nope", "Bearer diyo_0000000000000000_" + strings.Repeat("0", 64)} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/report", bytes.NewReader(reportBody("diy-key", now)))
+		req.Header.Set("Content-Type", "application/json")
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		rr := serve(srv.Handler(), req)
+		if rr.Code != http.StatusUnauthorized {
+			t.Errorf("auth %q: status = %d", auth, rr.Code)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/report", bytes.NewReader(reportBody("diy-key", now)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusAccepted {
+		t.Fatalf("valid key: status = %d", rr.Code)
+	}
+}
+
+func TestReportRevoked(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, token := project(t, st, "key-1", "diy-key")
+	if err := st.RevokeKey(p.ID, p.Keys[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/report", bytes.NewReader(reportBody("diy-key", now)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d", rr.Code)
+	}
+}
+
+func TestReportKindMismatch(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	_, token := project(t, st, "key-1", "diy-key")
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/report", bytes.NewReader(reportBody("diy-port", now)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusConflict {
+		t.Fatalf("status = %d", rr.Code)
+	}
+}
+
+func TestReportInvalidSchema(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	_, token := project(t, st, "key-1", "diy-key")
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/report", strings.NewReader(`{"schema":"wrong"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", rr.Code)
+	}
+}
+
+func TestReportTooLarge(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	_, token := project(t, st, "key-1", "diy-key")
+	body := strings.NewReader(`{"schema":"diy.info/v1","kind":"diy-key","instance":{"id":"x","health":"ok"},"metrics":[],"states":[],"entities":[],"padding":"` +
+		strings.Repeat("a", maxReportBytes) + `"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/report", body)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d", rr.Code)
+	}
+}
+
+func TestReportContentType(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	_, token := project(t, st, "key-1", "diy-key")
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/report", bytes.NewReader(reportBody("diy-key", now)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("status = %d", rr.Code)
+	}
+}
+
+func TestReportRateLimit(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 1, now)
+	_, token := project(t, st, "key-1", "diy-key")
+
+	last := 0
+	for i := 0; i < 6; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/report", bytes.NewReader(reportBody("diy-key", now)))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		last = serve(srv.Handler(), req).Code
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("sixth status = %d, want 429", last)
+	}
+}
+
+func TestCSRFRequired(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/projects", strings.NewReader(`{"name":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusForbidden {
+		t.Fatalf("status = %d", rr.Code)
+	}
+}
+
+func TestAdminCreateAndList(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	h := srv.Handler()
+
+	csrf := serve(h, httptest.NewRequest(http.MethodGet, "/csrf", nil))
+	if csrf.Code != http.StatusOK {
+		t.Fatalf("csrf status = %d", csrf.Code)
+	}
+	var tokenResp struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(csrf.Body.Bytes(), &tokenResp); err != nil {
+		t.Fatalf("csrf decode: %v", err)
+	}
+	cookies := csrf.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("csrf cookie was not set")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/projects", strings.NewReader(`{"name":"created-key","kind":"diy-key"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", tokenResp.Token)
+	req.AddCookie(cookies[0])
+	rr := serve(h, req)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	var created struct {
+		APIKey string `json:"api_key"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil {
+		t.Fatalf("create decode: %v", err)
+	}
+	if !strings.HasPrefix(created.APIKey, "diyo_") {
+		t.Fatalf("api_key = %q", created.APIKey)
+	}
+
+	list := serve(h, httptest.NewRequest(http.MethodGet, "/api/v1/admin/projects", nil))
+	if list.Code != http.StatusOK {
+		t.Fatalf("list status = %d", list.Code)
+	}
+	if strings.Contains(list.Body.String(), created.APIKey) {
+		t.Fatal("list response leaked the plaintext key")
+	}
+}
+
 func TestFleetPage(t *testing.T) {
-	s := testServer(t)
-	rr := get(t, s, "/")
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, token := project(t, st, "key-1", "diy-key")
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, infoFrom(reportBody("diy-key", now)), now); err != nil {
+		t.Fatal(err)
+	}
+	_ = token
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"Fleet overview", "sdwan-hub", "hallway-key", "diy-sdwan", "diy-key"} {
+	for _, want := range []string{"Fleet overview", "key-1", "dev-1"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
 		}
 	}
 }
 
+func TestProjectsPage(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"Create project", "Report endpoint", "Enrolled projects"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+}
+
+func TestOneTimeKeyPage(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	h := srv.Handler()
+
+	csrf := serve(h, httptest.NewRequest(http.MethodGet, "/csrf", nil))
+	var tokenResp struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(csrf.Body.Bytes(), &tokenResp)
+	cookies := csrf.Result().Cookies()
+
+	form := url.Values{"name": {"form-key"}, "kind": {"diy-key"}, "csrf": {tokenResp.Token}}
+	req := httptest.NewRequest(http.MethodPost, "/projects", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookies[0])
+	rr := serve(h, req)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	location := rr.Header().Get("Location")
+	if !strings.HasPrefix(location, "/projects/created/") {
+		t.Fatalf("Location = %q", location)
+	}
+
+	created := serve(h, httptest.NewRequest(http.MethodGet, location, nil))
+	if created.Code != http.StatusOK || !strings.Contains(created.Body.String(), "diyo_") {
+		t.Fatalf("created page status = %d", created.Code)
+	}
+	again := serve(h, httptest.NewRequest(http.MethodGet, location, nil))
+	if !strings.Contains(again.Body.String(), "expired") {
+		t.Fatal("one-time key page was reusable")
+	}
+}
+
 func TestHealthz(t *testing.T) {
-	s := testServer(t)
-	rr := get(t, s, "/healthz")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d", rr.Code)
-	}
-	if got := strings.TrimSpace(rr.Body.String()); got != `{"status":"ok"}` {
-		t.Fatalf("body = %q", got)
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rr.Code != http.StatusOK || strings.TrimSpace(rr.Body.String()) != `{"status":"ok"}` {
+		t.Fatalf("status = %d body = %q", rr.Code, rr.Body.String())
 	}
 }
 
-func TestFleetJSON(t *testing.T) {
-	s := testServer(t)
-	rr := get(t, s, "/api/v1/fleet")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d", rr.Code)
-	}
-	var resp struct {
-		Schema  string            `json:"schema"`
-		Devices []json.RawMessage `json:"devices"`
-	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if resp.Schema != "diy.orchestrator.fleet/v1" {
-		t.Fatalf("schema = %q", resp.Schema)
-	}
-	if len(resp.Devices) != 2 {
-		t.Fatalf("devices = %d, want 2", len(resp.Devices))
-	}
-}
-
-func TestStaticAsset(t *testing.T) {
-	s := testServer(t)
-	rr := get(t, s, "/static/app.css")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d", rr.Code)
-	}
-	if !strings.Contains(rr.Body.String(), "--bg") {
-		t.Fatal("stylesheet does not look like app.css")
-	}
+func infoFrom(b []byte) info.DeviceInfo {
+	var d info.DeviceInfo
+	_ = json.Unmarshal(b, &d)
+	return d
 }

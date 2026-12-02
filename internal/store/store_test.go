@@ -1,0 +1,206 @@
+package store
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hutchx86/diy-orchestrator/internal/info"
+)
+
+var testPepper = bytes.Repeat([]byte{5}, 32)
+
+func openTest(t *testing.T, ttl time.Duration) (*Store, string) {
+	t.Helper()
+	dir := t.TempDir()
+	s, err := Open(dir, testPepper, Options{KeyTTL: ttl})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	return s, dir
+}
+
+func doc(kind string) info.DeviceInfo {
+	return info.DeviceInfo{
+		Schema: info.SchemaV1,
+		Kind:   kind,
+		Instance: info.Instance{
+			ID:     "dev-1",
+			Name:   "dev-1",
+			Health: "ok",
+		},
+		Metrics: []info.Metric{
+			{Key: "cpu.percent", Label: "CPU", Unit: "percent", Value: 12.0},
+		},
+	}
+}
+
+func TestCreateAuthenticateReportReload(t *testing.T) {
+	s, dir := openTest(t, time.Hour)
+	project, token, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	if len(project.Keys) != 1 || project.Keys[0].ID == "" {
+		t.Fatalf("keys = %+v", project.Keys)
+	}
+
+	now := time.Now()
+	view, key, err := s.Authenticate(token, now)
+	if err != nil {
+		t.Fatalf("Authenticate: %v", err)
+	}
+	if view.ID != project.ID || key.ID != project.Keys[0].ID {
+		t.Fatal("authenticated the wrong project or key")
+	}
+	if err := s.RecordReport(view.ID, key.ID, doc("diy-key"), now); err != nil {
+		t.Fatalf("RecordReport: %v", err)
+	}
+
+	snapshot := s.Snapshot()
+	if len(snapshot) != 1 || snapshot[0].Report == nil {
+		t.Fatal("report was not stored")
+	}
+	if snapshot[0].LastReportAt == nil {
+		t.Fatal("LastReportAt was not set")
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "projects.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(token)) {
+		t.Fatal("plaintext API key was persisted")
+	}
+	info, err := os.Stat(filepath.Join(dir, "projects.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("projects.json mode = %o, want 600", info.Mode().Perm())
+	}
+	audit, err := os.ReadFile(filepath.Join(dir, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(audit, []byte("report_accepted")) {
+		t.Fatal("audit log has no report event")
+	}
+	if bytes.Contains(audit, []byte(token)) {
+		t.Fatal("audit log contains the plaintext key")
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir, testPepper, Options{KeyTTL: time.Hour})
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer reopened.Close()
+	if got := reopened.Snapshot(); len(got) != 1 || got[0].Report == nil {
+		t.Fatal("report did not survive reopen")
+	}
+}
+
+func TestRevoke(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	project, token, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeKey(project.ID, project.Keys[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Authenticate(token, time.Now()); err == nil {
+		t.Fatal("revoked key still authenticated")
+	}
+	if err := s.RevokeKey(project.ID, project.Keys[0].ID); err != nil {
+		t.Fatalf("second revoke should be idempotent: %v", err)
+	}
+}
+
+func TestRotate(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	project, oldToken, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldID := project.Keys[0].ID
+	view, newToken, err := s.RotateKey(project.ID, oldID, 0)
+	if err != nil {
+		t.Fatalf("RotateKey: %v", err)
+	}
+	if newToken == oldToken || len(view.Keys) != 2 {
+		t.Fatal("rotation did not add a new key")
+	}
+	if _, _, err := s.Authenticate(oldToken, time.Now()); err == nil {
+		t.Fatal("old key still authenticated after rotation")
+	}
+	if _, _, err := s.Authenticate(newToken, time.Now()); err != nil {
+		t.Fatalf("new key failed: %v", err)
+	}
+}
+
+func TestExpiry(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	_, token, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Authenticate(token, time.Now().Add(2*time.Hour)); err == nil {
+		t.Fatal("expired key still authenticated")
+	}
+}
+
+func TestKindMismatch(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	project, _, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyID := project.Keys[0].ID
+	err = s.RecordReport(project.ID, keyID, doc("diy-port"), time.Now())
+	if err != ErrKindMismatch {
+		t.Fatalf("RecordReport = %v, want ErrKindMismatch", err)
+	}
+}
+
+func TestDuplicateName(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	if _, _, err := s.CreateProject("key-1", "diy-key", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateProject("KEY-1", "diy-key", 0); err == nil {
+		t.Fatal("duplicate name was accepted")
+	}
+}
+
+func TestTooManyKeys(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	project, _, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < defaultMaxKeys-1; i++ {
+		if _, _, err := s.AddKey(project.ID, "extra", 0); err != nil {
+			t.Fatalf("AddKey %d: %v", i, err)
+		}
+	}
+	if _, _, err := s.AddKey(project.ID, "extra", 0); err != ErrTooManyKeys {
+		t.Fatalf("AddKey over limit = %v, want ErrTooManyKeys", err)
+	}
+}
+
+func TestInvalidName(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	if _, _, err := s.CreateProject("   ", "diy-key", 0); err == nil {
+		t.Fatal("blank name was accepted")
+	}
+	if _, _, err := s.CreateProject(strings.Repeat("a", 65), "diy-key", 0); err == nil {
+		t.Fatal("overlong name was accepted")
+	}
+}

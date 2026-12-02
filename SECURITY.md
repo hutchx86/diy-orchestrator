@@ -11,8 +11,7 @@ Do not open a public issue. Use GitHub's private reporting:
 
 1. Open the repository's **Security** tab.
 2. Choose **Report a vulnerability**.
-3. Include the affected version or commit, the target kinds involved,
-   reproduction steps, and impact.
+3. Include the affected version or commit, reproduction steps, and impact.
 
 If private reporting is unavailable, contact the maintainer through their
 GitHub profile and ask for a private channel.
@@ -25,14 +24,25 @@ confirmed. There is no bug bounty and no guaranteed response time.
 
 ## Scope
 
-In scope: authentication or authorisation bypass, token leakage, certificate pin
-bypass, path traversal, injection, denial of service reachable from the network,
-and unsafe defaults in the daemon or its web UI.
+In scope: authentication or authorisation bypass, report-key leakage or
+forgery, HMAC or pepper handling, CSRF bypass, OIDC token verification,
+session-cookie forgery, rate-limit bypass, request smuggling, path traversal,
+unsafe defaults, missing security headers, and audit-log gaps.
 
-Out of scope: exposure caused by deliberately listening on a public interface
-without an authenticating proxy, damage from polling hardware you do not own,
-misconfiguration described in the README, and findings that require an attacker
-to already control the orchestrator host or a target daemon.
+Out of scope: exposure caused by `-allow-plaintext` or dev mode on a public
+interface, damage caused by a valid key posting bad data, multi-tenant
+isolation between projects (every admin sees every project in v1), findings
+that require control of the orchestrator host or a reporting device, and
+denial of service that a valid key can already cause within its rate limit.
+
+## If a report key leaks
+
+1. Revoke the key in `/projects` or `POST .../keys/{keyID}/revoke`.
+2. Issue a replacement key and install it in the project's secret store.
+3. Check `audit.jsonl` for `report_unauthorized` and unexpected
+   `report_accepted` events around the exposure window.
+4. If the pepper leaked as well, rotate it. That invalidates every key and
+   requires re-enrolling every project.
 
 ## Disclosure
 
