@@ -25,36 +25,60 @@
         <div class="meta-row">
           <span>Last report <b>{{.LastReport}}</b></span>
           <span>Control keys <b>{{.ControlKeys}}</b></span>
-          <span>Capabilities <b>{{len .Capabilities}}</b></span>
           <span>{{.EntityLabel}} <b>{{.EntityCount}}</b></span>
+          <span>Capabilities <b>{{len .Capabilities}}</b></span>
         </div>
+
+        <div class="usage-grid">
+          {{range .Usage}}
+          <div class="usage {{.Class}}">
+            <div class="usage-head"><span>{{.Label}}</span><b>{{.Current}}</b></div>
+            {{if .Available}}
+            <svg class="usage-spark" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true">
+              <path class="spark-area" d="{{.Area}}"/>
+              <path class="spark-line" d="{{.Line}}"/>
+            </svg>
+            {{else}}
+            <div class="usage-empty">no history yet</div>
+            {{end}}
+          </div>
+          {{end}}
+        </div>
+
         <p class="hint">Commands are queued for the enrolled agent <b>{{.Project.Name}}</b> and run on its host, not on the orchestrator host.</p>
         {{if not .HasCaps}}<div class="alert warn">This agent has not advertised any control capabilities. Update it to report them before queueing commands.</div>{{end}}
         {{if eq .ControlKeys 0}}<div class="alert warn">No active control key. Issue one from the project row on the <a href="/projects">projects page</a>.</div>{{end}}
       </section>
 
+      <div class="section-head"><h2>Manage</h2><span class="hint">Choose a category, then an action.</span></div>
+
       {{if .Groups}}
-        {{range .Groups}}
-        <div class="section-head"><h2>{{.Name}}</h2></div>
-        <div class="panel flush">
-          <table class="projects-table action-table">
-            <thead><tr><th>Action</th><th>What it does</th><th></th></tr></thead>
-            <tbody>
-            {{range .Actions}}
-              <tr>
-                <td>
-                  <div class="nm">{{.Label}}</div>
-                  {{if .Destructive}}<span class="status bad">destructive</span>{{end}}
-                  {{if .Blocked}}<span class="status warn" title="{{.Blocked}}">blocked</span>{{end}}
-                </td>
-                <td class="muted">{{.Description}}</td>
-                <td class="right"><a class="btn small" href="/projects/{{$.Project.ID}}/actions/{{.Name}}">Configure</a></td>
-              </tr>
-            {{end}}
-            </tbody>
-          </table>
+      <div class="split">
+        <div class="category-stack">
+          {{range .Groups}}
+          <a class="category-card {{if eq .Name $.SelectedGroup}}on{{end}}" href="/projects/{{$.Project.ID}}?group={{.Name}}">
+            <div class="category-top"><h3>{{.Name}}</h3><span class="count">{{.Count}}</span></div>
+            <p>{{.Summary}}</p>
+          </a>
+          {{end}}
         </div>
+
+        {{with .Selected}}
+        <section class="submenu">
+          <div class="submenu-head"><h3>{{.Name}}</h3><span class="count">{{.Count}} actions</span></div>
+          {{range .Actions}}
+          <div class="action-row">
+            <span class="action-dot {{if .Destructive}}bad{{end}}"></span>
+            <div class="body">
+              <h4>{{.Label}}{{if .Destructive}} <span class="pill bad">destructive</span>{{end}}{{if .Blocked}} <span class="pill warn">blocked</span>{{end}}</h4>
+              <p>{{.Description}}</p>
+            </div>
+            <a class="btn small {{if .Destructive}}danger{{end}}" href="/projects/{{$.Project.ID}}/actions/{{.Name}}">{{.Verb}}</a>
+          </div>
+          {{end}}
+        </section>
         {{end}}
+      </div>
       {{else}}
       <div class="empty">
         <h3>No control actions</h3>

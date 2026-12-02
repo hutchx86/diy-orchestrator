@@ -232,12 +232,20 @@ report.
 
 ## UI
 
-The project page groups the advertised actions by area and shows a command
-history. Each **Configure** link opens a dedicated form page with labeled
-fields and hints, following the diy-sdwan settings pattern. Destructive actions
-show a warning banner and require a confirmation checkbox. Commands appear in
-the history immediately with `pending`, then update to `delivered`,
-`succeeded` or `failed` after the agent polls.
+The project page starts with a project detail card and a CPU, RAM and disk
+strip. The strip shows the current percentage and a sparkline from the last
+reports. The series come from `cpu.percent`, `mem.*`, and `storage.*` or
+`disk.*` in the report; an agent that does not report them shows `n/a` and
+`no history yet`.
+
+Below the header, the advertised action groups appear as cards: Sites,
+Routing, Settings, Advanced, and so on. Selecting a card shows its actions in a
+side panel with a specific verb button: Add, Edit, Sync now, View config,
+Delete, Manage, Change, Pin, Apply. Each action opens a dedicated form page
+with labeled fields and hints. Destructive actions show a warning banner and
+require a confirmation checkbox. Commands appear in the history immediately
+with `pending`, then update to `delivered`, `succeeded` or `failed` after the
+agent polls.
 
 Site selectors are populated from the last report's `site` entities. For
 `site.delete`, the form requires the selected site name to be typed before the

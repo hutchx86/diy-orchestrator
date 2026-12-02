@@ -184,6 +184,9 @@ func TestProjectPage(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
+	if strings.Contains(body, "template error") {
+		t.Fatalf("template error: %s", body)
+	}
 	for _, want := range []string{"Reboot host", "Control keys", "Command history"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
@@ -349,6 +352,69 @@ func TestSiteDeleteAction(t *testing.T) {
 	}
 	if got := srv.cfg.Control.List(p.ID, 10); len(got) != 1 || got[0].Action != "site.delete" {
 		t.Fatalf("queued = %+v", got)
+	}
+}
+
+func TestProjectCategoryCards(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "hub", "diy-sdwan")
+	d := infoFrom(reportBody("diy-sdwan", now))
+	d.Capabilities = []string{"site.create", "routes.set_enabled", "settings.set_topology", "endpoint.set"}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	base := "/projects/" + p.ID
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base, nil))
+	if page.Code != http.StatusOK {
+		t.Fatalf("status = %d", page.Code)
+	}
+	body := page.Body.String()
+	for _, want := range []string{"Add site", ">Add</a>", "Routing", "Settings"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+
+	routing := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"?group=Routing", nil))
+	if routing.Code != http.StatusOK {
+		t.Fatalf("routing status = %d", routing.Code)
+	}
+	rbody := routing.Body.String()
+	if !strings.Contains(rbody, "Enable or disable routes") || !strings.Contains(rbody, ">Manage</a>") {
+		t.Fatal("routing submenu was not selected")
+	}
+	if strings.Contains(rbody, "Add site") {
+		t.Fatal("sites submenu is still shown on the routing page")
+	}
+}
+
+func TestUsageGraph(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	for i := 0; i < 2; i++ {
+		at := now.Add(time.Duration(i) * 30 * time.Second)
+		d := infoFrom(reportBody("diy-key", at))
+		d.Metrics = append(d.Metrics,
+			info.Metric{Key: "mem.used_bytes", Label: "Memory used", Unit: "bytes", Value: 2e9},
+			info.Metric{Key: "mem.total_bytes", Label: "Memory total", Unit: "bytes", Value: 4e9},
+			info.Metric{Key: "storage.used_bytes", Label: "Storage used", Unit: "bytes", Value: 1e10},
+			info.Metric{Key: "storage.total_bytes", Label: "Storage total", Unit: "bytes", Value: 3.2e10},
+		)
+		if err := st.RecordReport(p.ID, p.Keys[0].ID, d, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"usage-grid", "usage-spark", ">CPU<", ">RAM<", ">DISK<", "50%", "31%"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
 	}
 }
 

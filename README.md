@@ -95,6 +95,11 @@ report is written to an audit log without the key itself.
   no re-enrollment while the project reports or polls commands.
 - **Grouped projects**: enrolled sites are grouped by kind, so the suite stays
   readable as it grows.
+- **Category cards with a submenu**: project actions are grouped as cards
+  (Sites, Routing, Settings, Advanced) with a side submenu and a specific verb
+  per action, not a generic Configure.
+- **Host usage strip**: CPU, RAM and disk current values plus a sparkline from
+  the last reports, derived from the report metrics.
 - **JSON admin API**: create projects, list them, add, rotate and revoke keys.
 - **Typed control channel**: the agent polls for catalogued actions, executes
   one, and posts the result. No inbound connection, no shell strings.

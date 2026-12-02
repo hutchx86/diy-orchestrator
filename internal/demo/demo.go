@@ -80,6 +80,11 @@ func sdwan(tick float64) info.DeviceInfo {
 			metric("peers.up", "Peers", "count", 3),
 			metric("rx.bytes_per_second", "RX", "bytes_per_second", wave(tick, 1.2e6, 3.0e5)),
 			metric("tx.bytes_per_second", "TX", "bytes_per_second", wave(tick, 8.4e5, 1.8e5)),
+			metric("cpu.percent", "CPU", "percent", wave(tick, 9, 4)),
+			metric("mem.used_bytes", "Memory used", "bytes", wave(tick, 1.9e9, 5e7)),
+			metric("mem.total_bytes", "Memory total", "bytes", 4.0e9),
+			metric("storage.used_bytes", "Storage used", "bytes", wave(tick, 1.1e10, 2e8)),
+			metric("storage.total_bytes", "Storage total", "bytes", 3.2e10),
 		},
 		States: []info.State{
 			state("topology", "Topology", "hub-and-spoke", "info"),
@@ -155,6 +160,10 @@ func port(tick float64) info.DeviceInfo {
 			metric("inference.ms", "Infer", "count", wave(tick, 38, 6)),
 			metric("cpu.percent", "CPU", "percent", wave(tick, 34, 5)),
 			metric("temp.celsius", "Temp", "celsius", wave(tick, 61.2, 1.5)),
+			metric("mem.used_bytes", "Memory used", "bytes", wave(tick, 7.4e8, 4e7)),
+			metric("mem.total_bytes", "Memory total", "bytes", 1.6e9),
+			metric("storage.used_bytes", "Storage used", "bytes", wave(tick, 2.1e10, 2e8)),
+			metric("storage.total_bytes", "Storage total", "bytes", 6.4e10),
 		},
 		States: []info.State{
 			state("adopted", "Adopted", true, "ok"),

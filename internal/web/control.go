@@ -143,24 +143,29 @@ func (s *Server) handleCancelCommand(w http.ResponseWriter, r *http.Request) {
 
 type projectPage struct {
 	baseData
-	Project      store.ProjectView
-	Kind         string
-	KindClass    string
-	Endpoint     string
-	LastReport   string
-	Capabilities []string
-	HasCaps      bool
-	EntityLabel  string
-	EntityCount  int
-	ControlKeys  int
-	Groups       []actionGroup
-	Commands     []commandView
-	Notice       string
-	Error        string
+	Project       store.ProjectView
+	Kind          string
+	KindClass     string
+	Endpoint      string
+	LastReport    string
+	Capabilities  []string
+	HasCaps       bool
+	EntityLabel   string
+	EntityCount   int
+	ControlKeys   int
+	Groups        []actionGroup
+	SelectedGroup string
+	Selected      *actionGroup
+	Usage         []usageView
+	Commands      []commandView
+	Notice        string
+	Error         string
 }
 
 type actionGroup struct {
 	Name    string
+	Summary string
+	Count   int
 	Actions []actionView
 }
 
@@ -175,6 +180,7 @@ type actionView struct {
 	Name        string
 	Label       string
 	Description string
+	Verb        string
 	Destructive bool
 	Blocked     string
 	SubmitLabel string
@@ -259,6 +265,7 @@ func (s *Server) buildActionView(project store.ProjectView, action control.Actio
 		Name:        action.Name,
 		Label:       action.Label,
 		Description: action.Description,
+		Verb:        actionVerb(action.Name),
 		Destructive: action.Destructive,
 		SubmitLabel: submitLabel(action.Name),
 		Fields:      s.fieldsFor(project, action.Fields),
@@ -324,6 +331,62 @@ func submitLabel(action string) string {
 	return "Queue action"
 }
 
+func actionVerb(action string) string {
+	switch action {
+	case "site.create":
+		return "Add"
+	case "site.update":
+		return "Edit"
+	case "site.delete":
+		return "Delete"
+	case "site.sync":
+		return "Sync now"
+	case "site.config":
+		return "View config"
+	case "routes.set_enabled":
+		return "Manage"
+	case "settings.set_topology", "endpoint.set":
+		return "Change"
+	case "cert.pin":
+		return "Pin"
+	case "fritzbox.add":
+		return "Add"
+	case "hub.apply":
+		return "Apply"
+	case "instance.create":
+		return "Create"
+	case "instance.restart":
+		return "Restart"
+	case "instance.rename":
+		return "Rename"
+	case "instance.destroy":
+		return "Destroy"
+	case "instance.list":
+		return "View"
+	case "host.reboot":
+		return "Reboot"
+	}
+	return "Open"
+}
+
+func groupSummary(name string) string {
+	switch name {
+	case "Sites":
+		return "Add, edit, sync, show config, delete."
+	case "Routing":
+		return "Enable or disable routes per peer."
+	case "Settings":
+		return "Topology, endpoint, certificate, FRITZ!Box."
+	case "Advanced":
+		return "Apply the hub config."
+	case "Instances":
+		return "Create, restart, rename, destroy, list."
+	case "Host":
+		return "Reboot the host."
+	}
+	return "Project actions."
+}
+
 func plural(s string) string {
 	if s == "site" {
 		return "sites"
@@ -364,7 +427,26 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 	}
 	groups := make([]actionGroup, 0, len(groupOrder))
 	for _, name := range groupOrder {
-		groups = append(groups, actionGroup{Name: name, Actions: grouped[name]})
+		groups = append(groups, actionGroup{Name: name, Summary: groupSummary(name), Count: len(grouped[name]), Actions: grouped[name]})
+	}
+
+	selectedName := r.URL.Query().Get("group")
+	selectedIndex := -1
+	for i := range groups {
+		if groups[i].Name == selectedName {
+			selectedIndex = i
+			break
+		}
+	}
+	if selectedIndex < 0 && len(groups) > 0 {
+		selectedIndex = 0
+	}
+	var selected *actionGroup
+	if selectedIndex >= 0 {
+		selected = &groups[selectedIndex]
+		selectedName = groups[selectedIndex].Name
+	} else {
+		selectedName = ""
 	}
 
 	commands := make([]commandView, 0)
@@ -389,21 +471,24 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 	}
 
 	return projectPage{
-		baseData:     base,
-		Project:      project,
-		Kind:         kind,
-		KindClass:    kindClass(kind),
-		Endpoint:     s.reportEndpoint(r),
-		LastReport:   last,
-		Capabilities: caps,
-		HasCaps:      len(caps) > 0,
-		EntityLabel:  entityLabel,
-		EntityCount:  entityCount,
-		ControlKeys:  activeControlKeys(project, s.now()),
-		Groups:       groups,
-		Commands:     commands,
-		Notice:       notice,
-		Error:        errMsg,
+		baseData:      base,
+		Project:       project,
+		Kind:          kind,
+		KindClass:     kindClass(kind),
+		Endpoint:      s.reportEndpoint(r),
+		LastReport:    last,
+		Capabilities:  caps,
+		HasCaps:       len(caps) > 0,
+		EntityLabel:   entityLabel,
+		EntityCount:   entityCount,
+		ControlKeys:   activeControlKeys(project, s.now()),
+		Groups:        groups,
+		SelectedGroup: selectedName,
+		Selected:      selected,
+		Usage:         s.buildUsage(project),
+		Commands:      commands,
+		Notice:        notice,
+		Error:         errMsg,
 	}
 }
 
