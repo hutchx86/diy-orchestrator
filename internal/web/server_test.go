@@ -281,6 +281,26 @@ func TestProjectsPage(t *testing.T) {
 	}
 }
 
+func TestProjectsGroupedByKind(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	project(t, st, "hub", "diy-sdwan")
+	project(t, st, "key-1", "diy-key")
+	project(t, st, "port-1", "diy-port")
+	project(t, st, "unassigned", "")
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"<h3>diy-sdwan</h3>", "<h3>diy-key</h3>", "<h3>diy-port</h3>", "<h3>Unassigned</h3>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing group %q", want)
+		}
+	}
+}
+
 func TestAddSiteChooser(t *testing.T) {
 	now := time.Now().UTC()
 	srv, _ := testServer(t, 60, now)

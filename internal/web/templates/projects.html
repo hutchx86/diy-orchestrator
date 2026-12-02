@@ -27,47 +27,51 @@
 
       <section class="panel">
         <h2>Enrolled projects</h2>
-        {{if .Projects}}
-        <table class="projects-table">
-          <thead><tr><th>Project</th><th>Kind</th><th>Last report</th><th>Keys</th></tr></thead>
-          <tbody>
-          {{range .Projects}}
-            {{$project := .}}
-            <tr>
-              <td><div class="nm"><a href="/projects/{{.ID}}">{{.Name}}</a></div><div class="sub">{{.ID}}</div></td>
-              <td>{{if .Kind}}<span class="kind {{.KindClass}}">{{.Kind}}</span>{{else}}<span class="muted">any</span>{{end}}</td>
-              <td>{{if .Stale}}<span class="status bad">{{.LastReport}}</span>{{else}}<span class="status ok">{{.LastReport}}</span>{{end}}</td>
-              <td>
-                {{range .Keys}}
-                <div class="key-row">
-                  <span class="key-name">{{.Name}}</span>
-                  <code>{{.ID}}</code>
-                  <span class="status {{if eq .Status "active"}}ok{{else}}bad{{end}}">{{.Status}}</span>
-                  <span class="muted">expires {{.Expires}}</span>
-                  {{if .Active}}
-                  <form method="post" action="/projects/{{$project.ID}}/keys/{{.ID}}/revoke">
-                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
-                    <button class="btn danger small" type="submit">Revoke</button>
-                  </form>
-                  {{end}}
-                </div>
-                {{end}}
-              </td>
-            </tr>
-            <tr class="add-key-row">
-              <td colspan="4">
-                <form method="post" action="/projects/{{.ID}}/keys" class="inline-form">
-                  <input type="hidden" name="csrf" value="{{$.CSRF}}">
-                  <input name="name" placeholder="key name" maxlength="64" autocomplete="off">
-                  <input name="ttl_days" type="number" min="1" max="365" placeholder="TTL days">
-                  <select name="scope"><option value="report">report</option><option value="control">control</option></select>
-                  <button class="btn small" type="submit">Add key</button>
-                </form>
-              </td>
-            </tr>
+        {{if .Groups}}
+          {{range .Groups}}
+          <div class="project-group">
+            <div class="group-head"><h3>{{.Name}}</h3><span class="count">{{.Count}}</span></div>
+            <table class="projects-table">
+              <thead><tr><th>Project</th><th>Last report</th><th>Keys</th></tr></thead>
+              <tbody>
+              {{range .Projects}}
+                {{$project := .}}
+                <tr>
+                  <td><div class="nm"><a href="/projects/{{.ID}}">{{.Name}}</a></div><div class="sub">{{.ID}}</div></td>
+                  <td>{{if .Stale}}<span class="status bad">{{.LastReport}}</span>{{else}}<span class="status ok">{{.LastReport}}</span>{{end}}</td>
+                  <td>
+                    {{range .Keys}}
+                    <div class="key-row">
+                      <span class="key-name">{{.Name}}</span>
+                      <code>{{.ID}}</code>
+                      <span class="status {{if eq .Status "active"}}ok{{else}}bad{{end}}">{{.Status}}</span>
+                      <span class="muted">expires {{.Expires}}</span>
+                      {{if .Active}}
+                      <form method="post" action="/projects/{{$project.ID}}/keys/{{.ID}}/revoke">
+                        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                        <button class="btn danger small" type="submit">Revoke</button>
+                      </form>
+                      {{end}}
+                    </div>
+                    {{end}}
+                  </td>
+                </tr>
+                <tr class="add-key-row">
+                  <td colspan="3">
+                    <form method="post" action="/projects/{{.ID}}/keys" class="inline-form">
+                      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                      <input name="name" placeholder="key name" maxlength="64" autocomplete="off">
+                      <input name="ttl_days" type="number" min="1" max="365" placeholder="TTL days">
+                      <select name="scope"><option value="report">report</option><option value="control">control</option></select>
+                      <button class="btn small" type="submit">Add key</button>
+                    </form>
+                  </td>
+                </tr>
+              {{end}}
+              </tbody>
+            </table>
+          </div>
           {{end}}
-          </tbody>
-        </table>
         {{else}}
         <p class="muted">No projects yet.</p>
         {{end}}

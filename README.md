@@ -91,6 +91,8 @@ report is written to an audit log without the key itself.
 - **Stale-safe view**: the last good report survives a failed or stopped
   project; the card shows the age instead of disappearing.
 - **Light and dark**: a persisted per-user toggle, dark by default.
+- **Grouped projects**: enrolled sites are grouped by kind, so the suite stays
+  readable as it grows.
 - **JSON admin API**: create projects, list them, add, rotate and revoke keys.
 - **Typed control channel**: the agent polls for catalogued actions, executes
   one, and posts the result. No inbound connection, no shell strings.

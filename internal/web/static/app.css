@@ -256,6 +256,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .alert.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); margin-top: 16px; }
 
 .projects-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+.project-group { margin-top: 16px; }
+.project-group:first-of-type { margin-top: 6px; }
+.group-head { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; }
+.group-head h3 { font-size: 13px; margin: 0; letter-spacing: -.01em; }
+.group-head .count { font-size: 10px; font-weight: 600; color: var(--muted); background: var(--line-2); border-radius: 99px; padding: 1px 7px; }
 .projects-table th { text-align: left; font-size: 10px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .projects-table td { padding: 10px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
 .projects-table .nm { font-weight: 650; }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -157,6 +158,12 @@ type projectsData struct {
 	baseData
 	Endpoint string
 	Error    string
+	Groups   []projectGroup
+}
+
+type projectGroup struct {
+	Name     string
+	Count    int
 	Projects []projectRow
 }
 
@@ -164,7 +171,6 @@ type projectRow struct {
 	ID         string
 	Name       string
 	Kind       string
-	KindClass  string
 	LastReport string
 	Stale      bool
 	Keys       []keyRow
@@ -203,7 +209,6 @@ func (s *Server) projectsData(w http.ResponseWriter, r *http.Request, projects [
 		if p.Kind == "" && p.Report != nil {
 			row.Kind = p.Report.Kind
 		}
-		row.KindClass = kindClass(row.Kind)
 		if p.LastReportAt != nil {
 			age := now.Sub(*p.LastReportAt)
 			if age < 0 {
@@ -251,8 +256,49 @@ func (s *Server) projectsData(w http.ResponseWriter, r *http.Request, projects [
 		baseData: base,
 		Endpoint: s.reportEndpoint(r),
 		Error:    errMsg,
-		Projects: rows,
+		Groups:   groupProjects(rows),
 	}
+}
+
+func groupProjects(rows []projectRow) []projectGroup {
+	order := []string{"diy-sdwan", "diy-key", "diy-port", "diy-switch", "diy-phone", "Unassigned"}
+	known := make(map[string]bool, len(order))
+	for _, name := range order {
+		known[name] = true
+	}
+
+	groups := make(map[string]*projectGroup)
+	var extras []string
+	seenExtra := make(map[string]bool)
+	for _, row := range rows {
+		name := row.Kind
+		if name == "" {
+			name = "Unassigned"
+		}
+		g := groups[name]
+		if g == nil {
+			g = &projectGroup{Name: name}
+			groups[name] = g
+			if !known[name] && !seenExtra[name] {
+				extras = append(extras, name)
+				seenExtra[name] = true
+			}
+		}
+		g.Projects = append(g.Projects, row)
+		g.Count++
+	}
+
+	sort.Strings(extras)
+	out := make([]projectGroup, 0, len(groups))
+	for _, name := range order {
+		if g := groups[name]; g != nil {
+			out = append(out, *g)
+		}
+	}
+	for _, name := range extras {
+		out = append(out, *groups[name])
+	}
+	return out
 }
 
 func kindClass(kind string) string {
