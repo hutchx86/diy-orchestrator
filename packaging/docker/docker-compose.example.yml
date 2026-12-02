@@ -1,0 +1,13 @@
+services:
+  diyorchestrator:
+    build:
+      context: ../..
+      dockerfile: packaging/docker/Dockerfile
+    image: diyorchestrator:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8095:8095"
+    volumes:
+      - ./targets.json:/etc/diy-orchestrator/targets.json:ro
+    env_file:
+      - ./orchestrator.env

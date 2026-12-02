@@ -1,0 +1,9 @@
+# build output
+/diyorchestrator
+*.test
+
+# local target documents and tokens, never commit
+/targets.json
+/targets.*.json
+.env
+*.env

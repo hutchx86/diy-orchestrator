@@ -1,0 +1,24 @@
+{
+  "schema": "diy.orchestrator.targets/v1",
+  "poll_interval_seconds": 15,
+  "targets": [
+    {
+      "name": "demo-key",
+      "kind": "diy-key",
+      "url": "https://192.0.2.41:8080",
+      "token_env": "DIY_KEY_DEMO_01_TOKEN"
+    },
+    {
+      "name": "demo-port",
+      "kind": "diy-port",
+      "url": "https://192.0.2.42:8090",
+      "token_env": "DIY_PORT_DEMO_02_TOKEN"
+    },
+    {
+      "name": "sdwan-hub",
+      "kind": "diy-sdwan",
+      "url": "https://sdwan.example.net",
+      "token_env": "DIY_SDWAN_HUB_TOKEN"
+    }
+  ]
+}

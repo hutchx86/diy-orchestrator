@@ -1,0 +1,26 @@
+[Unit]
+Description=diy-orchestrator info plane
+Documentation=https://github.com/hutchx86/diy-orchestrator
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Create this user with: useradd --system --no-create-home --shell /usr/sbin/nologin diyorchestrator
+User=diyorchestrator
+Group=diyorchestrator
+EnvironmentFile=-/etc/diy-orchestrator/env
+ExecStart=/usr/local/bin/diyorchestrator -config /etc/diy-orchestrator/targets.json -listen 127.0.0.1:8095
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,453 @@
+// Package web serves the Fleet view and a small JSON snapshot of the poller.
+package web
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"math"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/hutchx86/diy-orchestrator/internal/info"
+	"github.com/hutchx86/diy-orchestrator/internal/poll"
+)
+
+//go:embed templates/*.html static/*
+var content embed.FS
+
+// Server renders the info plane.
+type Server struct {
+	poller   *poll.Poller
+	tmpl     *template.Template
+	static   http.Handler
+	now      func() time.Time
+	interval time.Duration
+}
+
+// New parses the embedded assets.
+func New(p *poll.Poller, interval time.Duration) (*Server, error) {
+	tmpl, err := template.New("fleet").Funcs(template.FuncMap{}).ParseFS(content, "templates/*.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse templates: %w", err)
+	}
+	staticFS, err := fs.Sub(content, "static")
+	if err != nil {
+		return nil, fmt.Errorf("static fs: %w", err)
+	}
+	return &Server{
+		poller:   p,
+		tmpl:     tmpl,
+		static:   http.FileServer(http.FS(staticFS)),
+		now:      time.Now,
+		interval: interval,
+	}, nil
+}
+
+// Handler returns the HTTP routes.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", s.handleFleet)
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/fleet", s.handleFleetJSON)
+	mux.Handle("GET /static/", http.StripPrefix("/static/", s.static))
+	return mux
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"status":"ok"}`))
+}
+
+func (s *Server) handleFleet(w http.ResponseWriter, _ *http.Request) {
+	entries := s.poller.Snapshot()
+	now := s.now()
+
+	data := pageData{
+		Now:          now,
+		PollInterval: shortDuration(s.interval),
+		DevicesCount: len(entries),
+		Devices:      make([]deviceView, 0, len(entries)),
+	}
+	for _, e := range entries {
+		v := buildView(e, now)
+		if v.Health == "ok" && !v.Stale {
+			data.HealthyCount++
+		}
+		if v.Health != "ok" || v.Stale {
+			data.DegradedCount++
+		}
+		if v.Stale || v.Health == "error" || v.Alert {
+			data.AlertCount++
+		}
+		data.Devices = append(data.Devices, v)
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := s.tmpl.ExecuteTemplate(w, "fleet", data); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+type pageData struct {
+	Now           time.Time
+	PollInterval  string
+	DevicesCount  int
+	HealthyCount  int
+	DegradedCount int
+	AlertCount    int
+	Devices       []deviceView
+}
+
+type deviceView struct {
+	TargetName  string
+	Kind        string
+	KindClass   string
+	KindLabel   string
+	Name        string
+	Address     string
+	Health      string
+	HealthClass string
+	HealthLabel string
+	Metrics     []metricView
+	States      []stateView
+	EntityCount int
+	Footer      string
+	SparkLine   string
+	SparkArea   string
+	Stale       bool
+	Error       string
+	LastPoll    string
+	Alert       bool
+}
+
+type metricView struct {
+	Label string
+	Value string
+}
+
+type stateView struct {
+	Label    string
+	Value    string
+	Severity string
+}
+
+func buildView(e poll.Entry, now time.Time) deviceView {
+	v := deviceView{
+		TargetName:  e.Target.Name,
+		Kind:        e.Target.Kind,
+		KindClass:   kindClass(e.Target.Kind),
+		KindLabel:   e.Target.Kind,
+		Health:      "error",
+		HealthClass: "bad",
+		HealthLabel: "No data",
+		Stale:       e.Err != nil,
+	}
+	if e.Err != nil {
+		v.Error = e.Err.Error()
+	}
+	if !e.HasInfo {
+		v.Name = e.Target.Name
+		v.Footer = "never polled"
+		return v
+	}
+
+	d := e.Info
+	v.Name = d.Instance.Name
+	if v.Name == "" {
+		v.Name = e.Target.Name
+	}
+	v.Address = d.Instance.Address
+	v.Health = d.Instance.Health
+	v.HealthClass = healthClass(d.Instance.Health)
+	v.HealthLabel = healthLabel(d.Instance.Health)
+
+	for _, m := range d.Metrics {
+		if len(v.Metrics) == 3 {
+			break
+		}
+		v.Metrics = append(v.Metrics, metricView{
+			Label: metricLabel(m),
+			Value: formatMetric(m),
+		})
+	}
+	for _, st := range d.States {
+		v.States = append(v.States, stateView{
+			Label:    st.Label,
+			Value:    formatState(st.Value),
+			Severity: st.Severity,
+		})
+		if st.Severity == "warn" || st.Severity == "error" {
+			v.Alert = true
+		}
+	}
+	for _, ent := range d.Entities {
+		if ent.Health == "error" {
+			v.Alert = true
+		}
+		for _, st := range ent.States {
+			if st.Severity == "warn" || st.Severity == "error" {
+				v.Alert = true
+			}
+		}
+	}
+	v.EntityCount = len(d.Entities)
+	v.Stale = e.Err != nil
+	v.LastPoll = ago(e.FetchedAt, now)
+	if v.Stale {
+		v.Footer = fmt.Sprintf("stale, last good %s ago", v.LastPoll)
+	} else {
+		v.Footer = fmt.Sprintf("%d entities, polled %s ago", v.EntityCount, v.LastPoll)
+	}
+	points := history(e.History, primaryKey(d.Kind))
+	v.SparkLine, v.SparkArea = spark(points)
+	return v
+}
+
+func (s *Server) handleFleetJSON(w http.ResponseWriter, _ *http.Request) {
+	entries := s.poller.Snapshot()
+	resp := fleetResponse{
+		Schema:      "diy.orchestrator.fleet/v1",
+		GeneratedAt: s.now().UTC(),
+		Devices:     make([]fleetDevice, 0, len(entries)),
+	}
+	for _, e := range entries {
+		fd := fleetDevice{
+			Target: e.Target.Name,
+			Kind:   e.Target.Kind,
+			Stale:  e.Err != nil,
+		}
+		if e.Err != nil {
+			fd.Error = e.Err.Error()
+		}
+		if !e.FetchedAt.IsZero() {
+			fd.LastPoll = e.FetchedAt.UTC()
+		}
+		if e.HasInfo {
+			d := e.Info
+			fd.Info = &d
+		}
+		resp.Devices = append(resp.Devices, fd)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(resp)
+}
+
+type fleetResponse struct {
+	Schema      string        `json:"schema"`
+	GeneratedAt time.Time     `json:"generated_at"`
+	Devices     []fleetDevice `json:"devices"`
+}
+
+type fleetDevice struct {
+	Target   string           `json:"target"`
+	Kind     string           `json:"kind"`
+	Stale    bool             `json:"stale"`
+	Error    string           `json:"error,omitempty"`
+	LastPoll time.Time        `json:"last_poll,omitempty"`
+	Info     *info.DeviceInfo `json:"info,omitempty"`
+}
+
+func kindClass(kind string) string {
+	switch kind {
+	case "diy-sdwan":
+		return "k-sdwan"
+	case "diy-key":
+		return "k-key"
+	case "diy-port":
+		return "k-port"
+	}
+	return "k-other"
+}
+
+func healthClass(h string) string {
+	switch h {
+	case "ok":
+		return "ok"
+	case "degraded":
+		return "warn"
+	case "error":
+		return "bad"
+	}
+	return "warn"
+}
+
+func healthLabel(h string) string {
+	switch h {
+	case "ok":
+		return "Healthy"
+	case "degraded":
+		return "Degraded"
+	case "error":
+		return "Error"
+	}
+	return "Unknown"
+}
+
+func metricLabel(m info.Metric) string {
+	if m.Label != "" {
+		return m.Label
+	}
+	return m.Key
+}
+
+func formatMetric(m info.Metric) string {
+	f, ok := info.Number(m.Value)
+	if !ok {
+		return fmt.Sprint(m.Value)
+	}
+	switch m.Unit {
+	case "percent":
+		return num(f) + "%"
+	case "bytes":
+		return humanBytes(f)
+	case "bytes_per_second":
+		return humanRate(f)
+	case "celsius":
+		return num(f) + " °C"
+	case "seconds":
+		return shortDuration(time.Duration(f * float64(time.Second)))
+	case "hertz":
+		return num(f) + " Hz"
+	case "ratio":
+		return fmt.Sprintf("%.0f%%", f*100)
+	case "count":
+		return fmt.Sprintf("%.0f", f)
+	}
+	return num(f)
+}
+
+func formatState(v any) string {
+	switch x := v.(type) {
+	case bool:
+		if x {
+			return "yes"
+		}
+		return "no"
+	}
+	return fmt.Sprint(v)
+}
+
+func num(f float64) string {
+	a := math.Abs(f)
+	switch {
+	case a >= 100:
+		return fmt.Sprintf("%.0f", f)
+	case a >= 10:
+		return fmt.Sprintf("%.1f", f)
+	default:
+		return fmt.Sprintf("%.2f", f)
+	}
+}
+
+func humanBytes(f float64) string {
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
+	i := 0
+	for math.Abs(f) >= 1024 && i < len(units)-1 {
+		f /= 1024
+		i++
+	}
+	if i == 0 {
+		return fmt.Sprintf("%.0f %s", f, units[i])
+	}
+	return fmt.Sprintf("%.1f %s", f, units[i])
+}
+
+func humanRate(f float64) string {
+	units := []string{"B", "K", "M", "G", "T"}
+	i := 0
+	for math.Abs(f) >= 1000 && i < len(units)-1 {
+		f /= 1000
+		i++
+	}
+	if i == 0 {
+		return fmt.Sprintf("%.0f%s/s", f, units[i])
+	}
+	return fmt.Sprintf("%.1f%s/s", f, units[i])
+}
+
+func shortDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d >= 24*time.Hour:
+		return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
+	case d >= time.Hour:
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	case d >= time.Minute:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	}
+	return fmt.Sprintf("%ds", int(d/time.Second))
+}
+
+func ago(t, now time.Time) string {
+	if t.IsZero() {
+		return "never"
+	}
+	return shortDuration(now.Sub(t))
+}
+
+func primaryKey(kind string) string {
+	switch kind {
+	case "diy-sdwan":
+		return "rx.bytes_per_second"
+	case "diy-key", "diy-port":
+		return "npu.percent"
+	}
+	return ""
+}
+
+func history(samples []map[string]float64, key string) []float64 {
+	if key == "" {
+		return nil
+	}
+	out := make([]float64, 0, len(samples))
+	for _, s := range samples {
+		if v, ok := s[key]; ok {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func spark(points []float64) (string, string) {
+	const w, h, pad = 300.0, 42.0, 3.0
+	if len(points) == 0 {
+		return "", ""
+	}
+	if len(points) == 1 {
+		points = []float64{points[0], points[0]}
+	}
+	min, max := points[0], points[0]
+	for _, v := range points {
+		if v < min {
+			min = v
+		}
+		if v > max {
+			max = v
+		}
+	}
+	if max == min {
+		max = min + 1
+	}
+	x := func(i int) float64 {
+		return pad + float64(i)*(w-2*pad)/float64(len(points)-1)
+	}
+	y := func(v float64) float64 {
+		return h - pad - (v-min)/(max-min)*(h-2*pad)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "M%.1f %.1f", x(0), y(points[0]))
+	for i := 1; i < len(points); i++ {
+		fmt.Fprintf(&b, "L%.1f %.1f", x(i), y(points[i]))
+	}
+	line := b.String()
+	area := fmt.Sprintf("%sL%.1f %.1fL%.1f %.1fZ", line, x(len(points)-1), h-pad, x(0), h-pad)
+	return line, area
+}
