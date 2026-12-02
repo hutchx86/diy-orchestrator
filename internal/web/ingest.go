@@ -23,7 +23,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		writeUnauthorized(w)
 		return
 	}
-	project, key, err := s.cfg.Store.Authenticate(token, s.now())
+	project, key, err := s.cfg.Store.Authenticate(token, s.now(), apikey.ScopeReport)
 	if err != nil {
 		id, _, _ := apikey.Parse(token)
 		s.cfg.Store.Audit("report_unauthorized", map[string]any{
@@ -136,8 +136,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 }
 
 type addKeyRequest struct {
-	Name       string `json:"name"`
-	TTLSeconds int    `json:"ttl_seconds"`
+	Name       string   `json:"name"`
+	Scopes     []string `json:"scopes"`
+	TTLSeconds int      `json:"ttl_seconds"`
 }
 
 func (s *Server) handleAddKey(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +147,7 @@ func (s *Server) handleAddKey(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	project, key, err := s.cfg.Store.AddKey(r.PathValue("id"), req.Name, durationSeconds(req.TTLSeconds))
+	project, key, err := s.cfg.Store.AddKey(r.PathValue("id"), req.Name, req.Scopes, durationSeconds(req.TTLSeconds))
 	if err != nil {
 		s.writeStoreError(w, err)
 		return

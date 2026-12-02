@@ -42,12 +42,13 @@ report. The full contract is in [docs/api.md](docs/api.md).
 | **Hardware** | Any Linux host; the reporting devices run on their own boards |
 | **Interface** | HTTPS JSON. `POST /api/v1/report` for projects, a small admin API for humans, OIDC via Authentik |
 | **Language** | Go |
-| **Status** | First push-API slice. No reporting daemon implements the client side yet |
+| **Status** | Push monitoring plus a typed control channel. No reporting daemon implements the control client yet |
 | **License** | AGPL-3.0-or-later |
 
 ## How it works
 
-The orchestrator is a push receiver, not a poller. An admin creates a project
+The orchestrator does not poll devices. Agents push monitoring reports and, for
+control, poll the orchestrator for queued commands. An admin creates a project
 and the orchestrator returns two things: the report endpoint and a 256-bit
 report key. The key is shown once. The project posts a `diy.info/v1` report to
 `/api/v1/report` with that key. The orchestrator authenticates the key, binds
@@ -90,6 +91,33 @@ report is written to an audit log without the key itself.
   project; the card shows the age instead of disappearing.
 - **Light and dark**: a persisted per-user toggle, dark by default.
 - **JSON admin API**: create projects, list them, add, rotate and revoke keys.
+- **Typed control channel**: the agent polls for catalogued actions, executes
+  one, and posts the result. No inbound connection, no shell strings.
+- **Capabilities and preconditions**: the agent advertises supported actions in
+  its report; the UI only offers those, and the agent re-checks local
+  preconditions such as a paired camera.
+- **Destructive confirmations**: delete, destroy, hub apply and reboot require
+  an explicit confirmation.
+- **Command hygiene**: commands are in memory only, secret parameters are
+  redacted in admin responses, and the audit log records metadata only.
+
+## Control plane
+
+Control uses a separate `control:execute` key. The agent polls
+`GET /api/v1/commands`, executes one typed action from a fixed catalog, and
+posts the result. The orchestrator never opens a connection to the device, and
+a report key cannot control it.
+
+Actions are per kind. `diy-sdwan` gets site create, update, delete, sync,
+config, route toggles, topology, endpoint, certificate and FRITZ!Box actions.
+`diy-port` gets instance create, restart, rename and destroy. `diy-key` gets
+host reboot. Destructive actions need a confirmation, and the rename action is
+refused while a camera is paired.
+
+<img src="docs/images/control.png" width="720" alt="Project control page">
+
+The full catalog, lease and delivery rules are in
+[docs/control-plane.md](docs/control-plane.md).
 
 ## Requirements
 
@@ -106,6 +134,7 @@ report is written to an audit log without the key itself.
 ```
 cmd/diyorchestrator/   entry point, flags, posture checks
 internal/apikey/       key generation, HMAC digest, constant-time verify
+internal/control/      typed action catalog and in-memory command queue
 internal/store/        projects, keys, reports, persistence, audit
 internal/web/          ingest, admin API, pages, CSRF, rate limits, headers
 internal/oidcauth/     Authentik OIDC relying party
@@ -113,7 +142,8 @@ internal/websession/   signed session cookie
 internal/info/         the diy.info/v1 types and validation
 internal/demo/         synthetic projects for -mock
 packaging/             systemd unit, container, example report/environment
-docs/api.md            full API reference
+docs/api.md            full monitoring API reference
+docs/control-plane.md  control channel, catalog and lifecycle
 docs/images/           README screenshots
 .github/workflows/     CI
 ```
@@ -212,7 +242,9 @@ curl -fsS http://127.0.0.1:8095/api/v1/fleet
 
 The test suite covers key generation and tampering, expiry, revocation,
 rotation, store persistence and reload, report validation, the 202/400/401/409/
-413/415/429 paths, CSRF rejection, the one-time key page, and session signing.
+413/415/429 paths, CSRF rejection, the one-time key page, session signing, the
+control catalog and queue, scope separation, capability gating, secret
+redaction and destructive confirmation.
 
 ## Roadmap / known limitations
 
@@ -223,7 +255,10 @@ rotation, store persistence and reload, report validation, the 202/400/401/409/
 - No multi-tenant admin roles. Every authenticated admin sees every project.
 - No automatic provisioning yet. The design and the secret-injection rules are
   in [docs/api.md](docs/api.md#automatic-provisioning).
-- No write path. The API is monitoring only.
+- No command approval workflow. Any authenticated admin can queue any action the
+  agent advertises, with a confirmation for destructive ones.
+- Commands and their history are in memory only. A restart drops the queue.
+- No write path beyond the catalogued control actions.
 
 <details>
 <summary>Troubleshooting</summary>

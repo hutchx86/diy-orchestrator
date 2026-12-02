@@ -235,11 +235,20 @@ func (s *Store) CreateProject(name, kind string, ttl time.Duration) (ProjectView
 	return proj.view(), token, nil
 }
 
-// AddKey adds another report key to an existing project.
-func (s *Store) AddKey(projectID, name string, ttl time.Duration) (ProjectView, string, error) {
+// AddKey adds another key to an existing project. An empty scope list means
+// report:write.
+func (s *Store) AddKey(projectID, name string, scopes []string, ttl time.Duration) (ProjectView, string, error) {
 	name, err := cleanName(name)
 	if err != nil {
 		return ProjectView{}, "", err
+	}
+	if len(scopes) == 0 {
+		scopes = []string{apikey.ScopeReport}
+	}
+	for _, scope := range scopes {
+		if !apikey.ValidScope(scope) {
+			return ProjectView{}, "", fmt.Errorf("%w: unknown scope %q", ErrInvalid, scope)
+		}
 	}
 	if ttl <= 0 {
 		ttl = s.opts.KeyTTL
@@ -256,7 +265,7 @@ func (s *Store) AddKey(projectID, name string, ttl time.Duration) (ProjectView, 
 	if activeKeys(proj, now) >= s.opts.MaxActiveKeys {
 		return ProjectView{}, "", ErrTooManyKeys
 	}
-	token, key, err := apikey.Generate(s.pepper, projectID, name, []string{apikey.ScopeReport}, ttl, now)
+	token, key, err := apikey.Generate(s.pepper, projectID, name, scopes, ttl, now)
 	if err != nil {
 		return ProjectView{}, "", err
 	}
@@ -267,7 +276,9 @@ func (s *Store) AddKey(projectID, name string, ttl time.Duration) (ProjectView, 
 		delete(s.keyIndex, key.ID)
 		return ProjectView{}, "", err
 	}
-	s.audit.Log("key_created", map[string]any{"project_id": projectID, "key_id": key.ID, "name": name})
+	s.audit.Log("key_created", map[string]any{
+		"project_id": projectID, "key_id": key.ID, "name": name, "scopes": scopes,
+	})
 	return proj.view(), token, nil
 }
 
@@ -341,8 +352,9 @@ func (s *Store) RotateKey(projectID, keyID string, ttl time.Duration) (ProjectVi
 	return proj.view(), token, nil
 }
 
-// Authenticate resolves a bearer token to a project and key.
-func (s *Store) Authenticate(token string, now time.Time) (ProjectView, apikey.PublicKey, error) {
+// Authenticate resolves a bearer token to a project and key, and requires the
+// key to carry scope.
+func (s *Store) Authenticate(token string, now time.Time, scope string) (ProjectView, apikey.PublicKey, error) {
 	id, _, ok := apikey.Parse(token)
 	if !ok {
 		return ProjectView{}, apikey.PublicKey{}, ErrUnauthorized
@@ -366,7 +378,7 @@ func (s *Store) Authenticate(token string, now time.Time) (ProjectView, apikey.P
 	if err := key.Usable(now); err != nil {
 		return ProjectView{}, apikey.PublicKey{}, ErrUnauthorized
 	}
-	if !key.HasScope(apikey.ScopeReport) {
+	if !key.HasScope(scope) {
 		return ProjectView{}, apikey.PublicKey{}, ErrUnauthorized
 	}
 	return proj.view(), key.Public(), nil

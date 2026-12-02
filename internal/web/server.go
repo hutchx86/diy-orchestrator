@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -28,6 +29,7 @@ const csrfHeader = "X-CSRF-Token"
 // Config wires the server.
 type Config struct {
 	Store            *store.Store
+	Control          *control.Manager
 	PublicURL        string
 	StaleAfter       time.Duration
 	ReportsPerMinute int
@@ -52,6 +54,9 @@ type Server struct {
 func New(cfg Config) (*Server, error) {
 	if cfg.Store == nil {
 		return nil, fmt.Errorf("web: store is required")
+	}
+	if cfg.Control == nil {
+		cfg.Control = control.New(nil)
 	}
 	if cfg.StaleAfter <= 0 {
 		cfg.StaleAfter = 5 * time.Minute
@@ -85,6 +90,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("POST /api/v1/report", s.handleReport)
+	mux.HandleFunc("GET /api/v1/commands", s.handleCommandNext)
+	mux.HandleFunc("POST /api/v1/commands/{id}/result", s.handleCommandResult)
 
 	if s.cfg.OIDC != nil {
 		mux.HandleFunc("GET /auth/login", s.cfg.OIDC.LoginHandler)
@@ -96,9 +103,12 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /", s.admin(http.HandlerFunc(s.handleFleet)))
 	mux.Handle("GET /projects", s.admin(http.HandlerFunc(s.handleProjects)))
+	mux.Handle("GET /projects/{id}", s.admin(http.HandlerFunc(s.handleProject)))
 	mux.Handle("POST /projects", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateProjectForm))))
 	mux.Handle("POST /projects/{id}/keys", s.admin(s.csrfHTML(http.HandlerFunc(s.handleAddKeyForm))))
 	mux.Handle("POST /projects/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRevokeKeyForm))))
+	mux.Handle("POST /projects/{id}/commands", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateCommandForm))))
+	mux.Handle("POST /projects/{id}/commands/{cmdID}/cancel", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCancelCommandForm))))
 	mux.Handle("GET /projects/created/{token}", s.admin(http.HandlerFunc(s.handleCreated)))
 	mux.Handle("GET /csrf", s.admin(http.HandlerFunc(s.handleCSRF)))
 
@@ -108,6 +118,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/admin/projects/{id}/keys", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleAddKey))))
 	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/revoke", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleRevokeKey))))
 	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/rotate", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleRotateKey))))
+	mux.Handle("GET /api/v1/admin/projects/{id}/commands", s.adminAPI(http.HandlerFunc(s.handleListCommands)))
+	mux.Handle("POST /api/v1/admin/projects/{id}/commands", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleCreateCommand))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/commands/{cmdID}/cancel", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleCancelCommand))))
 
 	return s.securityHeaders(mux)
 }

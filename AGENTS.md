@@ -27,6 +27,7 @@ Live smoke test, no device required:
 
 - `cmd/diyorchestrator/`: flags, posture checks, startup.
 - `internal/apikey/`: key format, generation, HMAC digest, constant-time verify.
+- `internal/control/`: typed action catalog and the in-memory command queue.
 - `internal/store/`: project registry, key lifecycle, reports, atomic
   persistence, audit.
 - `internal/web/`: ingest, admin API, pages, CSRF, rate limits, headers.
@@ -53,6 +54,16 @@ Do not weaken these without an explicit maintainer decision:
 - `-dev-insecure-no-auth` is loopback only. A non-loopback listen needs TLS, a
   trusted proxy, `-public-url`, and OIDC.
 - Report bodies are capped at 256 KiB and rate-limited per key.
+- Control uses a separate `control:execute` key. A report key must not fetch or
+  complete commands.
+- Control actions come from the fixed catalog. Never add a shell-string action.
+  The agent re-checks local preconditions.
+- Destructive actions require `confirm:true` in the API and a checkbox in the
+  UI.
+- Command parameters and results stay in memory. Secret parameters are
+  redacted in every admin response and never reach the audit log.
+- Only one command per project is in flight. The lease and bounded retries
+  provide at-least-once delivery; the agent deduplicates by command ID.
 - State files are `0600` in a `0700` directory, written atomically.
 - The audit log never contains a token or a digest.
 

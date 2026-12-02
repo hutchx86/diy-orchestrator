@@ -22,6 +22,18 @@ const Prefix = "diyo"
 // ScopeReport allows posting monitoring reports.
 const ScopeReport = "report:write"
 
+// ScopeControl allows fetching and completing control commands.
+const ScopeControl = "control:execute"
+
+// ValidScope reports whether scope is one the orchestrator understands.
+func ValidScope(scope string) bool {
+	switch scope {
+	case ScopeReport, ScopeControl:
+		return true
+	}
+	return false
+}
+
 // PepperEnv overrides the on-disk HMAC pepper.
 const PepperEnv = "DIY_ORCHESTRATOR_PEPPER"
 

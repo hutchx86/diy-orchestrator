@@ -66,6 +66,11 @@ func sdwan(tick float64) info.DeviceInfo {
 	return info.DeviceInfo{
 		Schema: info.SchemaV1,
 		Kind:   "diy-sdwan",
+		Capabilities: []string{
+			"site.create", "site.update", "site.delete", "site.sync", "site.config",
+			"routes.set_enabled", "settings.set_topology", "endpoint.set",
+			"cert.pin", "fritzbox.add", "hub.apply",
+		},
 		Instance: info.Instance{
 			ID: "sdwan-hub", Name: "sdwan-hub", Model: "WireGuard hub", Version: "main",
 			Address: "203.0.113.10", UptimeSeconds: 41 * 24 * 3600, Health: "ok",
@@ -100,8 +105,9 @@ func sdwan(tick float64) info.DeviceInfo {
 
 func key(tick float64) info.DeviceInfo {
 	return info.DeviceInfo{
-		Schema: info.SchemaV1,
-		Kind:   "diy-key",
+		Schema:       info.SchemaV1,
+		Kind:         "diy-key",
+		Capabilities: []string{"host.reboot"},
 		Instance: info.Instance{
 			ID: "hallway-key", Name: "hallway-key", Model: "UP-AI-KEY", Version: "1.4.2",
 			Address: "192.0.2.41", UptimeSeconds: 12 * 24 * 3600, Health: "ok", Adopted: boolPtr(true),
@@ -135,6 +141,10 @@ func port(tick float64) info.DeviceInfo {
 	return info.DeviceInfo{
 		Schema: info.SchemaV1,
 		Kind:   "diy-port",
+		Capabilities: []string{
+			"instance.create", "instance.restart", "instance.rename",
+			"instance.destroy", "instance.list",
+		},
 		Instance: info.Instance{
 			ID: "garage-port", Name: "garage-port", Model: "UVC AI Port", Version: "4.2.1",
 			Address: "192.0.2.42", UptimeSeconds: 6 * 24 * 3600, Health: "degraded", Adopted: boolPtr(true),

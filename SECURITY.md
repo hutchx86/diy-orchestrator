@@ -25,15 +25,32 @@ confirmed. There is no bug bounty and no guaranteed response time.
 ## Scope
 
 In scope: authentication or authorisation bypass, report-key leakage or
-forgery, HMAC or pepper handling, CSRF bypass, OIDC token verification,
-session-cookie forgery, rate-limit bypass, request smuggling, path traversal,
-unsafe defaults, missing security headers, and audit-log gaps.
+forgery, control-key leakage or command injection, capability-check bypass,
+CSRF bypass, OIDC token verification, session-cookie forgery, rate-limit
+bypass, request smuggling, path traversal, unsafe defaults, missing security
+headers, and audit-log gaps.
 
 Out of scope: exposure caused by `-allow-plaintext` or dev mode on a public
-interface, damage caused by a valid key posting bad data, multi-tenant
-isolation between projects (every admin sees every project in v1), findings
-that require control of the orchestrator host or a reporting device, and
-denial of service that a valid key can already cause within its rate limit.
+interface, damage caused by a valid key posting bad data or running an
+advertised control action, multi-tenant isolation between projects (every admin
+sees every project in v1), findings that require control of the orchestrator
+host or a reporting device, and denial of service that a valid key can already
+cause within its rate limit.
+
+## Control commands
+
+The control channel executes typed actions from a fixed catalog. It does not
+accept shell strings. Report keys cannot fetch or complete commands; a separate
+`control:execute` key is required. Destructive actions require an explicit
+confirmation. The agent must re-check local preconditions before acting.
+
+Command parameters and results are held in memory only. They are never written
+to `projects.json`, the report files or the audit log. Secret parameters are
+redacted in every admin response. A restart drops pending commands and history.
+
+If a control key leaks, see below. If a malicious admin queues a command, the
+audit log records the action, project, command ID and requester, but not the
+parameters.
 
 ## If a report key leaks
 
@@ -43,6 +60,19 @@ denial of service that a valid key can already cause within its rate limit.
    `report_accepted` events around the exposure window.
 4. If the pepper leaked as well, rotate it. That invalidates every key and
    requires re-enrolling every project.
+
+## If a control key leaks
+
+1. Revoke the control key in `/projects` or `POST .../keys/{keyID}/revoke`.
+2. The key can only fetch commands for its own project. Review
+   `audit.jsonl` for `command_delivered` and `command_result` events in the
+   exposure window.
+3. Issue a replacement control key and install it in the project's secret
+   store.
+4. If the attacker could have fetched a command, assume it executed. Check the
+   device and the command result in the project page before the orchestrator is
+   restarted, because the queue is in memory.
+5. If the pepper leaked as well, rotate it and re-enroll every project.
 
 ## Disclosure
 

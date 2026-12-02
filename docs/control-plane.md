@@ -1,0 +1,242 @@
+# Control plane v1
+
+The control plane runs over the same outbound connection as monitoring. The
+agent polls the orchestrator for typed commands, executes them, and posts the
+result. There is no inbound connection to the device.
+
+A command is not arbitrary shell. It is a named action from a fixed catalog,
+with typed parameters, an optional destructive confirmation, and a result
+object.
+
+## Credentials
+
+Control uses a separate key from reporting:
+
+- report key: scope `report:write`
+- control key: scope `control:execute`
+
+The agent uses the report key for `POST /api/v1/report` and the control key for
+`GET /api/v1/commands` and `POST /api/v1/commands/{id}/result`. The keys are
+independent, so a leaked report key cannot control a device and a leaked control
+key cannot forge reports. Both are 256-bit, HMAC-hashed at rest, one-time
+display, expiring, revocable and rotatable.
+
+The agent reads the control key from `DIY_ORCHESTRATOR_CONTROL_KEY`.
+
+## Capabilities
+
+An agent advertises the actions it executes in the report:
+
+    "capabilities": ["site.sync", "routes.set_enabled", "host.reboot"]
+
+The orchestrator only offers and accepts actions the agent advertises. If the
+capability list is empty, the project page shows no actions and the admin API
+returns `409 unsupported_action`.
+
+Capabilities are per report, so an upgrade that adds an action takes effect on
+the next report.
+
+## Agent endpoints
+
+### Fetch a command
+
+    GET /api/v1/commands
+    Authorization: Bearer <control key>
+
+Returns `200` with one command, or `204 No Content` when nothing is pending or
+another command is still in flight.
+
+    {
+      "command": {
+        "id": "cmd_9f2c1a44b7d8",
+        "project_id": "prj_...",
+        "action": "routes.set_enabled",
+        "params": {"site_id": "site-a", "peer_id": "peer-b", "enabled": false},
+        "status": "delivered",
+        "created_at": "2026-12-02T16:40:00Z",
+        "delivered_at": "2026-12-02T16:40:05Z",
+        "lease_until": "2026-12-02T16:41:05Z",
+        "attempts": 1,
+        "requested_by": "admin@example.net"
+      }
+    }
+
+The fetch marks the command delivered and starts a 60-second lease. Only one
+command per project is in flight at a time.
+
+The agent should poll every 5 seconds. It must remember the last completed
+command IDs and ignore a redelivery it has already executed. Delivery is
+at-least-once: if the agent fetches a command and crashes before posting the
+result, the lease expires and the command is redelivered, up to three attempts.
+
+### Post a result
+
+    POST /api/v1/commands/{id}/result
+    Authorization: Bearer <control key>
+    Content-Type: application/json
+
+    {"status": "succeeded", "result": {"site_id": "site-a", "enabled": false}}
+
+or:
+
+    {"status": "failed", "error": "precondition_failed: a camera is paired"}
+
+`status` is `succeeded` or `failed`. A repeat result for the same command is
+idempotent: the orchestrator returns the stored terminal state.
+
+Status codes:
+
+| Code | Meaning |
+| --- | --- |
+| 200 | Result recorded or already terminal |
+| 400 | Malformed body or invalid status |
+| 401 | Missing, wrong, expired or revoked control key |
+| 404 | Command not found for this project |
+| 409 | Command is not in the delivered state |
+
+## Admin endpoints
+
+All admin endpoints use the OIDC session, or dev mode on loopback, plus a CSRF
+token for state-changing requests.
+
+### Queue a command
+
+    POST /api/v1/admin/projects/{id}/commands
+    Content-Type: application/json
+
+    {
+      "action": "routes.set_enabled",
+      "params": {"site_id": "site-a", "peer_id": "peer-b", "enabled": false},
+      "confirm": false
+    }
+
+Returns `201` with the queued command. `confirm` must be `true` for an action
+marked destructive. The action must be advertised by the agent. Parameters are
+validated against the catalog: required fields, types, select options, and
+unknown fields are rejected.
+
+### List commands
+
+    GET /api/v1/admin/projects/{id}/commands
+
+Returns `{"schema":"diy.orchestrator.commands/v1","commands":[...]}` newest
+first, with secret parameters redacted. History is in memory.
+
+### Cancel a command
+
+    POST /api/v1/admin/projects/{id}/commands/{cmdID}/cancel
+
+Cancels a pending command. A delivered command is already in flight and returns
+`409 in_flight`. A terminal command is returned unchanged.
+
+## Lifecycle
+
+    pending -> delivered -> succeeded
+                        -> failed
+    pending -> cancelled
+    pending -> expired
+    delivered -> pending (lease expired, attempts left)
+    delivered -> expired (attempts exhausted)
+
+- Pending commands expire after 10 minutes.
+- The delivery lease is 60 seconds.
+- A command is redelivered at most 3 times.
+- Only one command per project is in flight, which avoids two conflicting site
+  edits racing on the same device.
+- Commands are held in memory only. A restart drops pending commands and
+  history. This is deliberate: parameters may contain secrets and results may
+  contain private keys, so neither is written to disk.
+
+## Action catalog
+
+### diy-sdwan
+
+| Action | Destructive | Parameters |
+| --- | --- | --- |
+| `site.create` | no | `id`, `name`, `console_addr`, `api_key` (secret), `unifi_site_id`, `role` (hub or spoke), `kind` (unifi or fritzbox), `lan_subnets` (list), `endpoint`, `listen_port` |
+| `site.update` | no | `site_id`, plus any of `name`, `console_addr`, `api_key` (secret), `lan_subnets`, `role`, `kind` |
+| `site.delete` | yes | `site_id`, `confirm_name` |
+| `site.sync` | no | `site_id` |
+| `site.config` | no | `site_id` |
+| `routes.set_enabled` | no | `site_id`, `peer_id`, `enabled` |
+| `settings.set_topology` | no | `topology` (hub-and-spoke or mesh) |
+| `endpoint.set` | no | `site_id`, `endpoint` |
+| `cert.pin` | no | `site_id`, `fingerprint` |
+| `fritzbox.add` | no | `name`, `lan_address`, `endpoint` |
+| `hub.apply` | yes | none |
+
+`site.create` adds the site to the inventory and generates its WireGuard
+config. It does not deploy or configure hardware. The result includes the
+generated config, which contains a private key and is shown once.
+
+### diy-port
+
+| Action | Destructive | Parameters |
+| --- | --- | --- |
+| `instance.create` | no | `name`, optional `iface`, `mac` |
+| `instance.restart` | no | `name` |
+| `instance.rename` | no | `name`, `new_name` |
+| `instance.destroy` | yes | `name`, `confirm_name` |
+| `instance.list` | no | none |
+
+`instance.create` creates a local instance but does not enroll it in the
+orchestrator; create a separate project and key for it, or let the provisioning
+job do it. `restart`, `rename` and `destroy` only target the instance that owns
+the control key.
+
+`instance.rename` changes the advertised device name (`AI PORT X`). It does not
+move the state directory or rename the systemd unit. It must be refused by the
+agent when any camera is paired; the orchestrator also disables the form when
+the last report contains a camera entity.
+
+`instance.destroy` stops and removes the instance but leaves the state
+directory in place.
+
+### diy-key
+
+| Action | Destructive | Parameters |
+| --- | --- | --- |
+| `host.reboot` | yes | none |
+
+The host goes offline for the reboot. The project shows stale until the next
+report.
+
+## Security model
+
+- Separate `control:execute` scope; the report key cannot fetch or complete
+  commands.
+- Capability check before queueing and before the agent executes.
+- Fixed catalog, typed parameters, unknown fields rejected. No shell strings.
+- Destructive actions require `confirm:true` in the API and a checkbox in the
+  UI.
+- Secret fields are redacted in admin list, get and create responses, and never
+  appear in the audit log.
+- Command parameters and results are held in memory only and are not persisted.
+- One command per project in flight, so conflicting edits cannot race.
+- Leases and bounded retries prevent a lost command from hanging forever.
+- Audit events: `command_created`, `command_delivered`, `command_result`,
+  `command_cancelled`, `command_unauthorized`. No parameters or results.
+- The agent re-checks local preconditions before acting. The orchestrator check
+  is an affordance, not the security boundary.
+
+## Agent requirements
+
+- Poll `GET /api/v1/commands` every 5 seconds, with the control key.
+- Deduplicate by command ID; the channel is at-least-once.
+- Validate the action and parameters again locally.
+- Re-check preconditions, especially `instance.rename` with a paired camera.
+- Return `failed` with a short reason instead of hanging.
+- Never log the control key, command parameters that are secret, or results
+  that contain private keys.
+- Advertise the implemented actions in the report `capabilities`.
+
+## Limitations
+
+- No approval workflow. An authenticated admin can queue a destructive command
+  with a confirmation flag.
+- No command persistence. A restart drops the queue and history; the audit log
+  keeps the event metadata.
+- No per-action RBAC. Any admin can run any action the agent advertises.
+- No orchestrator-side retry after the lease is exhausted. The admin must queue
+  the action again.
+- The agent is trusted to honour its capability list and preconditions.

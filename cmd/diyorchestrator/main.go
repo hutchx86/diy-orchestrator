@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/demo"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
@@ -137,6 +138,7 @@ func run() error {
 
 	srv, err := web.New(web.Config{
 		Store:            st,
+		Control:          control.New(st.Audit),
 		PublicURL:        *publicURL,
 		StaleAfter:       *staleAfter,
 		ReportsPerMinute: *reportRate,

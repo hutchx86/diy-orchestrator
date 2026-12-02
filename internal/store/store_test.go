@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 )
 
@@ -49,7 +50,7 @@ func TestCreateAuthenticateReportReload(t *testing.T) {
 	}
 
 	now := time.Now()
-	view, key, err := s.Authenticate(token, now)
+	view, key, err := s.Authenticate(token, now, apikey.ScopeReport)
 	if err != nil {
 		t.Fatalf("Authenticate: %v", err)
 	}
@@ -115,7 +116,7 @@ func TestRevoke(t *testing.T) {
 	if err := s.RevokeKey(project.ID, project.Keys[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Authenticate(token, time.Now()); err == nil {
+	if _, _, err := s.Authenticate(token, time.Now(), apikey.ScopeReport); err == nil {
 		t.Fatal("revoked key still authenticated")
 	}
 	if err := s.RevokeKey(project.ID, project.Keys[0].ID); err != nil {
@@ -137,10 +138,10 @@ func TestRotate(t *testing.T) {
 	if newToken == oldToken || len(view.Keys) != 2 {
 		t.Fatal("rotation did not add a new key")
 	}
-	if _, _, err := s.Authenticate(oldToken, time.Now()); err == nil {
+	if _, _, err := s.Authenticate(oldToken, time.Now(), apikey.ScopeReport); err == nil {
 		t.Fatal("old key still authenticated after rotation")
 	}
-	if _, _, err := s.Authenticate(newToken, time.Now()); err != nil {
+	if _, _, err := s.Authenticate(newToken, time.Now(), apikey.ScopeReport); err != nil {
 		t.Fatalf("new key failed: %v", err)
 	}
 }
@@ -151,7 +152,7 @@ func TestExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Authenticate(token, time.Now().Add(2*time.Hour)); err == nil {
+	if _, _, err := s.Authenticate(token, time.Now().Add(2*time.Hour), apikey.ScopeReport); err == nil {
 		t.Fatal("expired key still authenticated")
 	}
 }
@@ -186,11 +187,11 @@ func TestTooManyKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < defaultMaxKeys-1; i++ {
-		if _, _, err := s.AddKey(project.ID, "extra", 0); err != nil {
+		if _, _, err := s.AddKey(project.ID, "extra", []string{apikey.ScopeReport}, 0); err != nil {
 			t.Fatalf("AddKey %d: %v", i, err)
 		}
 	}
-	if _, _, err := s.AddKey(project.ID, "extra", 0); err != ErrTooManyKeys {
+	if _, _, err := s.AddKey(project.ID, "extra", []string{apikey.ScopeReport}, 0); err != ErrTooManyKeys {
 		t.Fatalf("AddKey over limit = %v, want ErrTooManyKeys", err)
 	}
 }
@@ -202,5 +203,27 @@ func TestInvalidName(t *testing.T) {
 	}
 	if _, _, err := s.CreateProject(strings.Repeat("a", 65), "diy-key", 0); err == nil {
 		t.Fatal("overlong name was accepted")
+	}
+}
+
+func TestScopeSeparation(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	project, reportToken, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, _, err := s.Authenticate(reportToken, now, apikey.ScopeControl); err == nil {
+		t.Fatal("report key authenticated with the control scope")
+	}
+	_, controlToken, err := s.AddKey(project.ID, "control", []string{apikey.ScopeControl}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Authenticate(controlToken, now, apikey.ScopeControl); err != nil {
+		t.Fatalf("control key failed: %v", err)
+	}
+	if _, _, err := s.Authenticate(controlToken, now, apikey.ScopeReport); err == nil {
+		t.Fatal("control key authenticated with the report scope")
 	}
 }

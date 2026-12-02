@@ -45,9 +45,10 @@ Only an HMAC-SHA256 digest of the secret is stored, keyed by a server pepper.
 The plaintext key is returned once, when it is created. It cannot be recovered
 from the orchestrator. Compare is constant time.
 
-Keys carry the scope `report:write` and have an expiry. The default lifetime is
-90 days (`-key-ttl`); a creation request can shorten or lengthen it with
-`ttl_seconds`. A project may have at most five active keys.
+Keys carry one scope, `report:write` for reports or `control:execute` for the
+command channel, and have an expiry. The default lifetime is 90 days
+(`-key-ttl`); a creation request can shorten or lengthen it with `ttl_seconds`.
+A project may have at most five active keys.
 
 ## Enrolling a project
 
@@ -79,13 +80,13 @@ Response `201`:
 
     {
       "project": {
-        "id": "prj_9f2c1a44b7d8e310",
+        "id": "prj_<id>",
         "name": "demo-key",
         "kind": "diy-key",
         "created_at": "2026-12-02T16:14:03Z",
         "keys": [
           {
-            "id": "38e0fce522589a09",
+            "id": "<key-id>",
             "name": "default",
             "scopes": ["report:write"],
             "created_at": "2026-12-02T16:14:03Z",
@@ -387,6 +388,34 @@ A future enrollment-token flow can remove the long-lived key from the image
 entirely: the provisioned project exchanges a short-lived one-time token for
 its report key on first boot. That is not implemented in v1; until then, the
 issued key is the credential.
+
+## Control plane
+
+Control uses a separate `control:execute` key. It runs over the same outbound
+connection as reporting: the agent polls for typed commands, executes one, and
+posts the result. Commands are not arbitrary shell; they come from a fixed
+catalog per kind with typed parameters and a destructive-confirmation flag.
+
+Agent endpoints:
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/v1/commands` | control key | Fetch the next pending command, or `204` |
+| POST | `/api/v1/commands/{id}/result` | control key | Post `succeeded` or `failed` |
+
+Admin endpoints, behind OIDC or dev mode plus CSRF:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/admin/projects/{id}/commands` | List command history |
+| POST | `/api/v1/admin/projects/{id}/commands` | Queue a command |
+| POST | `/api/v1/admin/projects/{id}/commands/{cmdID}/cancel` | Cancel a pending command |
+
+Capabilities are advertised in the report (`capabilities`), and the
+orchestrator only accepts advertised actions. Commands are held in memory only;
+secret parameters and results are never persisted or written to the audit log.
+See [control-plane.md](control-plane.md) for the catalog, lifecycle, lease and
+at-least-once rules.
 
 ## Security model
 

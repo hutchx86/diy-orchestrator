@@ -1,0 +1,333 @@
+// Package control defines the typed command catalog and the in-memory command
+// queue for the push control plane.
+package control
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// Field is one parameter in an action form.
+type Field struct {
+	Name     string
+	Label    string
+	Type     string // text, number, bool, select, list, secret
+	Required bool
+	Options  []string
+	Help     string
+}
+
+// Action is one typed command an agent may execute.
+type Action struct {
+	Name        string
+	Label       string
+	Description string
+	Destructive bool
+	Fields      []Field
+}
+
+var catalogs = map[string][]Action{
+	"diy-sdwan": {
+		{
+			Name:        "site.create",
+			Label:       "Create site",
+			Description: "Add a site to the inventory and generate its WireGuard config.",
+			Fields: []Field{
+				{Name: "id", Label: "Site ID", Type: "text", Required: true, Help: "Stable slug, for example site-a."},
+				{Name: "name", Label: "Name", Type: "text", Required: true},
+				{Name: "console_addr", Label: "Console address", Type: "text", Required: true},
+				{Name: "api_key", Label: "Console API key", Type: "secret", Required: true, Help: "Integration API key from the console. Held in memory only."},
+				{Name: "unifi_site_id", Label: "UniFi site ID", Type: "text", Help: "Defaults to default."},
+				{Name: "role", Label: "Role", Type: "select", Required: true, Options: []string{"hub", "spoke"}},
+				{Name: "kind", Label: "Kind", Type: "select", Options: []string{"unifi", "fritzbox"}},
+				{Name: "lan_subnets", Label: "LAN subnets", Type: "list", Help: "One CIDR per line, for example 192.0.2.0/24."},
+				{Name: "endpoint", Label: "WireGuard endpoint", Type: "text", Help: "Required for the hub, optional for a spoke."},
+				{Name: "listen_port", Label: "Listen port", Type: "number"},
+			},
+		},
+		{
+			Name:        "site.update",
+			Label:       "Update site",
+			Description: "Change an existing site. Only supplied fields change.",
+			Fields: []Field{
+				{Name: "site_id", Label: "Site ID", Type: "text", Required: true},
+				{Name: "name", Label: "Name", Type: "text"},
+				{Name: "console_addr", Label: "Console address", Type: "text"},
+				{Name: "api_key", Label: "Console API key", Type: "secret", Help: "Leave blank to keep the current key."},
+				{Name: "lan_subnets", Label: "LAN subnets", Type: "list"},
+				{Name: "role", Label: "Role", Type: "select", Options: []string{"hub", "spoke"}},
+				{Name: "kind", Label: "Kind", Type: "select", Options: []string{"unifi", "fritzbox"}},
+			},
+		},
+		{
+			Name:        "site.delete",
+			Label:       "Delete site",
+			Description: "Remove a site and its generated config.",
+			Destructive: true,
+			Fields: []Field{
+				{Name: "site_id", Label: "Site ID", Type: "text", Required: true},
+				{Name: "confirm_name", Label: "Type the site name", Type: "text", Required: true, Help: "The agent checks this against the real site name."},
+			},
+		},
+		{
+			Name:        "site.sync",
+			Label:       "Sync site",
+			Description: "Reconcile routes and firewall policy for one site.",
+			Fields:      []Field{{Name: "site_id", Label: "Site ID", Type: "text", Required: true}},
+		},
+		{
+			Name:        "site.config",
+			Label:       "Show WireGuard config",
+			Description: "Return the generated client config for one site.",
+			Fields:      []Field{{Name: "site_id", Label: "Site ID", Type: "text", Required: true}},
+		},
+		{
+			Name:        "routes.set_enabled",
+			Label:       "Enable or disable routes",
+			Description: "Toggle the routes from one site to one peer.",
+			Fields: []Field{
+				{Name: "site_id", Label: "Site ID", Type: "text", Required: true},
+				{Name: "peer_id", Label: "Peer ID", Type: "text", Required: true},
+				{Name: "enabled", Label: "Enabled", Type: "bool", Required: true},
+			},
+		},
+		{
+			Name:        "settings.set_topology",
+			Label:       "Set topology",
+			Description: "Switch the daemon between hub-and-spoke and mesh.",
+			Fields: []Field{
+				{Name: "topology", Label: "Topology", Type: "select", Required: true, Options: []string{"hub-and-spoke", "mesh"}},
+			},
+		},
+		{
+			Name:        "endpoint.set",
+			Label:       "Set endpoint",
+			Description: "Set a site's advertised WireGuard endpoint.",
+			Fields: []Field{
+				{Name: "site_id", Label: "Site ID", Type: "text", Required: true},
+				{Name: "endpoint", Label: "Endpoint", Type: "text", Required: true},
+			},
+		},
+		{
+			Name:        "cert.pin",
+			Label:       "Pin console certificate",
+			Description: "Pin a console's self-signed certificate by SHA-256 fingerprint.",
+			Fields: []Field{
+				{Name: "site_id", Label: "Site ID", Type: "text", Required: true},
+				{Name: "fingerprint", Label: "SHA-256 fingerprint", Type: "text", Required: true},
+			},
+		},
+		{
+			Name:        "fritzbox.add",
+			Label:       "Add FRITZ!Box",
+			Description: "Add a FRITZ!Box as a WireGuard client of the hub.",
+			Fields: []Field{
+				{Name: "name", Label: "Name", Type: "text", Required: true},
+				{Name: "lan_address", Label: "LAN address", Type: "text", Required: true},
+				{Name: "endpoint", Label: "Endpoint", Type: "text"},
+			},
+		},
+		{
+			Name:        "hub.apply",
+			Label:       "Apply hub WireGuard config",
+			Description: "Regenerate and apply the hub's own wg0 interface.",
+			Destructive: true,
+		},
+	},
+	"diy-port": {
+		{
+			Name:        "instance.create",
+			Label:       "Create instance",
+			Description: "Create a new emulated AI Port instance on this host.",
+			Fields: []Field{
+				{Name: "name", Label: "Instance name", Type: "text", Required: true},
+				{Name: "iface", Label: "Interface", Type: "text", Help: "Optional; the agent uses its default."},
+				{Name: "mac", Label: "MAC address", Type: "text", Help: "Optional."},
+			},
+		},
+		{
+			Name:        "instance.restart",
+			Label:       "Restart instance",
+			Description: "Restart one instance's process group.",
+			Fields:      []Field{{Name: "name", Label: "Instance name", Type: "text", Required: true}},
+		},
+		{
+			Name:        "instance.rename",
+			Label:       "Rename advertised device",
+			Description: "Change the advertised device name. Refused while a camera is paired.",
+			Fields: []Field{
+				{Name: "name", Label: "Instance name", Type: "text", Required: true},
+				{Name: "new_name", Label: "New device name", Type: "text", Required: true, Help: "For example AI PORT X."},
+			},
+		},
+		{
+			Name:        "instance.destroy",
+			Label:       "Destroy instance",
+			Description: "Stop and remove one instance. The state directory is left in place.",
+			Destructive: true,
+			Fields: []Field{
+				{Name: "name", Label: "Instance name", Type: "text", Required: true},
+				{Name: "confirm_name", Label: "Type the instance name", Type: "text", Required: true},
+			},
+		},
+		{
+			Name:        "instance.list",
+			Label:       "List instances",
+			Description: "Return the instance registry from this host.",
+		},
+	},
+	"diy-key": {
+		{
+			Name:        "host.reboot",
+			Label:       "Reboot host",
+			Description: "Reboot the host. The project goes stale until it reports again.",
+			Destructive: true,
+		},
+	},
+}
+
+// Actions returns the catalog for a kind.
+func Actions(kind string) []Action {
+	return catalogs[kind]
+}
+
+// Find returns one action from a kind's catalog.
+func Find(kind, name string) (Action, bool) {
+	for _, a := range catalogs[kind] {
+		if a.Name == name {
+			return a, true
+		}
+	}
+	return Action{}, false
+}
+
+// Normalize validates raw parameters against the action and returns a typed
+// map. Unknown fields are rejected.
+func Normalize(a Action, raw map[string]any) (map[string]any, error) {
+	known := make(map[string]Field, len(a.Fields))
+	for _, f := range a.Fields {
+		known[f.Name] = f
+	}
+	for name := range raw {
+		if _, ok := known[name]; !ok {
+			return nil, fmt.Errorf("%w: unknown field %q", ErrInvalidParams, name)
+		}
+	}
+	out := make(map[string]any, len(raw))
+	for _, f := range a.Fields {
+		v, present := raw[f.Name]
+		if !present || v == nil {
+			if f.Required {
+				return nil, fmt.Errorf("%w: %s is required", ErrInvalidParams, f.Name)
+			}
+			continue
+		}
+		nv, err := normalizeField(f, v)
+		if err != nil {
+			return nil, err
+		}
+		out[f.Name] = nv
+	}
+	return out, nil
+}
+
+func normalizeField(f Field, v any) (any, error) {
+	switch f.Type {
+	case "text", "secret":
+		s := strings.TrimSpace(fmt.Sprint(v))
+		if f.Required && s == "" {
+			return nil, fmt.Errorf("%w: %s is required", ErrInvalidParams, f.Name)
+		}
+		return s, nil
+	case "number":
+		switch n := v.(type) {
+		case float64:
+			return n, nil
+		case int:
+			return float64(n), nil
+		case json.Number:
+			parsed, err := n.Float64()
+			if err != nil {
+				return nil, fmt.Errorf("%w: %s is not a number", ErrInvalidParams, f.Name)
+			}
+			return parsed, nil
+		case string:
+			parsed, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %s is not a number", ErrInvalidParams, f.Name)
+			}
+			return parsed, nil
+		}
+		return nil, fmt.Errorf("%w: %s is not a number", ErrInvalidParams, f.Name)
+	case "bool":
+		switch b := v.(type) {
+		case bool:
+			return b, nil
+		case string:
+			switch strings.ToLower(strings.TrimSpace(b)) {
+			case "true", "1", "on", "yes":
+				return true, nil
+			case "false", "0", "off", "no":
+				return false, nil
+			}
+		}
+		return nil, fmt.Errorf("%w: %s is not a boolean", ErrInvalidParams, f.Name)
+	case "select":
+		s := strings.TrimSpace(fmt.Sprint(v))
+		for _, opt := range f.Options {
+			if s == opt {
+				return s, nil
+			}
+		}
+		return nil, fmt.Errorf("%w: %s must be one of %s", ErrInvalidParams, f.Name, strings.Join(f.Options, ", "))
+	case "list":
+		items := toStringSlice(v)
+		if f.Required && len(items) == 0 {
+			return nil, fmt.Errorf("%w: %s is required", ErrInvalidParams, f.Name)
+		}
+		return items, nil
+	}
+	return nil, fmt.Errorf("%w: unsupported field type %q", ErrInvalidParams, f.Type)
+}
+
+func toStringSlice(v any) []string {
+	switch x := v.(type) {
+	case []string:
+		return cleanStrings(x)
+	case []any:
+		out := make([]string, 0, len(x))
+		for _, item := range x {
+			out = append(out, fmt.Sprint(item))
+		}
+		return cleanStrings(out)
+	case string:
+		return cleanStrings(strings.FieldsFunc(x, func(r rune) bool {
+			return r == ',' || r == '\n' || r == '\r'
+		}))
+	}
+	return nil
+}
+
+func cleanStrings(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// SecretFields returns the names of secret parameters.
+func SecretFields(a Action) []string {
+	out := make([]string, 0)
+	for _, f := range a.Fields {
+		if f.Type == "secret" {
+			out = append(out, f.Name)
+		}
+	}
+	return out
+}

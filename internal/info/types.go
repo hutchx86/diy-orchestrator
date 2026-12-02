@@ -35,6 +35,10 @@ type DeviceInfo struct {
 	States      []State           `json:"states"`
 	Entities    []Entity          `json:"entities"`
 	Links       map[string]string `json:"links,omitempty"`
+
+	// Capabilities lists the control actions the agent can execute. It is
+	// optional so a monitoring-only agent remains valid.
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // Instance identifies the daemon instance and its coarse health.

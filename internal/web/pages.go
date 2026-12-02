@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
@@ -54,13 +55,21 @@ func (s *Server) handleAddKeyForm(w http.ResponseWriter, r *http.Request) {
 	}
 	days, _ := strconv.Atoi(r.PostFormValue("ttl_days"))
 	ttl := time.Duration(days) * 24 * time.Hour
-	project, key, err := s.cfg.Store.AddKey(r.PathValue("id"), r.PostFormValue("name"), ttl)
+	scopes := []string{apikey.ScopeReport}
+	if r.PostFormValue("scope") == "control" {
+		scopes = []string{apikey.ScopeControl}
+	}
+	project, key, err := s.cfg.Store.AddKey(r.PathValue("id"), r.PostFormValue("name"), scopes, ttl)
 	if err != nil {
 		s.render(w, "projects", s.projectsData(w, r, s.cfg.Store.Snapshot(), formError(err)))
 		return
 	}
+	action := "Key issued"
+	if scopes[0] == apikey.ScopeControl {
+		action = "Control key issued"
+	}
 	s.finishKey(w, r, oneTimeItem{
-		Action:      "Key issued",
+		Action:      action,
 		ProjectName: project.Name,
 		Kind:        project.Kind,
 		Endpoint:    s.reportEndpoint(r),

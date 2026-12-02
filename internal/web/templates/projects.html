@@ -45,7 +45,7 @@
           {{range .Projects}}
             {{$project := .}}
             <tr>
-              <td><div class="nm">{{.Name}}</div><div class="sub">{{.ID}}</div></td>
+              <td><div class="nm"><a href="/projects/{{.ID}}">{{.Name}}</a></div><div class="sub">{{.ID}}</div></td>
               <td>{{if .Kind}}<span class="kind {{.KindClass}}">{{.Kind}}</span>{{else}}<span class="muted">any</span>{{end}}</td>
               <td>{{if .Stale}}<span class="status bad">{{.LastReport}}</span>{{else}}<span class="status ok">{{.LastReport}}</span>{{end}}</td>
               <td>
@@ -71,6 +71,7 @@
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <input name="name" placeholder="key name" maxlength="64" autocomplete="off">
                   <input name="ttl_days" type="number" min="1" max="365" placeholder="TTL days">
+                  <select name="scope"><option value="report">report</option><option value="control">control</option></select>
                   <button class="btn small" type="submit">Add key</button>
                 </form>
               </td>

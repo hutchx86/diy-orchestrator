@@ -1,0 +1,337 @@
+package control
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+)
+
+// Status is the command lifecycle state.
+type Status string
+
+const (
+	StatusPending   Status = "pending"
+	StatusDelivered Status = "delivered"
+	StatusSucceeded Status = "succeeded"
+	StatusFailed    Status = "failed"
+	StatusExpired   Status = "expired"
+	StatusCancelled Status = "cancelled"
+)
+
+// Command is one queued control action. Parameters are held in memory only.
+type Command struct {
+	ID          string         `json:"id"`
+	ProjectID   string         `json:"project_id"`
+	Action      string         `json:"action"`
+	Params      map[string]any `json:"params,omitempty"`
+	Status      Status         `json:"status"`
+	CreatedAt   time.Time      `json:"created_at"`
+	DeliveredAt *time.Time     `json:"delivered_at,omitempty"`
+	CompletedAt *time.Time     `json:"completed_at,omitempty"`
+	LeaseUntil  *time.Time     `json:"lease_until,omitempty"`
+	Attempts    int            `json:"attempts"`
+	Result      map[string]any `json:"result,omitempty"`
+	Error       string         `json:"error,omitempty"`
+	RequestedBy string         `json:"requested_by,omitempty"`
+
+	secretFields []string
+}
+
+var (
+	ErrInvalidAction = errors.New("control: unknown action")
+	ErrInvalidParams = errors.New("control: invalid parameters")
+	ErrConfirmation  = errors.New("control: destructive action requires confirmation")
+	ErrQueueFull     = errors.New("control: command queue is full")
+	ErrNotFound      = errors.New("control: command not found")
+	ErrNotDelivered  = errors.New("control: command is not delivered")
+	ErrInFlight      = errors.New("control: command is already in flight")
+	ErrInvalidStatus = errors.New("control: result status must be succeeded or failed")
+)
+
+// Manager owns the in-memory command queue. Nothing is persisted, so pending
+// commands and history are lost on restart. Secrets never reach disk.
+type Manager struct {
+	mu            sync.Mutex
+	commands      map[string]*Command
+	byProject     map[string][]string
+	maxPerProject int
+	lease         time.Duration
+	maxAttempts   int
+	pendingTTL    time.Duration
+	now           func() time.Time
+	audit         func(string, map[string]any)
+}
+
+// New builds a manager. audit may be nil.
+func New(audit func(string, map[string]any)) *Manager {
+	return &Manager{
+		commands:      make(map[string]*Command),
+		byProject:     make(map[string][]string),
+		maxPerProject: 50,
+		lease:         60 * time.Second,
+		maxAttempts:   3,
+		pendingTTL:    10 * time.Minute,
+		now:           time.Now,
+		audit:         audit,
+	}
+}
+
+// Submit validates and queues a command.
+func (m *Manager) Submit(projectID, kind, action string, raw map[string]any, confirm bool, requestedBy string) (Command, error) {
+	a, ok := Find(kind, action)
+	if !ok {
+		return Command{}, fmt.Errorf("%w: %q", ErrInvalidAction, action)
+	}
+	if a.Destructive && !confirm {
+		return Command{}, ErrConfirmation
+	}
+	params, err := Normalize(a, raw)
+	if err != nil {
+		return Command{}, err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	m.sweepLocked(now)
+
+	active := 0
+	for _, id := range m.byProject[projectID] {
+		switch m.commands[id].Status {
+		case StatusPending, StatusDelivered:
+			active++
+		}
+	}
+	if active >= m.maxPerProject {
+		return Command{}, ErrQueueFull
+	}
+
+	id, err := newCommandID()
+	if err != nil {
+		return Command{}, err
+	}
+	cmd := &Command{
+		ID:           id,
+		ProjectID:    projectID,
+		Action:       action,
+		Params:       params,
+		Status:       StatusPending,
+		CreatedAt:    now,
+		RequestedBy:  requestedBy,
+		secretFields: SecretFields(a),
+	}
+	m.commands[id] = cmd
+	m.byProject[projectID] = append(m.byProject[projectID], id)
+	m.log("command_created", map[string]any{
+		"project_id": projectID, "command_id": id, "action": action,
+		"destructive": a.Destructive, "requested_by": requestedBy,
+	})
+	return adminCopy(cmd), nil
+}
+
+// Next delivers the oldest pending command for a project. It returns false
+// when nothing is pending or another command is still in flight.
+func (m *Manager) Next(projectID string) (Command, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	m.sweepLocked(now)
+
+	for _, id := range m.byProject[projectID] {
+		if m.commands[id].Status == StatusDelivered {
+			return Command{}, false
+		}
+	}
+	for _, id := range m.byProject[projectID] {
+		cmd := m.commands[id]
+		if cmd.Status != StatusPending {
+			continue
+		}
+		at := now
+		lease := now.Add(m.lease)
+		cmd.Status = StatusDelivered
+		cmd.DeliveredAt = &at
+		cmd.LeaseUntil = &lease
+		cmd.Attempts++
+		m.log("command_delivered", map[string]any{
+			"project_id": projectID, "command_id": id, "action": cmd.Action,
+			"attempt": cmd.Attempts,
+		})
+		return fullCopy(cmd), true
+	}
+	return Command{}, false
+}
+
+// Result completes a delivered command. A repeat result for a completed
+// command is idempotent.
+func (m *Manager) Result(projectID, commandID, status string, result map[string]any, errMsg string) (Command, error) {
+	if status != string(StatusSucceeded) && status != string(StatusFailed) {
+		return Command{}, ErrInvalidStatus
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cmd, ok := m.commands[commandID]
+	if !ok || cmd.ProjectID != projectID {
+		return Command{}, ErrNotFound
+	}
+	switch cmd.Status {
+	case StatusSucceeded, StatusFailed, StatusExpired, StatusCancelled:
+		return adminCopy(cmd), nil
+	case StatusDelivered:
+	default:
+		return Command{}, ErrNotDelivered
+	}
+	now := m.now()
+	cmd.Status = Status(status)
+	cmd.Result = cloneMap(result)
+	cmd.Error = errMsg
+	cmd.CompletedAt = &now
+	cmd.LeaseUntil = nil
+	if status == string(StatusSucceeded) {
+		cmd.Error = ""
+	}
+	m.log("command_result", map[string]any{
+		"project_id": projectID, "command_id": commandID, "action": cmd.Action,
+		"status": status,
+	})
+	return adminCopy(cmd), nil
+}
+
+// Cancel cancels a pending command. A delivered command cannot be cancelled.
+func (m *Manager) Cancel(projectID, commandID string) (Command, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cmd, ok := m.commands[commandID]
+	if !ok || cmd.ProjectID != projectID {
+		return Command{}, ErrNotFound
+	}
+	if cmd.Status == StatusDelivered {
+		return Command{}, ErrInFlight
+	}
+	if cmd.Status != StatusPending {
+		return adminCopy(cmd), nil
+	}
+	now := m.now()
+	cmd.Status = StatusCancelled
+	cmd.CompletedAt = &now
+	m.log("command_cancelled", map[string]any{
+		"project_id": projectID, "command_id": commandID, "action": cmd.Action,
+	})
+	return adminCopy(cmd), nil
+}
+
+// List returns newest first, with secret parameters redacted.
+func (m *Manager) List(projectID string, limit int) []Command {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sweepLocked(m.now())
+	ids := m.byProject[projectID]
+	if limit <= 0 || limit > len(ids) {
+		limit = len(ids)
+	}
+	out := make([]Command, 0, limit)
+	for i := len(ids) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, adminCopy(m.commands[ids[i]]))
+	}
+	return out
+}
+
+// Get returns one command with secrets redacted.
+func (m *Manager) Get(projectID, commandID string) (Command, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cmd, ok := m.commands[commandID]
+	if !ok || cmd.ProjectID != projectID {
+		return Command{}, false
+	}
+	return adminCopy(cmd), true
+}
+
+// Sweep expires old pending and delivered commands.
+func (m *Manager) Sweep() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sweepLocked(m.now())
+}
+
+func (m *Manager) sweepLocked(now time.Time) {
+	for _, cmd := range m.commands {
+		switch cmd.Status {
+		case StatusPending:
+			if now.Sub(cmd.CreatedAt) > m.pendingTTL {
+				cmd.Status = StatusExpired
+				at := now
+				cmd.CompletedAt = &at
+			}
+		case StatusDelivered:
+			if cmd.LeaseUntil != nil && now.After(*cmd.LeaseUntil) {
+				cmd.LeaseUntil = nil
+				cmd.DeliveredAt = nil
+				if cmd.Attempts >= m.maxAttempts {
+					cmd.Status = StatusExpired
+					at := now
+					cmd.CompletedAt = &at
+				} else {
+					cmd.Status = StatusPending
+				}
+			}
+		}
+	}
+}
+
+func (m *Manager) log(event string, fields map[string]any) {
+	if m.audit != nil {
+		m.audit(event, fields)
+	}
+}
+
+func adminCopy(cmd *Command) Command {
+	out := *cmd
+	out.Params = redact(cmd.Params, cmd.secretFields)
+	out.Result = cloneMap(cmd.Result)
+	out.secretFields = nil
+	return out
+}
+
+func fullCopy(cmd *Command) Command {
+	out := *cmd
+	out.Params = cloneMap(cmd.Params)
+	out.Result = cloneMap(cmd.Result)
+	out.secretFields = nil
+	return out
+}
+
+func redact(params map[string]any, secrets []string) map[string]any {
+	if params == nil {
+		return nil
+	}
+	out := cloneMap(params)
+	for _, key := range secrets {
+		if _, ok := out[key]; ok {
+			out[key] = "[redacted]"
+		}
+	}
+	return out
+}
+
+func cloneMap(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func newCommandID() (string, error) {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("control: generate command id: %w", err)
+	}
+	return "cmd_" + hex.EncodeToString(b), nil
+}

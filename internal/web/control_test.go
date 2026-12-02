@@ -1,0 +1,220 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/info"
+	"github.com/hutchx86/diy-orchestrator/internal/store"
+)
+
+func controlKey(t *testing.T, st *store.Store, projectID string) string {
+	t.Helper()
+	_, token, err := st.AddKey(projectID, "control", []string{apikey.ScopeControl}, 0)
+	if err != nil {
+		t.Fatalf("AddKey control: %v", err)
+	}
+	return token
+}
+
+func csrfPair(t *testing.T, h http.Handler) (string, *http.Cookie) {
+	t.Helper()
+	rr := serve(h, httptest.NewRequest(http.MethodGet, "/csrf", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("csrf status = %d", rr.Code)
+	}
+	var resp struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("csrf decode: %v", err)
+	}
+	cookies := rr.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("csrf cookie missing")
+	}
+	return resp.Token, cookies[0]
+}
+
+func createCommand(t *testing.T, h http.Handler, csrf string, cookie *http.Cookie, projectID, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/projects/"+projectID+"/commands", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.AddCookie(cookie)
+	return serve(h, req)
+}
+
+func agentNext(t *testing.T, h http.Handler, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/commands", nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	return serve(h, req)
+}
+
+func recordCaps(t *testing.T, st *store.Store, project store.ProjectView, kind string, now time.Time, caps ...string) {
+	t.Helper()
+	d := infoFrom(reportBody(kind, now))
+	d.Capabilities = caps
+	if err := st.RecordReport(project.ID, project.Keys[0].ID, d, now); err != nil {
+		t.Fatalf("RecordReport: %v", err)
+	}
+}
+
+func TestControlScopeRequired(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, reportToken := project(t, st, "key-1", "diy-key")
+
+	if rr := agentNext(t, srv.Handler(), reportToken); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("report key status = %d, want 401", rr.Code)
+	}
+	key := controlKey(t, st, p.ID)
+	if rr := agentNext(t, srv.Handler(), key); rr.Code != http.StatusNoContent {
+		t.Fatalf("control key status = %d, want 204", rr.Code)
+	}
+}
+
+func TestCommandLifecycle(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	recordCaps(t, st, p, "diy-key", now, "host.reboot")
+	key := controlKey(t, st, p.ID)
+	h := srv.Handler()
+
+	csrf, cookie := csrfPair(t, h)
+	rr := createCommand(t, h, csrf, cookie, p.ID, `{"action":"host.reboot","confirm":true}`)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+
+	next := agentNext(t, h, key)
+	if next.Code != http.StatusOK {
+		t.Fatalf("next status = %d", next.Code)
+	}
+	var got struct {
+		Command struct {
+			ID     string `json:"id"`
+			Action string `json:"action"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(next.Body.Bytes(), &got); err != nil {
+		t.Fatalf("next decode: %v", err)
+	}
+	if got.Command.Action != "host.reboot" || got.Command.ID == "" {
+		t.Fatalf("command = %+v", got.Command)
+	}
+
+	resultReq := httptest.NewRequest(http.MethodPost, "/api/v1/commands/"+got.Command.ID+"/result",
+		strings.NewReader(`{"status":"succeeded","result":{"rebooted":true}}`))
+	resultReq.Header.Set("Authorization", "Bearer "+key)
+	resultReq.Header.Set("Content-Type", "application/json")
+	if rr := serve(h, resultReq); rr.Code != http.StatusOK {
+		t.Fatalf("result status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+
+	list := serve(h, httptest.NewRequest(http.MethodGet, "/api/v1/admin/projects/"+p.ID+"/commands", nil))
+	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), "succeeded") {
+		t.Fatalf("list status = %d body = %s", list.Code, list.Body.String())
+	}
+}
+
+func TestCommandRequiresConfirmation(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	recordCaps(t, st, p, "diy-key", now, "host.reboot")
+	h := srv.Handler()
+	csrf, cookie := csrfPair(t, h)
+	rr := createCommand(t, h, csrf, cookie, p.ID, `{"action":"host.reboot","confirm":false}`)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "confirmation_required") {
+		t.Fatalf("status = %d body = %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestCommandUnsupportedAction(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	recordCaps(t, st, p, "diy-key", now) // no capabilities advertised
+	h := srv.Handler()
+	csrf, cookie := csrfPair(t, h)
+	rr := createCommand(t, h, csrf, cookie, p.ID, `{"action":"host.reboot","confirm":true}`)
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("status = %d body = %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestCommandSecretRedacted(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "hub", "diy-sdwan")
+	recordCaps(t, st, p, "diy-sdwan", now, "site.create")
+	h := srv.Handler()
+	csrf, cookie := csrfPair(t, h)
+	body := `{"action":"site.create","params":{"id":"x","name":"X","console_addr":"192.0.2.1","api_key":"super-secret","role":"spoke","lan_subnets":"192.0.2.0/24"}}`
+	rr := createCommand(t, h, csrf, cookie, p.ID, body)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status = %d body = %s", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), "super-secret") {
+		t.Fatal("create response leaked the console API key")
+	}
+	if !strings.Contains(rr.Body.String(), "[redacted]") {
+		t.Fatal("create response did not mark the secret as redacted")
+	}
+}
+
+func TestProjectPage(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	recordCaps(t, st, p, "diy-key", now, "host.reboot")
+	controlKey(t, st, p.ID)
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"Reboot host", "Control keys", "Command history"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+}
+
+func TestProjectPageRenameBlockedByCamera(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	d := infoFrom(reportBody("diy-port", now))
+	d.Capabilities = []string{"instance.rename"}
+	d.Entities = []info.Entity{{ID: "cam-1", Kind: "camera", Name: "front-door", Health: "ok"}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	if !strings.Contains(rr.Body.String(), "camera(s) are paired") {
+		t.Fatal("rename precondition was not rendered")
+	}
+}
+
+func TestProjectPageUnknown(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/prj_missing", nil))
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", rr.Code)
+	}
+}
