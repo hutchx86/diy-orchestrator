@@ -435,6 +435,9 @@ Admin endpoints, behind OIDC or dev mode plus CSRF:
 Capabilities are advertised in the report (`capabilities`), and the
 orchestrator only accepts advertised actions. Commands are held in memory only;
 secret parameters and results are never persisted or written to the audit log.
+For `site.delete`, the API validates `confirm_name` against the selected site in
+the last report before queueing; the UI shows the sites as a dropdown and keeps
+the delete button disabled until the name matches.
 See [control-plane.md](control-plane.md) for the catalog, lifecycle, lease and
 at-least-once rules.
 

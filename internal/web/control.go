@@ -115,6 +115,10 @@ func (s *Server) handleCreateCommand(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "unsupported_action", err.Error())
 		return
 	}
+	if err := s.checkCommandPreconditions(project, req.Action, req.Params); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "precondition_failed", err.Error())
+		return
+	}
 	cmd, err := s.cfg.Control.Submit(project.ID, kind, req.Action, req.Params, req.Confirm, requestedBy(r))
 	if err != nil {
 		writeControlError(w, err)
@@ -173,7 +177,23 @@ type actionView struct {
 	Description string
 	Destructive bool
 	Blocked     string
-	Fields      []control.Field
+	SubmitLabel string
+	Fields      []fieldView
+}
+
+type fieldView struct {
+	Name          string
+	Label         string
+	Type          string
+	Required      bool
+	Help          string
+	ConfirmSource string
+	Options       []fieldOption
+}
+
+type fieldOption struct {
+	Value string
+	Label string
 }
 
 type commandView struct {
@@ -217,24 +237,98 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "project", s.projectPageData(w, r, project, "", err.Error()))
 		return
 	}
+	s.render(w, "action", s.actionPageData(w, r, project, action, ""))
+}
+
+func (s *Server) actionPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, action control.Action, errMsg string) actionPage {
+	snapshot := s.cfg.Store.Snapshot()
+	_, _, _, alerts := s.buildDevices(snapshot)
+	base := s.newBase(w, r, "Project control", project.Name, "projects")
+	base.DevicesCount = len(snapshot)
+	base.AlertCount = alerts
+	return actionPage{
+		baseData: base,
+		Project:  project,
+		Action:   s.buildActionView(project, action),
+		Error:    errMsg,
+	}
+}
+
+func (s *Server) buildActionView(project store.ProjectView, action control.Action) actionView {
 	av := actionView{
 		Name:        action.Name,
 		Label:       action.Label,
 		Description: action.Description,
 		Destructive: action.Destructive,
-		Fields:      action.Fields,
+		SubmitLabel: submitLabel(action.Name),
+		Fields:      s.fieldsFor(project, action.Fields),
 	}
 	if action.Name == "instance.rename" {
 		if n := cameraCount(project); n > 0 {
 			av.Blocked = fmt.Sprintf("%d camera(s) are paired. Unpair every camera before renaming.", n)
 		}
 	}
-	snapshot := s.cfg.Store.Snapshot()
-	_, _, _, alerts := s.buildDevices(snapshot)
-	base := s.newBase(w, r, "Project control", project.Name, "projects")
-	base.DevicesCount = len(snapshot)
-	base.AlertCount = alerts
-	s.render(w, "action", actionPage{baseData: base, Project: project, Action: av})
+	for _, f := range action.Fields {
+		if f.OptionsFrom != "" && countEntities(project, f.OptionsFrom) == 0 {
+			av.Blocked = fmt.Sprintf("No %s records are in the last report yet.", plural(f.OptionsFrom))
+			break
+		}
+	}
+	return av
+}
+
+func (s *Server) fieldsFor(project store.ProjectView, fields []control.Field) []fieldView {
+	out := make([]fieldView, 0, len(fields))
+	for _, f := range fields {
+		fv := fieldView{
+			Name:          f.Name,
+			Label:         f.Label,
+			Type:          f.Type,
+			Required:      f.Required,
+			Help:          f.Help,
+			ConfirmSource: f.ConfirmSource,
+		}
+		if f.OptionsFrom != "" {
+			if project.Report != nil {
+				for _, e := range project.Report.Entities {
+					if e.Kind == f.OptionsFrom {
+						label := e.Name
+						if label == "" {
+							label = e.ID
+						}
+						fv.Options = append(fv.Options, fieldOption{Value: e.ID, Label: label})
+					}
+				}
+			}
+		} else {
+			for _, o := range f.Options {
+				fv.Options = append(fv.Options, fieldOption{Value: o, Label: o})
+			}
+		}
+		out = append(out, fv)
+	}
+	return out
+}
+
+func submitLabel(action string) string {
+	switch action {
+	case "site.delete":
+		return "Delete site"
+	case "instance.destroy":
+		return "Destroy instance"
+	case "host.reboot":
+		return "Reboot host"
+	case "hub.apply":
+		return "Apply hub config"
+	}
+	return "Queue action"
+}
+
+func plural(s string) string {
+	if s == "site" {
+		return "sites"
+	}
+	return s + "s"
 }
 
 func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, notice, errMsg string) projectPage {
@@ -250,7 +344,6 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 	for _, c := range caps {
 		allowed[c] = true
 	}
-	cameras := cameraCount(project)
 	entityLabel, entityCount := projectEntityMeta(kind, project)
 
 	groupOrder := make([]string, 0)
@@ -259,16 +352,7 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 		if !allowed[a.Name] {
 			continue
 		}
-		av := actionView{
-			Name:        a.Name,
-			Label:       a.Label,
-			Description: a.Description,
-			Destructive: a.Destructive,
-			Fields:      a.Fields,
-		}
-		if a.Name == "instance.rename" && cameras > 0 {
-			av.Blocked = fmt.Sprintf("%d camera(s) are paired. Unpair every camera before renaming.", cameras)
-		}
+		av := s.buildActionView(project, a)
 		group := a.Group
 		if group == "" {
 			group = "Actions"
@@ -359,11 +443,46 @@ func (s *Server) handleCreateCommandForm(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	confirm := r.PostFormValue("confirm") != ""
+	if err := s.checkCommandPreconditions(project, action.Name, params); err != nil {
+		s.render(w, "action", s.actionPageData(w, r, project, action, err.Error()))
+		return
+	}
 	if _, err := s.cfg.Control.Submit(project.ID, kind, action.Name, params, confirm, requestedBy(r)); err != nil {
-		s.render(w, "project", s.projectPageData(w, r, project, "", controlFormError(err)))
+		s.render(w, "action", s.actionPageData(w, r, project, action, controlFormError(err)))
 		return
 	}
 	http.Redirect(w, r, "/projects/"+project.ID+"?queued="+url.QueryEscape(action.Name), http.StatusSeeOther)
+}
+
+func (s *Server) checkCommandPreconditions(project store.ProjectView, actionName string, params map[string]any) error {
+	switch actionName {
+	case "site.delete":
+		siteID, _ := params["site_id"].(string)
+		confirm, _ := params["confirm_name"].(string)
+		if project.Report == nil {
+			return errors.New("the hub has not reported any sites yet")
+		}
+		for _, e := range project.Report.Entities {
+			if e.Kind == "site" && e.ID == siteID {
+				name := e.Name
+				if name == "" {
+					name = e.ID
+				}
+				if strings.TrimSpace(confirm) != name {
+					return fmt.Errorf("the confirmation must match the selected site name (%s)", name)
+				}
+				return nil
+			}
+		}
+		return errors.New("the selected site is not in the hub's last report")
+	case "instance.destroy":
+		name, _ := params["name"].(string)
+		confirm, _ := params["confirm_name"].(string)
+		if strings.TrimSpace(confirm) != strings.TrimSpace(name) {
+			return errors.New("the confirmation must match the instance name")
+		}
+	}
+	return nil
 }
 
 func (s *Server) handleCancelCommandForm(w http.ResponseWriter, r *http.Request) {

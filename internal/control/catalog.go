@@ -11,12 +11,14 @@ import (
 
 // Field is one parameter in an action form.
 type Field struct {
-	Name     string
-	Label    string
-	Type     string // text, number, bool, select, list, secret
-	Required bool
-	Options  []string
-	Help     string
+	Name          string
+	Label         string
+	Type          string // text, number, bool, select, list, secret
+	Required      bool
+	Options       []string
+	OptionsFrom   string // entity kind used to populate a dynamic select
+	ConfirmSource string // field name that must match this field's text
+	Help          string
 }
 
 // Action is one typed command an agent may execute.
@@ -55,7 +57,7 @@ var catalogs = map[string][]Action{
 			Label:       "Update site",
 			Description: "Change an existing site. Only supplied fields change.",
 			Fields: []Field{
-				{Name: "site_id", Label: "Site ID", Type: "text", Required: true},
+				{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site"},
 				{Name: "name", Label: "Name", Type: "text"},
 				{Name: "console_addr", Label: "Console address", Type: "text"},
 				{Name: "api_key", Label: "Console API key", Type: "secret", Help: "Leave blank to keep the current key."},
@@ -71,8 +73,8 @@ var catalogs = map[string][]Action{
 			Description: "Remove a site and its generated config.",
 			Destructive: true,
 			Fields: []Field{
-				{Name: "site_id", Label: "Site ID", Type: "text", Required: true},
-				{Name: "confirm_name", Label: "Type the site name", Type: "text", Required: true, Help: "The agent checks this against the real site name."},
+				{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site", Help: "Choose from the sites this hub last reported."},
+				{Name: "confirm_name", Label: "Type the site name", Type: "text", Required: true, ConfirmSource: "site_id", Help: "Must match the selected site name exactly."},
 			},
 		},
 		{
@@ -80,14 +82,14 @@ var catalogs = map[string][]Action{
 			Group:       "Sites",
 			Label:       "Sync site",
 			Description: "Reconcile routes and firewall policy for one site.",
-			Fields:      []Field{{Name: "site_id", Label: "Site ID", Type: "text", Required: true}},
+			Fields:      []Field{{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site"}},
 		},
 		{
 			Name:        "site.config",
 			Group:       "Sites",
 			Label:       "Show WireGuard config",
 			Description: "Return the generated client config for one site.",
-			Fields:      []Field{{Name: "site_id", Label: "Site ID", Type: "text", Required: true}},
+			Fields:      []Field{{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site"}},
 		},
 		{
 			Name:        "routes.set_enabled",
@@ -95,8 +97,8 @@ var catalogs = map[string][]Action{
 			Label:       "Enable or disable routes",
 			Description: "Toggle the routes from one site to one peer.",
 			Fields: []Field{
-				{Name: "site_id", Label: "Site ID", Type: "text", Required: true},
-				{Name: "peer_id", Label: "Peer ID", Type: "text", Required: true},
+				{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site"},
+				{Name: "peer_id", Label: "Peer", Type: "select", Required: true, OptionsFrom: "site"},
 				{Name: "enabled", Label: "Enabled", Type: "bool", Required: true},
 			},
 		},
@@ -115,7 +117,7 @@ var catalogs = map[string][]Action{
 			Label:       "Set endpoint",
 			Description: "Set a site's advertised WireGuard endpoint.",
 			Fields: []Field{
-				{Name: "site_id", Label: "Site ID", Type: "text", Required: true},
+				{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site"},
 				{Name: "endpoint", Label: "Endpoint", Type: "text", Required: true},
 			},
 		},
@@ -125,7 +127,7 @@ var catalogs = map[string][]Action{
 			Label:       "Pin console certificate",
 			Description: "Pin a console's self-signed certificate by SHA-256 fingerprint.",
 			Fields: []Field{
-				{Name: "site_id", Label: "Site ID", Type: "text", Required: true},
+				{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site"},
 				{Name: "fingerprint", Label: "SHA-256 fingerprint", Type: "text", Required: true},
 			},
 		},
@@ -294,6 +296,12 @@ func normalizeField(f Field, v any) (any, error) {
 		return nil, fmt.Errorf("%w: %s is not a boolean", ErrInvalidParams, f.Name)
 	case "select":
 		s := strings.TrimSpace(fmt.Sprint(v))
+		if f.OptionsFrom != "" {
+			if f.Required && s == "" {
+				return nil, fmt.Errorf("%w: %s is required", ErrInvalidParams, f.Name)
+			}
+			return s, nil
+		}
 		for _, opt := range f.Options {
 			if s == opt {
 				return s, nil

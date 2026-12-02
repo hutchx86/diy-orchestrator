@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -221,7 +222,7 @@ func TestActionPage(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"Reboot host", "Queue action", "I understand", "Cancel"} {
+	for _, want := range []string{"Reboot host", "Reboot host</button>", "I understand", "Cancel"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
 		}
@@ -289,6 +290,65 @@ func TestProjectMetaByKind(t *testing.T) {
 		if c.kind == "diy-sdwan" && strings.Contains(body, "Paired cameras") {
 			t.Error("diy-sdwan page shows a paired camera count")
 		}
+	}
+}
+
+func TestSiteDeleteAction(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "hub", "diy-sdwan")
+	d := infoFrom(reportBody("diy-sdwan", now))
+	d.Capabilities = []string{"site.delete"}
+	d.Entities = []info.Entity{{ID: "site-a", Kind: "site", Name: "Site A", Health: "ok"}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	page := serve(h, httptest.NewRequest(http.MethodGet, "/projects/"+p.ID+"/actions/site.delete", nil))
+	if page.Code != http.StatusOK {
+		t.Fatalf("page status = %d", page.Code)
+	}
+	body := page.Body.String()
+	for _, want := range []string{
+		`<option value="site-a" data-name="Site A">Site A</option>`,
+		`data-confirm-source="param_site_id"`,
+		"Delete site",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+
+	csrf, cookie := csrfPair(t, h)
+	post := func(confirm string) *httptest.ResponseRecorder {
+		form := url.Values{
+			"action":             {"site.delete"},
+			"param_site_id":      {"site-a"},
+			"param_confirm_name": {confirm},
+			"confirm":            {"yes"},
+			"csrf":               {csrf},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/projects/"+p.ID+"/commands", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(cookie)
+		return serve(h, req)
+	}
+
+	wrong := post("gilzem")
+	if wrong.Code != http.StatusOK || !strings.Contains(wrong.Body.String(), "the confirmation must match the selected site name") {
+		t.Fatalf("wrong confirmation: status = %d body = %s", wrong.Code, wrong.Body.String())
+	}
+	if got := srv.cfg.Control.List(p.ID, 10); len(got) != 0 {
+		t.Fatal("wrong confirmation queued a command")
+	}
+
+	right := post("Site A")
+	if right.Code != http.StatusSeeOther {
+		t.Fatalf("right confirmation: status = %d body = %s", right.Code, right.Body.String())
+	}
+	if got := srv.cfg.Control.List(p.ID, 10); len(got) != 1 || got[0].Action != "site.delete" {
+		t.Fatalf("queued = %+v", got)
 	}
 }
 

@@ -25,7 +25,7 @@
             <label for="param_{{.Name}}">{{.Label}}{{if .Required}} <span class="req">required</span>{{end}}</label>
             {{if eq .Type "select"}}
               <select id="param_{{.Name}}" name="param_{{.Name}}">
-                {{range .Options}}<option value="{{.}}">{{.}}</option>{{end}}
+                {{range .Options}}<option value="{{.Value}}" data-name="{{.Label}}">{{.Label}}</option>{{end}}
               </select>
             {{else if eq .Type "bool"}}
               <label class="check"><input type="checkbox" id="param_{{.Name}}" name="param_{{.Name}}" value="true"> Enabled</label>
@@ -36,7 +36,7 @@
             {{else if eq .Type "number"}}
               <input id="param_{{.Name}}" type="number" step="any" name="param_{{.Name}}">
             {{else}}
-              <input id="param_{{.Name}}" type="text" name="param_{{.Name}}">
+              <input id="param_{{.Name}}" type="text" name="param_{{.Name}}"{{if .ConfirmSource}} data-confirm-source="param_{{.ConfirmSource}}"{{end}}>
             {{end}}
             {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
           </div>
@@ -47,7 +47,7 @@
           </div>
           {{end}}
           <div class="actions">
-            <button type="submit" class="btn"{{if .Action.Blocked}} disabled{{end}}>Queue action</button>
+            <button type="submit" class="btn"{{if eq .Action.Name "site.delete"}} disabled{{end}}{{if .Action.Blocked}} disabled{{end}}>{{.Action.SubmitLabel}}</button>
             <a class="btn ghost" href="/projects/{{.Project.ID}}">Cancel</a>
           </div>
         </form>
