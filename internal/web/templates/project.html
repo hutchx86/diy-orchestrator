@@ -26,7 +26,7 @@
           <span>Last report <b>{{.LastReport}}</b></span>
           <span>Control keys <b>{{.ControlKeys}}</b></span>
           <span>Capabilities <b>{{len .Capabilities}}</b></span>
-          <span>Paired cameras <b>{{.CameraCount}}</b></span>
+          <span>{{.EntityLabel}} <b>{{.EntityCount}}</b></span>
         </div>
         <p class="hint">Commands are queued for the enrolled agent <b>{{.Project.Name}}</b> and run on its host, not on the orchestrator host.</p>
         {{if not .HasCaps}}<div class="alert warn">This agent has not advertised any control capabilities. Update it to report them before queueing commands.</div>{{end}}

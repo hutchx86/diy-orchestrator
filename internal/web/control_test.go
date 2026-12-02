@@ -246,6 +246,52 @@ func TestActionPageSecretField(t *testing.T) {
 	}
 }
 
+func TestProjectMetaByKind(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	cases := []struct {
+		name     string
+		kind     string
+		want     string
+		entities []info.Entity
+	}{
+		{
+			"hub", "diy-sdwan", "<span>Sites <b>2</b></span>",
+			[]info.Entity{
+				{ID: "s1", Kind: "site", Name: "site-1", Health: "ok"},
+				{ID: "s2", Kind: "site", Name: "site-2", Health: "ok"},
+			},
+		},
+		{
+			"port", "diy-port", "<span>Paired cameras <b>1</b></span>",
+			[]info.Entity{{ID: "c1", Kind: "camera", Name: "camera-1", Health: "ok"}},
+		},
+		{
+			"key", "diy-key", "<span>Work items <b>1</b></span>",
+			[]info.Entity{{ID: "q1", Kind: "queue", Name: "queue-1", Health: "ok"}},
+		},
+	}
+	for _, c := range cases {
+		p, _ := project(t, st, c.name, c.kind)
+		d := infoFrom(reportBody(c.kind, now))
+		d.Entities = c.entities
+		if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+			t.Fatalf("%s: RecordReport: %v", c.kind, err)
+		}
+		rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID, nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d", c.kind, rr.Code)
+		}
+		body := rr.Body.String()
+		if !strings.Contains(body, c.want) {
+			t.Errorf("%s: page is missing %q", c.kind, c.want)
+		}
+		if c.kind == "diy-sdwan" && strings.Contains(body, "Paired cameras") {
+			t.Error("diy-sdwan page shows a paired camera count")
+		}
+	}
+}
+
 func TestProjectPageUnknown(t *testing.T) {
 	now := time.Now().UTC()
 	srv, _ := testServer(t, 60, now)

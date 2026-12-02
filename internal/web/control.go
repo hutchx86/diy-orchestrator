@@ -146,8 +146,8 @@ type projectPage struct {
 	LastReport   string
 	Capabilities []string
 	HasCaps      bool
-	HasCameras   bool
-	CameraCount  int
+	EntityLabel  string
+	EntityCount  int
 	ControlKeys  int
 	Groups       []actionGroup
 	Commands     []commandView
@@ -251,6 +251,7 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 		allowed[c] = true
 	}
 	cameras := cameraCount(project)
+	entityLabel, entityCount := projectEntityMeta(kind, project)
 
 	groupOrder := make([]string, 0)
 	grouped := make(map[string][]actionView)
@@ -312,8 +313,8 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 		LastReport:   last,
 		Capabilities: caps,
 		HasCaps:      len(caps) > 0,
-		HasCameras:   cameras > 0,
-		CameraCount:  cameras,
+		EntityLabel:  entityLabel,
+		EntityCount:  entityCount,
 		ControlKeys:  activeControlKeys(project, s.now()),
 		Groups:       groups,
 		Commands:     commands,
@@ -409,16 +410,37 @@ func capabilities(p store.ProjectView) []string {
 }
 
 func cameraCount(p store.ProjectView) int {
+	return countEntities(p, "camera")
+}
+
+func countEntities(p store.ProjectView, kind string) int {
 	if p.Report == nil {
 		return 0
 	}
 	n := 0
 	for _, e := range p.Report.Entities {
-		if e.Kind == "camera" {
+		if e.Kind == kind {
 			n++
 		}
 	}
 	return n
+}
+
+// projectEntityMeta names the sub-entities that matter for the kind. A camera
+// count is meaningful only for diy-port.
+func projectEntityMeta(kind string, p store.ProjectView) (string, int) {
+	if p.Report == nil {
+		return "Entities", 0
+	}
+	switch strings.ToLower(kind) {
+	case "diy-port":
+		return "Paired cameras", countEntities(p, "camera")
+	case "diy-sdwan":
+		return "Sites", countEntities(p, "site")
+	case "diy-key":
+		return "Work items", len(p.Report.Entities)
+	}
+	return "Entities", len(p.Report.Entities)
 }
 
 func activeControlKeys(p store.ProjectView, now time.Time) int {
