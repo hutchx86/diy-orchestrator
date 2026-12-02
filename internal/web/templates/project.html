@@ -7,16 +7,23 @@
   <main>
     {{template "topbar" .}}
     <div class="content">
+      {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
       {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
 
-      <section class="panel">
-        <div class="panel-head">
-          <h2>{{.Project.Name}}</h2>
-          {{if .Kind}}<span class="kind {{.KindClass}}">{{.Kind}}</span>{{end}}
-          <a class="chip" href="/projects">Back to projects</a>
+      <section class="detail-card">
+        <div class="detail-row">
+          <div>
+            <span class="detail-label">Project</span>
+            <h1 class="detail-title">{{.Project.Name}}</h1>
+            <div class="sub">{{.Project.ID}}</div>
+          </div>
+          <div class="actions">
+            {{if .Kind}}<span class="kind {{.KindClass}}">{{.Kind}}</span>{{end}}
+            <a class="btn ghost" href="/projects">Back to projects</a>
+          </div>
         </div>
-        <p class="hint">{{.Project.ID}} &middot; last report {{.LastReport}}</p>
         <div class="meta-row">
+          <span>Last report <b>{{.LastReport}}</b></span>
           <span>Control keys <b>{{.ControlKeys}}</b></span>
           <span>Capabilities <b>{{len .Capabilities}}</b></span>
           <span>Paired cameras <b>{{.CameraCount}}</b></span>
@@ -25,63 +32,44 @@
         {{if eq .ControlKeys 0}}<div class="alert warn">No active control key. Issue one from the project row on the <a href="/projects">projects page</a>.</div>{{end}}
       </section>
 
-      {{if .Actions}}
-      <section class="panel">
-        <h2>Actions</h2>
-        {{range .Actions}}
-        <details class="action">
-          <summary>
-            <span class="action-label">{{.Label}}</span>
-            {{if .Destructive}}<span class="status bad">destructive</span>{{end}}
-          </summary>
-          <p class="hint">{{.Description}}</p>
-          {{if .Blocked}}<div class="alert warn">{{.Blocked}}</div>{{end}}
-          <form method="post" action="/projects/{{$.Project.ID}}/commands" class="action-form">
-            <input type="hidden" name="csrf" value="{{$.CSRF}}">
-            <input type="hidden" name="action" value="{{.Name}}">
-            {{range .Fields}}
-            <label class="field">
-              <span class="field-name">{{.Label}}{{if .Required}} *{{end}}</span>
-              {{if eq .Type "select"}}
-                <select name="param_{{.Name}}">{{range .Options}}<option value="{{.}}">{{.}}</option>{{end}}</select>
-              {{else if eq .Type "bool"}}
-                <input type="checkbox" name="param_{{.Name}}" value="true">
-              {{else if eq .Type "list"}}
-                <textarea name="param_{{.Name}}" rows="3" placeholder="one per line"></textarea>
-              {{else if eq .Type "secret"}}
-                <input type="password" name="param_{{.Name}}" autocomplete="off">
-              {{else if eq .Type "number"}}
-                <input type="number" step="any" name="param_{{.Name}}">
-              {{else}}
-                <input type="text" name="param_{{.Name}}">
-              {{end}}
-              {{if .Help}}<span class="help">{{.Help}}</span>{{end}}
-            </label>
+      {{if .Groups}}
+        {{range .Groups}}
+        <div class="section-head"><h2>{{.Name}}</h2></div>
+        <div class="panel flush">
+          <table class="projects-table action-table">
+            <thead><tr><th>Action</th><th>What it does</th><th></th></tr></thead>
+            <tbody>
+            {{range .Actions}}
+              <tr>
+                <td>
+                  <div class="nm">{{.Label}}</div>
+                  {{if .Destructive}}<span class="status bad">destructive</span>{{end}}
+                  {{if .Blocked}}<span class="status warn" title="{{.Blocked}}">blocked</span>{{end}}
+                </td>
+                <td class="muted">{{.Description}}</td>
+                <td class="right"><a class="btn small" href="/projects/{{$.Project.ID}}/actions/{{.Name}}">Configure</a></td>
+              </tr>
             {{end}}
-            {{if .Destructive}}
-            <label class="check"><input type="checkbox" name="confirm" value="yes" required> I understand this changes the device.</label>
-            {{end}}
-            <button class="btn" type="submit"{{if .Blocked}} disabled{{end}}>Queue action</button>
-          </form>
-        </details>
+            </tbody>
+          </table>
+        </div>
         {{end}}
-      </section>
       {{else}}
-      <section class="panel">
-        <h2>Actions</h2>
-        <p class="muted">No actions are available until the agent advertises control capabilities.</p>
-      </section>
+      <div class="empty">
+        <h3>No control actions</h3>
+        <p>The agent has not advertised capabilities yet.</p>
+      </div>
       {{end}}
 
-      <section class="panel">
-        <h2>Command history</h2>
-        {{if .Commands}}
+      <div class="section-head"><h2>Command history</h2></div>
+      {{if .Commands}}
+      <div class="panel flush">
         <table class="projects-table">
           <thead><tr><th>When</th><th>Action</th><th>Status</th><th>Detail</th></tr></thead>
           <tbody>
           {{range .Commands}}
             <tr>
-              <td>{{.Created}}</td>
+              <td class="nowrap">{{.Created}}</td>
               <td>{{.Action}}</td>
               <td><span class="status {{.StatusClass}}">{{.Status}}</span></td>
               <td>
@@ -99,10 +87,10 @@
           {{end}}
           </tbody>
         </table>
-        {{else}}
-        <p class="muted">No commands yet.</p>
-        {{end}}
-      </section>
+      </div>
+      {{else}}
+      <div class="panel"><p class="muted">No commands yet.</p></div>
+      {{end}}
     </div>
   </main>
 </div>

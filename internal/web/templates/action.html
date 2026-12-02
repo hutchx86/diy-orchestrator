@@ -1,0 +1,60 @@
+{{define "action"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="page-head">
+        <h1>{{.Action.Label}}</h1>
+        <p class="hint">{{.Action.Description}}</p>
+      </div>
+
+      {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
+      {{if .Action.Destructive}}<div class="alert warn"><strong>Destructive action.</strong> This changes the device. The command is queued, then the agent executes it on its next poll.</div>{{end}}
+      {{if .Action.Blocked}}<div class="alert warn">{{.Action.Blocked}}</div>{{end}}
+
+      <section class="panel narrow">
+        <form method="post" action="/projects/{{.Project.ID}}/commands">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="action" value="{{.Action.Name}}">
+          {{range .Action.Fields}}
+          <div class="field">
+            <label for="param_{{.Name}}">{{.Label}}{{if .Required}} <span class="req">required</span>{{end}}</label>
+            {{if eq .Type "select"}}
+              <select id="param_{{.Name}}" name="param_{{.Name}}">
+                {{range .Options}}<option value="{{.}}">{{.}}</option>{{end}}
+              </select>
+            {{else if eq .Type "bool"}}
+              <label class="check"><input type="checkbox" id="param_{{.Name}}" name="param_{{.Name}}" value="true"> Enabled</label>
+            {{else if eq .Type "list"}}
+              <textarea id="param_{{.Name}}" name="param_{{.Name}}" rows="3" placeholder="one per line"></textarea>
+            {{else if eq .Type "secret"}}
+              <input id="param_{{.Name}}" type="password" name="param_{{.Name}}" autocomplete="new-password">
+            {{else if eq .Type "number"}}
+              <input id="param_{{.Name}}" type="number" step="any" name="param_{{.Name}}">
+            {{else}}
+              <input id="param_{{.Name}}" type="text" name="param_{{.Name}}">
+            {{end}}
+            {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
+          </div>
+          {{end}}
+          {{if .Action.Destructive}}
+          <div class="field check-field">
+            <label class="check"><input type="checkbox" name="confirm" value="yes" required> I understand this changes the device.</label>
+          </div>
+          {{end}}
+          <div class="actions">
+            <button type="submit" class="btn"{{if .Action.Blocked}} disabled{{end}}>Queue action</button>
+            <a class="btn ghost" href="/projects/{{.Project.ID}}">Cancel</a>
+          </div>
+        </form>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

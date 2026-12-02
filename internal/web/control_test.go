@@ -201,12 +201,48 @@ func TestProjectPageRenameBlockedByCamera(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID, nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID+"/actions/instance.rename", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	if !strings.Contains(rr.Body.String(), "camera(s) are paired") {
 		t.Fatal("rename precondition was not rendered")
+	}
+}
+
+func TestActionPage(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	recordCaps(t, st, p, "diy-key", now, "host.reboot")
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID+"/actions/host.reboot", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"Reboot host", "Queue action", "I understand", "Cancel"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+}
+
+func TestActionPageSecretField(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "hub", "diy-sdwan")
+	recordCaps(t, st, p, "diy-sdwan", now, "site.create")
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID+"/actions/site.create", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"Console API key", `type="password"`, "LAN subnets"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -144,9 +145,22 @@ type projectPage struct {
 	HasCameras   bool
 	CameraCount  int
 	ControlKeys  int
-	Actions      []actionView
+	Groups       []actionGroup
 	Commands     []commandView
+	Notice       string
 	Error        string
+}
+
+type actionGroup struct {
+	Name    string
+	Actions []actionView
+}
+
+type actionPage struct {
+	baseData
+	Project store.ProjectView
+	Action  actionView
+	Error   string
 }
 
 type actionView struct {
@@ -177,13 +191,52 @@ func (s *Server) handleProject(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, "project", s.projectPageData(w, r, project, ""))
+	notice := ""
+	if q := r.URL.Query().Get("queued"); q != "" {
+		notice = "Command queued: " + q
+	}
+	s.render(w, "project", s.projectPageData(w, r, project, notice, ""))
 }
 
-func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, errMsg string) projectPage {
+func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	action, ok := control.Find(projectKind(project), r.PathValue("action"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.checkAction(project, action.Name); err != nil {
+		s.render(w, "project", s.projectPageData(w, r, project, "", err.Error()))
+		return
+	}
+	av := actionView{
+		Name:        action.Name,
+		Label:       action.Label,
+		Description: action.Description,
+		Destructive: action.Destructive,
+		Fields:      action.Fields,
+	}
+	if action.Name == "instance.rename" {
+		if n := cameraCount(project); n > 0 {
+			av.Blocked = fmt.Sprintf("%d camera(s) are paired. Unpair every camera before renaming.", n)
+		}
+	}
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
-	base := s.newBase(w, r, project.Name, "project control", "projects")
+	base := s.newBase(w, r, "Project control", project.Name, "projects")
+	base.DevicesCount = len(snapshot)
+	base.AlertCount = alerts
+	s.render(w, "action", actionPage{baseData: base, Project: project, Action: av})
+}
+
+func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, notice, errMsg string) projectPage {
+	snapshot := s.cfg.Store.Snapshot()
+	_, _, _, alerts := s.buildDevices(snapshot)
+	base := s.newBase(w, r, "Project control", project.Name, "projects")
 	base.DevicesCount = len(snapshot)
 	base.AlertCount = alerts
 
@@ -193,17 +246,10 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 	for _, c := range caps {
 		allowed[c] = true
 	}
+	cameras := cameraCount(project)
 
-	cameras := 0
-	if project.Report != nil {
-		for _, e := range project.Report.Entities {
-			if e.Kind == "camera" {
-				cameras++
-			}
-		}
-	}
-
-	actions := make([]actionView, 0)
+	groupOrder := make([]string, 0)
+	grouped := make(map[string][]actionView)
 	for _, a := range control.Actions(kind) {
 		if !allowed[a.Name] {
 			continue
@@ -218,7 +264,18 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 		if a.Name == "instance.rename" && cameras > 0 {
 			av.Blocked = fmt.Sprintf("%d camera(s) are paired. Unpair every camera before renaming.", cameras)
 		}
-		actions = append(actions, av)
+		group := a.Group
+		if group == "" {
+			group = "Actions"
+		}
+		if _, ok := grouped[group]; !ok {
+			groupOrder = append(groupOrder, group)
+		}
+		grouped[group] = append(grouped[group], av)
+	}
+	groups := make([]actionGroup, 0, len(groupOrder))
+	for _, name := range groupOrder {
+		groups = append(groups, actionGroup{Name: name, Actions: grouped[name]})
 	}
 
 	commands := make([]commandView, 0)
@@ -254,8 +311,9 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 		HasCameras:   cameras > 0,
 		CameraCount:  cameras,
 		ControlKeys:  activeControlKeys(project, s.now()),
-		Actions:      actions,
+		Groups:       groups,
 		Commands:     commands,
+		Notice:       notice,
 		Error:        errMsg,
 	}
 }
@@ -268,20 +326,20 @@ func (s *Server) handleCreateCommandForm(w http.ResponseWriter, r *http.Request)
 	}
 	kind := projectKind(project)
 	if kind == "" {
-		s.render(w, "project", s.projectPageData(w, r, project, "The project has not reported a kind yet."))
+		s.render(w, "project", s.projectPageData(w, r, project, "", "The project has not reported a kind yet."))
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.render(w, "project", s.projectPageData(w, r, project, "Could not read the form."))
+		s.render(w, "project", s.projectPageData(w, r, project, "", "Could not read the form."))
 		return
 	}
 	action, ok := control.Find(kind, r.PostFormValue("action"))
 	if !ok {
-		s.render(w, "project", s.projectPageData(w, r, project, "Unknown action."))
+		s.render(w, "project", s.projectPageData(w, r, project, "", "Unknown action."))
 		return
 	}
 	if err := s.checkAction(project, action.Name); err != nil {
-		s.render(w, "project", s.projectPageData(w, r, project, err.Error()))
+		s.render(w, "project", s.projectPageData(w, r, project, "", err.Error()))
 		return
 	}
 	params := make(map[string]any, len(action.Fields))
@@ -297,10 +355,10 @@ func (s *Server) handleCreateCommandForm(w http.ResponseWriter, r *http.Request)
 	}
 	confirm := r.PostFormValue("confirm") != ""
 	if _, err := s.cfg.Control.Submit(project.ID, kind, action.Name, params, confirm, requestedBy(r)); err != nil {
-		s.render(w, "project", s.projectPageData(w, r, project, controlFormError(err)))
+		s.render(w, "project", s.projectPageData(w, r, project, "", controlFormError(err)))
 		return
 	}
-	http.Redirect(w, r, "/projects/"+project.ID, http.StatusSeeOther)
+	http.Redirect(w, r, "/projects/"+project.ID+"?queued="+url.QueryEscape(action.Name), http.StatusSeeOther)
 }
 
 func (s *Server) handleCancelCommandForm(w http.ResponseWriter, r *http.Request) {
@@ -310,7 +368,7 @@ func (s *Server) handleCancelCommandForm(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if _, err := s.cfg.Control.Cancel(project.ID, r.PathValue("cmdID")); err != nil {
-		s.render(w, "project", s.projectPageData(w, r, project, controlFormError(err)))
+		s.render(w, "project", s.projectPageData(w, r, project, "", controlFormError(err)))
 		return
 	}
 	http.Redirect(w, r, "/projects/"+project.ID, http.StatusSeeOther)
@@ -344,6 +402,19 @@ func capabilities(p store.ProjectView) []string {
 		return nil
 	}
 	return p.Report.Capabilities
+}
+
+func cameraCount(p store.ProjectView) int {
+	if p.Report == nil {
+		return 0
+	}
+	n := 0
+	for _, e := range p.Report.Entities {
+		if e.Kind == "camera" {
+			n++
+		}
+	}
+	return n
 }
 
 func activeControlKeys(p store.ProjectView, now time.Time) int {

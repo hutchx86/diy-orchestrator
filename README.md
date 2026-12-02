@@ -116,6 +116,13 @@ refused while a camera is paired.
 
 <img src="docs/images/control.png" width="720" alt="Project control page">
 
+<img src="docs/images/control-action.png" width="720" alt="Create site form">
+
+In the UI, the project page groups actions by area. **Configure** opens a
+dedicated form with labeled fields and hints. Destructive actions show a
+warning and require a confirmation checkbox. The command history below the
+actions shows status, parameters and results.
+
 The full catalog, lease and delivery rules are in
 [docs/control-plane.md](docs/control-plane.md).
 

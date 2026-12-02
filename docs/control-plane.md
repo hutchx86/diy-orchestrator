@@ -230,6 +230,15 @@ report.
   that contain private keys.
 - Advertise the implemented actions in the report `capabilities`.
 
+## UI
+
+The project page groups the advertised actions by area and shows a command
+history. Each **Configure** link opens a dedicated form page with labeled
+fields and hints, following the diy-sdwan settings pattern. Destructive actions
+show a warning banner and require a confirmation checkbox. Commands appear in
+the history immediately with `pending`, then update to `delivered`,
+`succeeded` or `failed` after the agent polls.
+
 ## Limitations
 
 - No approval workflow. An authenticated admin can queue a destructive command
