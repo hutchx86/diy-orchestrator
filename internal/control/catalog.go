@@ -34,8 +34,8 @@ var catalogs = map[string][]Action{
 		{
 			Name:        "site.create",
 			Group:       "Sites",
-			Label:       "Create site",
-			Description: "Add a site to the inventory and generate its WireGuard config.",
+			Label:       "Add site to this hub",
+			Description: "Add a site to the enrolled diy-sdwan hub's inventory. Runs on the agent's host, not the orchestrator host.",
 			Fields: []Field{
 				{Name: "id", Label: "Site ID", Type: "text", Required: true, Help: "Stable slug, for example site-a."},
 				{Name: "name", Label: "Name", Type: "text", Required: true},

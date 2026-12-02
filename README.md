@@ -31,8 +31,9 @@ go build ./...
 
 Open `http://127.0.0.1:8095/`. `-mock` seeds three synthetic projects in a
 temporary state directory and disables admin auth on loopback only. For a real
-project, open `/projects`, create one, copy the endpoint and key, and post a
-report. The full contract is in [docs/api.md](docs/api.md).
+project, open `/projects`, choose **Add site**, then **Create new site** or
+**Import existing site**. The next page shows the report endpoint, report key
+and control key once. The full contract is in [docs/api.md](docs/api.md).
 
 ## At a glance
 
@@ -106,7 +107,8 @@ report is written to an audit log without the key itself.
 Control uses a separate `control:execute` key. The agent polls
 `GET /api/v1/commands`, executes one typed action from a fixed catalog, and
 posts the result. The orchestrator never opens a connection to the device, and
-a report key cannot control it.
+a report key cannot control it. Commands run on the enrolled agent's host; the
+orchestrator only queues them.
 
 Actions are per kind. `diy-sdwan` gets site create, update, delete, sync,
 config, route toggles, topology, endpoint, certificate and FRITZ!Box actions.
@@ -174,8 +176,24 @@ diyorchestrator \
   -dev-insecure-no-auth
 ```
 
-Create a project in the UI, then copy the report endpoint and key. A project
-reports with:
+Create a project in the UI, then copy the report endpoint and keys. The flow is
+**Add site**, then **Create new site** or **Import existing site**:
+
+<img src="docs/images/add-site.png" width="720" alt="Add site chooser">
+
+- **Create new site** creates the orchestrator project and issues both keys. It
+  does not install the daemon yet; the next page gives you the values to put on
+  the target host.
+- **Import existing site** is for a daemon that is already running. Add the
+  values to its environment and restart it.
+
+The next page shows the report endpoint, report key and control key once:
+
+    Report endpoint: https://orchestrator.example/api/v1/report
+    Report key:      diyo_...
+    Control key:     diyo_...
+
+A project reports with:
 
 ```
 curl -s -o /dev/null -w '%{http_code}\n' \

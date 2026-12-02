@@ -1,0 +1,52 @@
+{{define "new_site"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="page-head">
+        <h1>{{if eq .Mode "create"}}Create new site{{else}}Import existing site{{end}}</h1>
+        <p class="hint">{{if eq .Mode "create"}}The orchestrator creates the project and issues a report key and a control key. Automatic installation is not implemented yet; the next page gives you the values to install on the target host.{{else}}The daemon is already running. The orchestrator issues a report key and a control key; add them to the daemon's environment and restart it.{{end}}</p>
+      </div>
+
+      {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
+
+      <section class="panel narrow">
+        <form method="post" action="/projects">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="mode" value="{{.Mode}}">
+
+          <div class="field">
+            <label for="name">Site name</label>
+            <input id="name" name="name" required maxlength="64" placeholder="demo-key" autocomplete="off">
+            <p class="hint">A unique name for this site. It is shown on the fleet and project pages.</p>
+          </div>
+
+          <div class="field">
+            <label for="kind">Kind</label>
+            <select id="kind" name="kind">
+              <option value="">any</option>
+              <option value="diy-sdwan">diy-sdwan</option>
+              <option value="diy-key">diy-key</option>
+              <option value="diy-port">diy-port</option>
+              <option value="diy-switch">diy-switch</option>
+              <option value="diy-phone">diy-phone</option>
+            </select>
+            <p class="hint">The daemon kind. Set it to bind reports to this kind; leave any to accept the first report's kind.</p>
+          </div>
+
+          <div class="actions">
+            <button type="submit" class="btn">{{if eq .Mode "create"}}Create and issue keys{{else}}Import and issue keys{{end}}</button>
+            <a class="btn ghost" href="/projects/new">Back</a>
+          </div>
+        </form>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

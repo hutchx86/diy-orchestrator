@@ -188,6 +188,8 @@ type createdData struct {
 	Kind        string
 	Endpoint    string
 	APIKey      string
+	ControlKey  string
+	Mode        string
 }
 
 func (s *Server) projectsData(w http.ResponseWriter, r *http.Request, projects []store.ProjectView, errMsg string) projectsData {

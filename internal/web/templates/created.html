@@ -9,15 +9,23 @@
     <div class="content">
       <section class="panel key-reveal">
         <h2>{{.Action}}</h2>
-        <p>Hand these two values to <b>{{.ProjectName}}</b>. The key is shown once and cannot be recovered.</p>
+        <p>Hand these values to <b>{{.ProjectName}}</b>. The keys are shown once and cannot be recovered.</p>
 
         <label class="field-label">Report endpoint</label>
         <div class="copy-row"><code>{{.Endpoint}}</code></div>
 
-        <label class="field-label">API key</label>
+        <label class="field-label">Report key</label>
         <div class="copy-row"><code class="key">{{.APIKey}}</code><button class="btn small" type="button" data-copy="{{.APIKey}}">Copy</button></div>
 
-        <div class="alert warn">Store the key in the project's secret store now. Restart the project after setting it.</div>
+        <label class="field-label">Control key</label>
+        <div class="copy-row"><code class="key">{{.ControlKey}}</code><button class="btn small" type="button" data-copy="{{.ControlKey}}">Copy</button></div>
+
+        {{if eq .Mode "create"}}
+        <div class="alert warn"><strong>Automatic installation is not implemented yet.</strong> Install the agent on the target host with these values, then restart it. Store both keys now; they cannot be shown again.</div>
+        {{else}}
+        <div class="alert warn"><strong>Existing daemon.</strong> Add these values to its environment and restart it. Store both keys now; they cannot be shown again.</div>
+        {{end}}
+
         <a class="btn" href="/projects">Done</a>
       </section>
     </div>

@@ -1,0 +1,33 @@
+{{define "add_site"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="page-head">
+        <h1>Add site</h1>
+        <p class="hint">Choose how this site enters the orchestrator.</p>
+      </div>
+
+      <div class="choice-grid">
+        <section class="panel choice">
+          <h2>Create new site</h2>
+          <p class="hint">Create a new diy-* deployment. The orchestrator creates the project and issues a report key and a control key. Automatic installation is not implemented yet, so the next page gives you the values to install on the target host.</p>
+          <a class="btn" href="/projects/new/create">Create new site</a>
+        </section>
+
+        <section class="panel choice">
+          <h2>Import existing site</h2>
+          <p class="hint">Enroll a daemon that is already running. The orchestrator issues a report key and a control key. Add them to the daemon's environment and restart it.</p>
+          <a class="btn" href="/projects/new/import">Import existing site</a>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

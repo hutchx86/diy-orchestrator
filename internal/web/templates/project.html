@@ -28,6 +28,7 @@
           <span>Capabilities <b>{{len .Capabilities}}</b></span>
           <span>Paired cameras <b>{{.CameraCount}}</b></span>
         </div>
+        <p class="hint">Commands are queued for the enrolled agent <b>{{.Project.Name}}</b> and run on its host, not on the orchestrator host.</p>
         {{if not .HasCaps}}<div class="alert warn">This agent has not advertised any control capabilities. Update it to report them before queueing commands.</div>{{end}}
         {{if eq .ControlKeys 0}}<div class="alert warn">No active control key. Issue one from the project row on the <a href="/projects">projects page</a>.</div>{{end}}
       </section>

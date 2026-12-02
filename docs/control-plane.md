@@ -239,6 +239,11 @@ show a warning banner and require a confirmation checkbox. Commands appear in
 the history immediately with `pending`, then update to `delivered`,
 `succeeded` or `failed` after the agent polls.
 
+Commands are queued for the enrolled agent and run on that agent's host. The
+orchestrator never executes them locally. The diy-sdwan `site.create` action
+adds a site to the enrolled hub's inventory, not a new daemon on the
+orchestrator host.
+
 ## Limitations
 
 - No approval workflow. An authenticated admin can queue a destructive command

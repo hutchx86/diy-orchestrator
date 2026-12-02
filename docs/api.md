@@ -54,13 +54,25 @@ A project may have at most five active keys.
 
 ### In the UI
 
-1. Open `/projects`.
-2. Enter a project name and an optional kind.
-3. The next page shows the report endpoint and the API key once.
-4. Copy both into the project's secret store and restart the project.
+1. Open `/projects` and choose **Add site**.
+2. Choose **Create new site** for a new deployment, or **Import existing site**
+   for a daemon that is already running.
+3. Enter a name and an optional kind.
+4. The next page shows the report endpoint, report key and control key once.
+   For an import, add them to the daemon's environment. For a new site,
+   automatic installation is not implemented yet; install the agent on the
+   target host with them.
+5. Restart the daemon and confirm the first report.
 
 The key page is a one-time reference. Refreshing it, or opening the link again,
-shows an expired message instead of the key.
+shows an expired message instead of the keys.
+
+**Create new site creates the orchestrator project and issues the keys. It does
+not start a daemon, and it does not run anything on the orchestrator host.**
+
+The admin API still returns one report key. The UI additionally issues a control
+key so the agent can poll commands. To do the same over the API, call the
+add-key endpoint with `{"scopes":["control:execute"]}`.
 
 ### Over the admin API
 

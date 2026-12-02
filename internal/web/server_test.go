@@ -274,9 +274,42 @@ func TestProjectsPage(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"Create project", "Report endpoint", "Enrolled projects"} {
+	for _, want := range []string{"Add site", "Report endpoint", "Enrolled projects"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
+		}
+	}
+}
+
+func TestAddSiteChooser(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/new", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"Create new site", "Import existing site", "Automatic installation is not implemented"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+}
+
+func TestNewSiteForms(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	cases := []struct {
+		path string
+		want string
+	}{
+		{"/projects/new/create", "Create new site"},
+		{"/projects/new/import", "Import existing site"},
+	}
+	for _, c := range cases {
+		rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, c.path, nil))
+		if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), c.want) {
+			t.Errorf("%s: status = %d", c.path, rr.Code)
 		}
 	}
 }
@@ -309,6 +342,15 @@ func TestOneTimeKeyPage(t *testing.T) {
 	created := serve(h, httptest.NewRequest(http.MethodGet, location, nil))
 	if created.Code != http.StatusOK || !strings.Contains(created.Body.String(), "diyo_") {
 		t.Fatalf("created page status = %d", created.Code)
+	}
+	createdBody := created.Body.String()
+	for _, want := range []string{"Report key", "Control key"} {
+		if !strings.Contains(createdBody, want) {
+			t.Errorf("created page is missing %q", want)
+		}
+	}
+	if strings.Count(createdBody, "diyo_") < 2 {
+		t.Fatal("created page did not show both keys")
 	}
 	again := serve(h, httptest.NewRequest(http.MethodGet, location, nil))
 	if !strings.Contains(again.Body.String(), "expired") {

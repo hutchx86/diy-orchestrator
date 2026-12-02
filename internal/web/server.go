@@ -103,6 +103,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /", s.admin(http.HandlerFunc(s.handleFleet)))
 	mux.Handle("GET /projects", s.admin(http.HandlerFunc(s.handleProjects)))
+	mux.Handle("GET /projects/new", s.admin(http.HandlerFunc(s.handleAddSite)))
+	mux.Handle("GET /projects/new/create", s.admin(http.HandlerFunc(s.handleNewSiteForm)))
+	mux.Handle("GET /projects/new/import", s.admin(http.HandlerFunc(s.handleNewSiteForm)))
 	mux.Handle("GET /projects/{id}", s.admin(http.HandlerFunc(s.handleProject)))
 	mux.Handle("GET /projects/{id}/actions/{action}", s.admin(http.HandlerFunc(s.handleActionPage)))
 	mux.Handle("POST /projects", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateProjectForm))))
@@ -296,6 +299,8 @@ type oneTimeItem struct {
 	Kind        string
 	Endpoint    string
 	APIKey      string
+	ControlKey  string
+	Mode        string
 	Expires     time.Time
 }
 
