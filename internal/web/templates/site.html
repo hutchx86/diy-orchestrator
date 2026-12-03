@@ -22,10 +22,26 @@
         <div class="meta-row">
           <span>Role <b>{{if .Site.Role}}{{.Site.Role}}{{else}}—{{end}}</b></span>
           <span>Sync <b>{{if .Site.Sync}}{{.Site.Sync}}{{else}}—{{end}}</b></span>
-          <span>Peers <b>{{if .Site.Peers}}{{.Site.Peers}}{{else}}—{{end}}</b></span>
-          <span>RX <b>{{if .Site.RX}}{{.Site.RX}}{{else}}—{{end}}</b></span>
-          <span>Handshake <b>{{if .Site.Handshake}}{{.Site.Handshake}}{{else}}—{{end}}</b></span>
         </div>
+
+        <div class="site-stats">
+          <div class="site-stat">
+            <span class="site-stat-label">Peers</span>
+            <div class="site-stat-value">{{if .Site.Peers}}{{.Site.Peers}}{{else}}—{{end}}</div>
+            <div class="site-stat-sub">connected</div>
+          </div>
+          <div class="site-stat">
+            <span class="site-stat-label">Throughput</span>
+            <div class="site-stat-value">{{if .Site.RX}}{{.Site.RX}}{{else}}—{{end}}</div>
+            <div class="site-stat-sub">TX {{if .Site.TX}}{{.Site.TX}}{{else}}—{{end}}</div>
+          </div>
+          <div class="site-stat">
+            <span class="site-stat-label">Handshake</span>
+            <div class="site-stat-value">{{if .Site.Handshake}}{{.Site.Handshake}}{{else}}—{{end}}</div>
+            <div class="site-stat-sub">last seen</div>
+          </div>
+        </div>
+
         <p class="hint">Actions are queued for the enrolled agent <b>{{.Project.Name}}</b> and run on its host, not on the orchestrator host.</p>
       </section>
 

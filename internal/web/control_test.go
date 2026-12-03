@@ -415,7 +415,7 @@ func TestSiteFirst(t *testing.T) {
 		t.Fatalf("site status = %d", site.Code)
 	}
 	sbody := site.Body.String()
-	for _, want := range []string{"Manage this site", "Sync now", "Delete", "Manage", `href="` + base + `" data-nav`} {
+	for _, want := range []string{"Manage this site", "site-stats", "Throughput", "Handshake", "Sync now", "Delete", "Manage", `href="` + base + `" data-nav`} {
 		if !strings.Contains(sbody, want) {
 			t.Errorf("site page is missing %q", want)
 		}

@@ -301,7 +301,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .panel.flush { padding: 0; overflow: hidden; }
 .panel.flush .projects-table { margin-top: 0; }
 .usage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
-.usage { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 9px; padding: 10px 12px; }
+.usage { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 9px; padding: 10px 12px; min-height: 84px; }
 .usage.cpu { color: var(--accent); }
 .usage.ram { color: var(--cyan); }
 .usage.disk { color: var(--warn); }
@@ -309,6 +309,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .usage-head b { font-size: 15px; color: var(--ink); letter-spacing: -.01em; text-transform: none; }
 .usage-spark { width: 100%; height: 34px; display: block; margin-top: 6px; }
 .usage-empty { height: 34px; display: flex; align-items: center; font-size: 10.5px; color: var(--muted); }
+.site-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+.site-stat { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 9px; padding: 10px 12px; min-height: 84px; }
+.site-stat-label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+.site-stat-value { font-size: 15px; font-weight: 650; margin-top: 6px; letter-spacing: -.01em; }
+.site-stat-sub { font-size: 10.5px; color: var(--muted); margin-top: 4px; }
 .split { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; }
 .category-stack { display: flex; flex-direction: column; gap: 10px; }
 .category-card { display: flex; flex-direction: column; gap: 6px; padding: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; color: var(--ink); }
@@ -384,4 +389,5 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
   .grid, .kpis { grid-template-columns: minmax(0, 1fr); }
   .search { display: none; }
   .site-grid, .action-grid { grid-template-columns: 1fr; }
+  .usage-grid, .site-stats { grid-template-columns: 1fr; }
 }
