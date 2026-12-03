@@ -9,6 +9,15 @@
     <div class="content">
       <section class="panel key-reveal">
         <h2>{{.Action}}</h2>
+
+        {{if eq .Mode "quick"}}
+        <p>Run this one line on the target host as root. It redeems a single-use token, installs diy-port, writes the orchestrator keys to <code>/etc/diy-port/orchestrator.env</code> and restarts the instance. The keys are never printed.</p>
+
+        <label class="field-label">Install command</label>
+        <div class="copy-row"><code class="key cmd">{{.Command}}</code><button class="btn small" type="button" data-copy="{{.Command}}">Copy</button></div>
+
+        <div class="alert warn"><strong>Single use.</strong> The token expires {{.TokenExpires}} and can be redeemed once. If the page is lost, import the site or create it again. Console <b>{{.Console}}</b>, instance <b>{{.InstanceName}}</b>.</div>
+        {{else}}
         <p>Hand these values to <b>{{.ProjectName}}</b>. The keys are shown once and cannot be recovered.</p>
 
         <label class="field-label">Report endpoint</label>
@@ -21,10 +30,13 @@
         <div class="copy-row"><code class="key">{{.ControlKey}}</code><button class="btn small" type="button" data-copy="{{.ControlKey}}">Copy</button></div>
 
         {{if eq .Mode "create"}}
-        <div class="alert warn"><strong>Automatic installation is not implemented yet.</strong> Install the agent on the target host with these values, then restart it. Store both keys now; they cannot be shown again.</div>
+        <div class="alert warn"><strong>Install on the target host.</strong> Follow the setup guide, then put the endpoint and keys in the daemon's environment, mode 0600, and restart it. Store both keys now; they cannot be shown again.</div>
         {{else}}
         <div class="alert warn"><strong>Existing daemon.</strong> Add these values to its environment and restart it. Store both keys now; they cannot be shown again.</div>
         {{end}}
+        {{end}}
+
+        {{if .GuideURL}}<p class="hint"><a href="{{.GuideURL}}" target="_blank" rel="noopener">Open the {{.Kind}} setup guide</a></p>{{end}}
 
         <a class="btn" href="/projects" data-nav>Done</a>
       </section>

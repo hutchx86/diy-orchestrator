@@ -13,9 +13,15 @@
       </div>
 
       <div class="choice-grid">
+        <section class="panel choice wide">
+          <h2>Create new site (quick) <span class="pill ok">recommended</span></h2>
+          <p class="hint">One command installs diy-port on the target host, writes the orchestrator keys and restarts the instance. The command contains a single-use enrollment token, not the keys. Requires root on the target and a Protect console address.</p>
+          <a class="btn" href="/projects/new/quick" data-nav>Create and show command</a>
+        </section>
+
         <section class="panel choice">
           <h2>Create new site</h2>
-          <p class="hint">Create a new diy-* deployment. The orchestrator creates the project and issues a report key and a control key. Automatic installation is not implemented yet, so the next page gives you the values to install on the target host.</p>
+          <p class="hint">Create the project and issue a report key and a control key. Follow the project's setup guide to install the agent yourself, then paste the values into its environment.</p>
           <a class="btn" href="/projects/new/create" data-nav>Create new site</a>
         </section>
 

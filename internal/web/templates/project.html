@@ -50,6 +50,33 @@
         {{if eq .ControlKeys 0}}<div class="alert warn">No active control key. Issue one from the project row on the <a href="/projects">projects page</a>.</div>{{end}}
       </section>
 
+      {{if .CameraFirst}}
+      <div class="section-head">
+        <h2>Cameras</h2><span class="hint">{{len .Cameras}} reported</span>
+        {{if .AddInstance}}<div class="right"><a class="btn small" href="/projects/{{.Project.ID}}/actions/instance.create" data-nav>Create another instance</a></div>{{end}}
+      </div>
+      {{if .Cameras}}
+      <div class="site-grid">
+        {{range .Cameras}}
+        <div class="site-card">
+          <div class="site-top">
+            <div><h3>{{.Name}}</h3><div class="sub">{{.ID}}</div></div>
+            <div class="actions"><span class="pill {{.HealthClass}}">{{.HealthLabel}}</span></div>
+          </div>
+          <div class="site-meta">
+            <span>FPS <b>{{if .FPS}}{{.FPS}}{{else}}—{{end}}</b></span>
+            <span>Inference <b>{{if .Inference}}{{.Inference}}{{else}}—{{end}}</b></span>
+            <span>Stream <b>{{if .Stream}}{{.Stream}}{{else}}—{{end}}</b></span>
+          </div>
+          <div class="site-foot"><span>{{if .Offline}}offline {{.Offline}}{{else}}streaming{{end}}</span></div>
+        </div>
+        {{end}}
+      </div>
+      {{else}}
+      <div class="empty"><h3>No cameras reported yet</h3><p>Pair a camera to the AI Port, or wait for the next report.</p></div>
+      {{end}}
+      {{end}}
+
       {{if .SiteFirst}}
       <div class="section-head">
         <h2>Sites</h2><span class="hint">{{len .Sites}} reported</span>

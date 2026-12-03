@@ -282,6 +282,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .copy-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .copy-row code { flex: 1; overflow: auto; white-space: nowrap; background: var(--panel-2); border: 1px solid var(--line); padding: 10px 12px; border-radius: 8px; font-size: 12px; }
 .copy-row code.key { color: var(--accent); font-weight: 600; }
+.copy-row code.cmd { white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 500; }
 
 .meta-row { display: flex; gap: 18px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); margin-top: 10px; }
 .meta-row b { color: var(--ink); }
@@ -381,6 +382,7 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
 .inline-form select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--ink); font: inherit; font-size: 13px; }
 .choice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .choice { display: flex; flex-direction: column; gap: 10px; }
+.choice.wide { grid-column: 1 / -1; }
 .choice h2 { margin: 0; }
 .choice .hint { margin: 0; }
 .choice .btn { margin-top: auto; align-self: flex-start; }

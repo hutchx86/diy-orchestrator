@@ -55,24 +55,81 @@ A project may have at most five active keys.
 ### In the UI
 
 1. Open `/projects` and choose **Add site**.
-2. Choose **Create new site** for a new deployment, or **Import existing site**
-   for a daemon that is already running.
-3. Enter a name and an optional kind.
-4. The next page shows the report endpoint, report key and control key once.
-   For an import, add them to the daemon's environment. For a new site,
-   automatic installation is not implemented yet; install the agent on the
-   target host with them.
-5. Restart the daemon and confirm the first report.
+2. Pick one of three paths:
+   - **Create new site (quick)**: diy-port only. Enter a site name, the Protect
+     console address and an instance name. The next page shows one command to
+     run on the target host. The command redeems a single-use token, installs
+     diy-port, writes the keys at mode `0600` and restarts the instance.
+   - **Create new site**: any kind. The next page shows the report endpoint,
+     report key, control key and the project's setup guide. Install the agent
+     yourself.
+   - **Import existing site**: a daemon that is already running. The next page
+     shows the endpoint and both keys; add them to its environment and restart
+     it.
+3. Confirm the first report appears on the project page.
 
 The key page is a one-time reference. Refreshing it, or opening the link again,
 shows an expired message instead of the keys.
 
 **Create new site creates the orchestrator project and issues the keys. It does
-not start a daemon, and it does not run anything on the orchestrator host.**
+not run anything on the orchestrator host.** Quick mode is the exception: the
+command you copy runs on the target host, not here.
 
 The admin API still returns one report key. The UI additionally issues a control
 key so the agent can poll commands. To do the same over the API, call the
 add-key endpoint with `{"scopes":["control:execute"]}`.
+
+### Quick enrollment token
+
+Quick mode does not put the keys in the command. It mints a token:
+
+    diyoe_<43 base64url characters>
+
+The token is 256 bits, single-use, valid for 30 minutes, and kept only as a
+SHA-256 digest in the orchestrator's memory. An orchestrator restart before the
+command runs invalidates it; create another site. The token is low-value but
+still appears in shell history and briefly in `ps`; that is why it is one-time
+and short-lived.
+
+The target exchanges it for the keys:
+
+    POST /api/v1/enroll
+    Content-Type: application/json
+
+    {"token":"diyoe_..."}
+
+Success is `200`:
+
+    {
+      "schema": "diy.enroll/v1",
+      "project": {"id":"prj_...","name":"demo-port-2","kind":"diy-port"},
+      "orchestrator": "https://orchestrator.example",
+      "report_endpoint": "https://orchestrator.example/api/v1/report",
+      "commands_endpoint": "https://orchestrator.example/api/v1/commands",
+      "report_key": "diyo_<id>_<secret>",
+      "control_key": "diyo_<id>_<secret>",
+      "interval_seconds": 30
+    }
+
+The token is consumed by the first successful call. Unknown, expired and
+already-used tokens all return a generic `401`. Attempts are rate limited per
+remote address (`429` with `Retry-After`). The keys are returned once; the
+orchestrator never shows them again.
+
+The command fetched from `GET /install/diy-port.sh` does the exchange, clones
+`https://github.com/hutchx86/diy-port`, runs its `scripts/install.sh`, writes:
+
+    /etc/diy-port/orchestrator.env   0600
+
+with `DIY_ORCHESTRATOR_ENDPOINT`, `DIY_ORCHESTRATOR_COMMANDS_ENDPOINT`,
+`DIY_ORCHESTRATOR_KEY`, `DIY_ORCHESTRATOR_CONTROL_KEY`,
+`DIY_ORCHESTRATOR_INTERVAL` and optionally `DIY_ORCHESTRATOR_CA`, then adds a
+systemd drop-in that loads the file and restarts the instance. It never prints a
+key. The script is public and contains no secret.
+
+The token exchange is only safe over TLS. The server blocks a non-loopback
+plaintext listen unless the operator passes `-allow-plaintext`; do not do that
+for a real enrollment.
 
 ### Over the admin API
 
@@ -400,15 +457,15 @@ The injection must use a secret channel: cloud-init `write_files` with mode
 secret store. The key must not be baked into an image, a public repo, a
 world-readable environment file, or a command-line argument.
 
-The provisioning job should call `POST /api/v1/admin/projects`, keep the
-returned `api_key` only long enough to install it, and record the project ID.
-The key is scoped to `report:write`, bound to one project, and expires. The
-same OIDC/CSRF rules apply to the provisioning job as to a human admin.
+A provisioning job can call `POST /api/v1/admin/projects`, keep the returned
+`api_key` only long enough to install it, and record the project ID. The key is
+scoped to `report:write`, bound to one project, and expires. The same
+OIDC/CSRF rules apply as to a human admin.
 
-A future enrollment-token flow can remove the long-lived key from the image
-entirely: the provisioned project exchanges a short-lived one-time token for
-its report key on first boot. That is not implemented in v1; until then, the
-issued key is the credential.
+The enrollment-token flow removes the long-lived key from the provisioning
+step: quick mode mints a `diyoe_` token, the target exchanges it at
+`POST /api/v1/enroll`, and only the target ever sees the keys. A provisioning
+job can use the same exchange instead of copying the admin API's `api_key`.
 
 ## Control plane
 

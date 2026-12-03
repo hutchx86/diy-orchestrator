@@ -31,9 +31,11 @@ go build ./...
 
 Open `http://127.0.0.1:8095/`. `-mock` seeds three synthetic projects in a
 temporary state directory and disables admin auth on loopback only. For a real
-project, open `/projects`, choose **Add site**, then **Create new site** or
-**Import existing site**. The next page shows the report endpoint, report key
-and control key once. The full contract is in [docs/api.md](docs/api.md).
+project, open `/projects`, choose **Add site**, then **Create new site
+(quick)**, **Create new site** or **Import existing site**. Quick hands you one
+command that installs diy-port and redeems a single-use enrollment token; the
+other two show the report endpoint and keys once. The full contract is in
+[docs/api.md](docs/api.md).
 
 ## At a glance
 
@@ -43,7 +45,7 @@ and control key once. The full contract is in [docs/api.md](docs/api.md).
 | **Hardware** | Any Linux host; the reporting devices run on their own boards |
 | **Interface** | HTTPS JSON. `POST /api/v1/report` for projects, a small admin API for humans, OIDC via Authentik |
 | **Language** | Go |
-| **Status** | Push monitoring plus a typed control channel. No reporting daemon implements the control client yet |
+| **Status** | Push monitoring plus a typed control channel. No reporting daemon implements the reporter or control client yet |
 | **License** | AGPL-3.0-or-later |
 
 ## How it works
@@ -197,18 +199,22 @@ diyorchestrator \
   -dev-insecure-no-auth
 ```
 
-Create a project in the UI, then copy the report endpoint and keys. The flow is
-**Add site**, then **Create new site** or **Import existing site**:
+Create a project in the UI. The flow is **Add site**, then one of three paths:
 
 <img src="docs/images/add-site.png" width="720" alt="Add site chooser">
 
+- **Create new site (quick)** is diy-port only. Enter the console address and
+  instance name; the next page gives you one command. It redeems a single-use
+  `diyoe_` token for both keys, clones diy-port, installs it, writes
+  `/etc/diy-port/orchestrator.env` at `0600` and restarts the unit. The keys
+  never appear in the command.
 - **Create new site** creates the orchestrator project and issues both keys. It
-  does not install the daemon yet; the next page gives you the values to put on
-  the target host.
+  does not install the daemon; the next page gives you the values and the
+  project's setup guide.
 - **Import existing site** is for a daemon that is already running. Add the
   values to its environment and restart it.
 
-The next page shows the report endpoint, report key and control key once:
+The non-quick paths show the report endpoint, report key and control key once:
 
     Report endpoint: https://orchestrator.example/api/v1/report
     Report key:      diyo_...

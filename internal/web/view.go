@@ -190,13 +190,18 @@ type keyRow struct {
 
 type createdData struct {
 	baseData
-	Action      string
-	ProjectName string
-	Kind        string
-	Endpoint    string
-	APIKey      string
-	ControlKey  string
-	Mode        string
+	Action       string
+	ProjectName  string
+	Kind         string
+	Endpoint     string
+	APIKey       string
+	ControlKey   string
+	Mode         string
+	Command      string
+	GuideURL     string
+	Console      string
+	InstanceName string
+	TokenExpires string
 }
 
 func (s *Server) projectsData(w http.ResponseWriter, r *http.Request, projects []store.ProjectView, errMsg string) projectsData {

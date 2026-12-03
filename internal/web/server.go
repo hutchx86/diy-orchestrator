@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/control"
+	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -30,6 +31,7 @@ const csrfHeader = "X-CSRF-Token"
 type Config struct {
 	Store            *store.Store
 	Control          *control.Manager
+	Enroll           *enroll.Manager
 	PublicURL        string
 	StaleAfter       time.Duration
 	ReportsPerMinute int
@@ -57,6 +59,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Control == nil {
 		cfg.Control = control.New(nil)
+	}
+	if cfg.Enroll == nil {
+		cfg.Enroll = enroll.New(0, nil)
 	}
 	if cfg.StaleAfter <= 0 {
 		cfg.StaleAfter = 5 * time.Minute
@@ -90,6 +95,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("POST /api/v1/report", s.handleReport)
+	mux.HandleFunc("POST /api/v1/enroll", s.handleEnroll)
+	mux.HandleFunc("GET /install/diy-port.sh", s.handleQuickInstall)
 	mux.HandleFunc("GET /api/v1/commands", s.handleCommandNext)
 	mux.HandleFunc("POST /api/v1/commands/{id}/result", s.handleCommandResult)
 
@@ -105,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /projects", s.admin(http.HandlerFunc(s.handleProjects)))
 	mux.Handle("GET /projects/new", s.admin(http.HandlerFunc(s.handleAddSite)))
 	mux.Handle("GET /projects/new/create", s.admin(http.HandlerFunc(s.handleNewSiteForm)))
+	mux.Handle("GET /projects/new/quick", s.admin(http.HandlerFunc(s.handleNewSiteForm)))
 	mux.Handle("GET /projects/new/import", s.admin(http.HandlerFunc(s.handleNewSiteForm)))
 	mux.Handle("GET /projects/{id}", s.admin(http.HandlerFunc(s.handleProject)))
 	mux.Handle("GET /projects/{id}/sites/{siteID}", s.admin(http.HandlerFunc(s.handleSite)))
@@ -236,6 +244,10 @@ func (s *Server) handleCSRF(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) reportEndpoint(r *http.Request) string {
+	return s.baseURL(r) + "/api/v1/report"
+}
+
+func (s *Server) baseURL(r *http.Request) string {
 	base := s.cfg.PublicURL
 	if base == "" {
 		scheme := "http"
@@ -244,7 +256,7 @@ func (s *Server) reportEndpoint(r *http.Request) string {
 		}
 		base = scheme + "://" + r.Host
 	}
-	return strings.TrimRight(base, "/") + "/api/v1/report"
+	return strings.TrimRight(base, "/")
 }
 
 func (s *Server) newBase(w http.ResponseWriter, r *http.Request, title, subtitle, active string) baseData {
@@ -297,14 +309,19 @@ type oneTime struct {
 }
 
 type oneTimeItem struct {
-	Action      string
-	ProjectName string
-	Kind        string
-	Endpoint    string
-	APIKey      string
-	ControlKey  string
-	Mode        string
-	Expires     time.Time
+	Action       string
+	ProjectName  string
+	Kind         string
+	Endpoint     string
+	APIKey       string
+	ControlKey   string
+	Mode         string
+	Command      string
+	GuideURL     string
+	Console      string
+	InstanceName string
+	TokenExpires time.Time
+	Expires      time.Time
 }
 
 func newOneTime() *oneTime {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
@@ -32,16 +33,20 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateProjectForm(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
-		s.renderNewSite(w, r, "import", "Could not read the form.")
+		s.renderNewSite(w, r, newSiteData{Mode: "import", Error: "Could not read the form."})
 		return
 	}
 	mode := r.PostFormValue("mode")
-	if mode != "create" {
+	if mode != "create" && mode != "quick" {
 		mode = "import"
+	}
+	if mode == "quick" {
+		s.handleQuickCreate(w, r)
+		return
 	}
 	project, reportKey, err := s.cfg.Store.CreateProject(r.PostFormValue("name"), r.PostFormValue("kind"), 0)
 	if err != nil {
-		s.renderNewSite(w, r, mode, formError(err))
+		s.renderNewSite(w, r, newSiteData{Mode: mode, Error: formError(err)})
 		return
 	}
 	_, controlKey, err := s.cfg.Store.AddKey(project.ID, "control", []string{apikey.ScopeControl}, 0)
@@ -62,6 +67,68 @@ func (s *Server) handleCreateProjectForm(w http.ResponseWriter, r *http.Request)
 		APIKey:      reportKey,
 		ControlKey:  controlKey,
 		Mode:        mode,
+		GuideURL:    setupGuideURL(project.Kind),
+	})
+}
+
+func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request) {
+	console := strings.TrimSpace(r.PostFormValue("console"))
+	instance := strings.TrimSpace(r.PostFormValue("instance_name"))
+	parent := strings.TrimSpace(r.PostFormValue("parent_iface"))
+	accel := r.PostFormValue("accel")
+	if instance == "" {
+		instance = "main"
+	}
+	if accel == "" {
+		accel = "auto"
+	}
+	data := newSiteData{
+		Mode: "quick", Console: console, Instance: instance, Parent: parent, Accel: accel,
+	}
+	if err := validateQuickForm(console, instance, parent, accel); err != nil {
+		data.Error = err.Error()
+		s.renderNewSite(w, r, data)
+		return
+	}
+
+	project, reportKey, err := s.cfg.Store.CreateProject(r.PostFormValue("name"), "diy-port", 0)
+	if err != nil {
+		data.Error = formError(err)
+		s.renderNewSite(w, r, data)
+		return
+	}
+	_, controlKey, err := s.cfg.Store.AddKey(project.ID, "control", []string{apikey.ScopeControl}, 0)
+	if err != nil {
+		s.render(w, "projects", s.projectsData(w, r, s.cfg.Store.Snapshot(),
+			"The site was created, but its control key could not be issued. Add one from the project row."))
+		return
+	}
+	token, err := s.cfg.Enroll.Issue(enroll.Record{
+		ProjectID:      project.ID,
+		ProjectName:    project.Name,
+		Kind:           project.Kind,
+		ReportKey:      reportKey,
+		ControlKey:     controlKey,
+		ReportInterval: defaultReportInterval,
+	})
+	if err != nil {
+		s.render(w, "projects", s.projectsData(w, r, s.cfg.Store.Snapshot(),
+			"The site was created, but the install command could not be prepared. Create another site or import this one."))
+		return
+	}
+	s.cfg.Store.Audit("enroll_issued", map[string]any{
+		"project_id": project.ID, "remote": remoteHost(r),
+	})
+	s.finishKey(w, r, oneTimeItem{
+		Action:       "Quick install ready",
+		ProjectName:  project.Name,
+		Kind:         project.Kind,
+		Mode:         "quick",
+		Command:      quickInstallCommand(s.baseURL(r), token, console, instance, parent, accel),
+		GuideURL:     setupGuideURL(project.Kind),
+		Console:      console,
+		InstanceName: instance,
+		TokenExpires: s.cfg.Enroll.ExpiresAt(s.now()),
 	})
 }
 
@@ -115,22 +182,35 @@ func (s *Server) handleCreated(w http.ResponseWriter, r *http.Request) {
 	base.BackURL = "/projects"
 	base.DevicesCount = len(projects)
 	base.AlertCount = alerts
+	tokenExpires := ""
+	if !item.TokenExpires.IsZero() {
+		tokenExpires = item.TokenExpires.Format("2006-01-02 15:04 MST")
+	}
 	s.render(w, "created", createdData{
-		baseData:    base,
-		Action:      item.Action,
-		ProjectName: item.ProjectName,
-		Kind:        item.Kind,
-		Endpoint:    item.Endpoint,
-		APIKey:      item.APIKey,
-		ControlKey:  item.ControlKey,
-		Mode:        item.Mode,
+		baseData:     base,
+		Action:       item.Action,
+		ProjectName:  item.ProjectName,
+		Kind:         item.Kind,
+		Endpoint:     item.Endpoint,
+		APIKey:       item.APIKey,
+		ControlKey:   item.ControlKey,
+		Mode:         item.Mode,
+		Command:      item.Command,
+		GuideURL:     item.GuideURL,
+		Console:      item.Console,
+		InstanceName: item.InstanceName,
+		TokenExpires: tokenExpires,
 	})
 }
 
 type newSiteData struct {
 	baseData
-	Mode  string
-	Error string
+	Mode     string
+	Error    string
+	Console  string
+	Instance string
+	Parent   string
+	Accel    string
 }
 
 func (s *Server) handleAddSite(w http.ResponseWriter, r *http.Request) {
@@ -145,18 +225,31 @@ func (s *Server) handleAddSite(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleNewSiteForm(w http.ResponseWriter, r *http.Request) {
 	mode := "import"
-	if strings.HasSuffix(r.URL.Path, "/create") {
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/create"):
 		mode = "create"
+	case strings.HasSuffix(r.URL.Path, "/quick"):
+		mode = "quick"
 	}
-	s.renderNewSite(w, r, mode, "")
+	s.renderNewSite(w, r, newSiteData{Mode: mode, Instance: "main", Accel: "auto"})
 }
 
-func (s *Server) renderNewSite(w http.ResponseWriter, r *http.Request, mode, errMsg string) {
+func (s *Server) renderNewSite(w http.ResponseWriter, r *http.Request, data newSiteData) {
+	if data.Instance == "" {
+		data.Instance = "main"
+	}
+	if data.Accel == "" {
+		data.Accel = "auto"
+	}
 	title := "Import existing site"
 	subtitle := "Enroll a daemon that is already running"
-	if mode == "create" {
+	switch data.Mode {
+	case "create":
 		title = "Create new site"
-		subtitle = "Issue keys for a new deployment"
+		subtitle = "Issue keys and follow the project's setup guide"
+	case "quick":
+		title = "Create new site (quick)"
+		subtitle = "One command installs diy-port and enrolls it"
 	}
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
@@ -164,7 +257,8 @@ func (s *Server) renderNewSite(w http.ResponseWriter, r *http.Request, mode, err
 	base.BackURL = "/projects/new"
 	base.DevicesCount = len(snapshot)
 	base.AlertCount = alerts
-	s.render(w, "new_site", newSiteData{baseData: base, Mode: mode, Error: errMsg})
+	data.baseData = base
+	s.render(w, "new_site", data)
 }
 
 func (s *Server) finishKey(w http.ResponseWriter, r *http.Request, item oneTimeItem) {

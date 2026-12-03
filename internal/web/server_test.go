@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -309,7 +310,7 @@ func TestAddSiteChooser(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"Create new site", "Import existing site", "Automatic installation is not implemented"} {
+	for _, want := range []string{"Create new site", "Create new site (quick)", "Import existing site", "single-use enrollment token"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
 		}
@@ -325,11 +326,134 @@ func TestNewSiteForms(t *testing.T) {
 	}{
 		{"/projects/new/create", "Create new site"},
 		{"/projects/new/import", "Import existing site"},
+		{"/projects/new/quick", "Create new site (quick)"},
 	}
 	for _, c := range cases {
 		rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, c.path, nil))
 		if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), c.want) {
 			t.Errorf("%s: status = %d", c.path, rr.Code)
+		}
+	}
+}
+
+func TestQuickSiteIssuesCommandAndRedeemsToken(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	h := srv.Handler()
+
+	csrf := serve(h, httptest.NewRequest(http.MethodGet, "/csrf", nil))
+	var tokenResp struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(csrf.Body.Bytes(), &tokenResp)
+	form := url.Values{
+		"name": {"quick-port"}, "mode": {"quick"}, "console": {"192.0.2.1"},
+		"instance_name": {"main"}, "accel": {"cpu"}, "csrf": {tokenResp.Token},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/projects", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(csrf.Result().Cookies()[0])
+	rr := serve(h, req)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+
+	created := serve(h, httptest.NewRequest(http.MethodGet, rr.Header().Get("Location"), nil))
+	if created.Code != http.StatusOK {
+		t.Fatalf("created page status = %d", created.Code)
+	}
+	page := created.Body.String()
+	for _, want := range []string{"Install command", "diyoe_", "/install/diy-port.sh", "Single use"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("created page is missing %q", want)
+		}
+	}
+	if strings.Contains(page, "Report key") {
+		t.Fatal("quick page leaked the report key")
+	}
+
+	token := regexp.MustCompile(`diyoe_[A-Za-z0-9_-]+`).FindString(page)
+	if token == "" {
+		t.Fatal("no enrollment token in the command")
+	}
+
+	body := `{"token":"` + token + `"}`
+	enrollReq := httptest.NewRequest(http.MethodPost, "/api/v1/enroll", strings.NewReader(body))
+	enrollReq.Header.Set("Content-Type", "application/json")
+	enrolled := serve(h, enrollReq)
+	if enrolled.Code != http.StatusOK {
+		t.Fatalf("enroll status = %d, body = %s", enrolled.Code, enrolled.Body.String())
+	}
+	var out struct {
+		Schema     string            `json:"schema"`
+		Endpoint   string            `json:"report_endpoint"`
+		Commands   string            `json:"commands_endpoint"`
+		ReportKey  string            `json:"report_key"`
+		ControlKey string            `json:"control_key"`
+		Interval   int               `json:"interval_seconds"`
+		Project    map[string]string `json:"project"`
+	}
+	if err := json.Unmarshal(enrolled.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if out.Schema != "diy.enroll/v1" || out.Project["name"] != "quick-port" || out.Project["kind"] != "diy-port" {
+		t.Fatalf("unexpected enroll response: %+v", out)
+	}
+	if !strings.HasPrefix(out.ReportKey, "diyo_") || !strings.HasPrefix(out.ControlKey, "diyo_") {
+		t.Fatalf("keys missing: %+v", out)
+	}
+	if out.Interval != 30 || out.Endpoint != "http://example.com/api/v1/report" || out.Commands != "http://example.com/api/v1/commands" {
+		t.Fatalf("unexpected endpoints: %+v", out)
+	}
+	if len(st.Snapshot()) != 1 {
+		t.Fatalf("projects = %d, want 1", len(st.Snapshot()))
+	}
+
+	againReq := httptest.NewRequest(http.MethodPost, "/api/v1/enroll", strings.NewReader(body))
+	againReq.Header.Set("Content-Type", "application/json")
+	again := serve(h, againReq)
+	if again.Code != http.StatusUnauthorized {
+		t.Fatalf("second redeem status = %d, want 401", again.Code)
+	}
+}
+
+func TestQuickFormRejectsBadInput(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	h := srv.Handler()
+
+	csrf := serve(h, httptest.NewRequest(http.MethodGet, "/csrf", nil))
+	var tokenResp struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(csrf.Body.Bytes(), &tokenResp)
+	form := url.Values{
+		"name": {"quick-port"}, "mode": {"quick"}, "console": {"bad host; rm -rf /"},
+		"instance_name": {"main"}, "csrf": {tokenResp.Token},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/projects", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(csrf.Result().Cookies()[0])
+	rr := serve(h, req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "console host") {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	if len(st.Snapshot()) != 0 {
+		t.Fatal("a project was created for invalid input")
+	}
+}
+
+func TestQuickInstallScript(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/install/diy-port.sh", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"#!/bin/sh", "--orchestrator", "/etc/diy-port/orchestrator.env", "DIY_ORCHESTRATOR_CONTROL_KEY"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("script is missing %q", want)
 		}
 	}
 }

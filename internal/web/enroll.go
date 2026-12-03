@@ -1,0 +1,136 @@
+package web
+
+import (
+	_ "embed"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/hutchx86/diy-orchestrator/internal/enroll"
+)
+
+//go:embed install/diy-port.sh
+var diyPortInstall []byte
+
+const defaultReportInterval = 30
+
+var (
+	instanceNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,12}$`)
+	consoleHostPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.:-]{0,253}$`)
+)
+
+// handleEnroll exchanges a one-time enrollment token for the project keys. It
+// is unauthenticated by design: the token is the credential.
+func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
+	if !s.limiter.allow("enroll:" + remoteHost(r)) {
+		w.Header().Set("Retry-After", "1")
+		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "too many enrollment attempts")
+		return
+	}
+
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	token := strings.TrimSpace(req.Token)
+	if !strings.HasPrefix(token, enroll.Prefix) {
+		s.enrollDenied(w, r)
+		return
+	}
+	rec, ok := s.cfg.Enroll.Redeem(token)
+	if !ok {
+		s.enrollDenied(w, r)
+		return
+	}
+
+	base := s.baseURL(r)
+	interval := rec.ReportInterval
+	if interval <= 0 {
+		interval = defaultReportInterval
+	}
+	s.cfg.Store.Audit("enroll_redeemed", map[string]any{
+		"remote": remoteHost(r), "project_id": rec.ProjectID,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"schema":            "diy.enroll/v1",
+		"project":           map[string]string{"id": rec.ProjectID, "name": rec.ProjectName, "kind": rec.Kind},
+		"orchestrator":      base,
+		"report_endpoint":   base + "/api/v1/report",
+		"commands_endpoint": base + "/api/v1/commands",
+		"report_key":        rec.ReportKey,
+		"control_key":       rec.ControlKey,
+		"interval_seconds":  interval,
+	})
+}
+
+func (s *Server) enrollDenied(w http.ResponseWriter, r *http.Request) {
+	s.cfg.Store.Audit("enroll_denied", map[string]any{"remote": remoteHost(r)})
+	writeJSONError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired enrollment token")
+}
+
+// handleQuickInstall serves the shell script referenced by the quick command.
+// The script contains no secret; the token is passed as an argument.
+func (s *Server) handleQuickInstall(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", `inline; filename="diy-port-quick-install.sh"`)
+	_, _ = w.Write(diyPortInstall)
+}
+
+// quickInstallCommand builds the one line an operator runs on the target host.
+func quickInstallCommand(base, token, console, name, parent, accel string) string {
+	args := []string{
+		"--orchestrator", base,
+		"--token", token,
+		"--console", console,
+		"--name", name,
+		"--accel", accel,
+	}
+	if parent != "" {
+		args = append(args, "--parent-iface", parent)
+	}
+	quoted := make([]string, 0, len(args))
+	for _, a := range args {
+		quoted = append(quoted, shellQuote(a))
+	}
+	return "curl -fsSL " + shellQuote(base+"/install/diy-port.sh") +
+		" | sudo sh -s -- " + strings.Join(quoted, " ")
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// setupGuideURL returns the upstream setup instructions for a kind.
+func setupGuideURL(kind string) string {
+	switch kind {
+	case "diy-port":
+		return "https://github.com/hutchx86/diy-port#quick-start"
+	case "diy-key", "diy-sdwan", "diy-switch", "diy-phone":
+		return "https://github.com/hutchx86/" + kind
+	}
+	return ""
+}
+
+func validateQuickForm(console, name, parent, accel string) error {
+	if !consoleHostPattern.MatchString(console) {
+		return errors.New("console host must be an IP address or hostname, optionally with a port")
+	}
+	if !instanceNamePattern.MatchString(name) {
+		return errors.New("instance name must be 1 to 12 letters, digits, '-' or '_'")
+	}
+	if parent != "" && !consoleHostPattern.MatchString(parent) {
+		return errors.New("parent interface contains unsupported characters")
+	}
+	switch accel {
+	case "", "auto", "rknn", "edgetpu", "openvino", "cpu", "none":
+	default:
+		return fmt.Errorf("unknown accelerator %q", accel)
+	}
+	return nil
+}

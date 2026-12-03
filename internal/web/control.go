@@ -156,6 +156,9 @@ type projectPage struct {
 	SiteFirst     bool
 	Sites         []siteView
 	AddSite       bool
+	CameraFirst   bool
+	Cameras       []cameraView
+	AddInstance   bool
 	ManageTitle   string
 	Groups        []actionGroup
 	SelectedGroup string
@@ -431,6 +434,8 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 	kind := projectKind(project)
 	siteFirst := kind == "diy-sdwan"
 	sites := siteViews(project)
+	cameraFirst := kind == "diy-port"
+	cameras := cameraViews(project)
 	caps := capabilities(project)
 	allowed := make(map[string]bool, len(caps))
 	for _, c := range caps {
@@ -439,6 +444,7 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 	entityLabel, entityCount := projectEntityMeta(kind, project)
 
 	addSite := false
+	addInstance := false
 	groupOrder := make([]string, 0)
 	grouped := make(map[string][]actionView)
 	for _, a := range control.Actions(kind) {
@@ -451,6 +457,9 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 		if siteFirst && a.Name == "site.create" {
 			addSite = true
 			continue
+		}
+		if cameraFirst && a.Name == "instance.create" {
+			addInstance = true
 		}
 		av := s.buildActionView(project, a)
 		group := a.Group
@@ -527,6 +536,9 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 		SiteFirst:     siteFirst,
 		Sites:         sites,
 		AddSite:       addSite,
+		CameraFirst:   cameraFirst,
+		Cameras:       cameras,
+		AddInstance:   addInstance,
 		ManageTitle:   manageTitle,
 		Groups:        groups,
 		SelectedGroup: selectedName,
