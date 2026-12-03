@@ -124,6 +124,53 @@ func TestRevoke(t *testing.T) {
 	}
 }
 
+func TestDeleteProject(t *testing.T) {
+	s, dir := openTest(t, time.Hour)
+	project, token, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	view, key, err := s.Authenticate(token, now, apikey.ScopeReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordReport(view.ID, key.ID, doc("diy-key"), now); err != nil {
+		t.Fatal(err)
+	}
+	reportPath := filepath.Join(dir, "reports", project.ID+".json")
+	if _, err := os.Stat(reportPath); err != nil {
+		t.Fatalf("report file missing before delete: %v", err)
+	}
+
+	if err := s.DeleteProject(project.ID); err != nil {
+		t.Fatalf("DeleteProject: %v", err)
+	}
+	if _, ok := s.Get(project.ID); ok {
+		t.Fatal("deleted project is still present")
+	}
+	if _, _, err := s.Authenticate(token, time.Now(), apikey.ScopeReport); err == nil {
+		t.Fatal("deleted key still authenticated")
+	}
+	if _, err := os.Stat(reportPath); !os.IsNotExist(err) {
+		t.Fatalf("report file still present: %v", err)
+	}
+	if err := s.DeleteProject(project.ID); err != ErrNotFound {
+		t.Fatalf("second delete = %v, want ErrNotFound", err)
+	}
+
+	reopened, err := Open(dir, testPepper, Options{KeyTTL: time.Hour, KeyRenewWindow: time.Hour / 3})
+	if err != nil {
+		t.Fatalf("Open after delete: %v", err)
+	}
+	if len(reopened.Snapshot()) != 0 {
+		t.Fatal("deleted project survived a reload")
+	}
+	if _, _, err := reopened.Authenticate(token, time.Now(), apikey.ScopeReport); err == nil {
+		t.Fatal("deleted key authenticated after reload")
+	}
+}
+
 func TestRotate(t *testing.T) {
 	s, _ := openTest(t, time.Hour)
 	project, oldToken, err := s.CreateProject("key-1", "diy-key", 0)

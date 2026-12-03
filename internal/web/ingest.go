@@ -136,6 +136,29 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type deleteProjectRequest struct {
+	Confirm bool `json:"confirm"`
+}
+
+func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	var req deleteProjectRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if !req.Confirm {
+		writeJSONError(w, http.StatusBadRequest, "confirm_required", "confirm must be true")
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.cfg.Store.DeleteProject(id); err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	s.cfg.Control.DeleteProject(id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 type addKeyRequest struct {
 	Name       string   `json:"name"`
 	Scopes     []string `json:"scopes"`

@@ -352,6 +352,17 @@ control characters. `kind` is optional and limited to `a-z`, `0-9`, `.` and `-`.
 
 Returns `201` with the project, the report endpoint and the one-time `api_key`.
 
+### Delete a project
+
+    DELETE /api/v1/admin/projects/{id}
+    Content-Type: application/json
+
+    {"confirm":true}
+
+Removes the project, revokes its keys and deletes its stored report. This is the
+way to clear an enrollment that was never completed, so no report or capability
+is required. Returns `204` on success and `404` for an unknown project.
+
 ### Add a key
 
     POST /api/v1/admin/projects/{id}/keys

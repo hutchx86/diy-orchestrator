@@ -62,6 +62,25 @@ func (s *Server) handleRevokeKeyForm(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/deployments/"+r.PathValue("id"), http.StatusSeeOther)
 }
 
+func (s *Server) handleDeleteDeployment(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if r.PostFormValue("confirm") != "1" {
+		s.render(w, "deployment", s.deploymentPageData(w, r, project, "",
+			"Tick the confirmation box before deleting this deployment."))
+		return
+	}
+	if err := s.cfg.Store.DeleteProject(project.ID); err != nil {
+		s.renderDeploymentError(w, r, formError(err))
+		return
+	}
+	s.cfg.Control.DeleteProject(project.ID)
+	http.Redirect(w, r, "/deployments", http.StatusSeeOther)
+}
+
 // renderDeploymentError keeps key form errors on the deployment page, where
 // the key controls live.
 func (s *Server) renderDeploymentError(w http.ResponseWriter, r *http.Request, msg string) {

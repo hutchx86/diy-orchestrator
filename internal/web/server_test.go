@@ -322,6 +322,74 @@ func TestDeploymentKeysOnDetailPage(t *testing.T) {
 	}
 }
 
+func TestDeleteUnfinishedDeployment(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "unfinished-port", "diy-port") // never reported
+	h := srv.Handler()
+
+	page := serve(h, httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	if page.Code != http.StatusOK {
+		t.Fatalf("status = %d", page.Code)
+	}
+	if !strings.Contains(page.Body.String(), "Delete deployment") {
+		t.Fatal("unfinished deployment has no delete action")
+	}
+
+	csrf, cookie := csrfPair(t, h)
+	post := func(confirm string) *httptest.ResponseRecorder {
+		form := url.Values{"csrf": {csrf}}
+		if confirm != "" {
+			form.Set("confirm", confirm)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/deployments/"+p.ID+"/delete", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(cookie)
+		return serve(h, req)
+	}
+
+	if rr := post(""); rr.Code != http.StatusOK {
+		t.Fatalf("unconfirmed status = %d", rr.Code)
+	}
+	if _, ok := st.Get(p.ID); !ok {
+		t.Fatal("unconfirmed delete removed the project")
+	}
+
+	rr := post("1")
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/deployments" {
+		t.Fatalf("delete status = %d, location = %q", rr.Code, rr.Header().Get("Location"))
+	}
+	if _, ok := st.Get(p.ID); ok {
+		t.Fatal("deleted project is still present")
+	}
+}
+
+func TestDeleteProjectAPI(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "api-port", "diy-port")
+	h := srv.Handler()
+	csrf, cookie := csrfPair(t, h)
+
+	call := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/projects/"+p.ID, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.AddCookie(cookie)
+		return serve(h, req)
+	}
+
+	if rr := call(`{"confirm":false}`); rr.Code != http.StatusBadRequest {
+		t.Fatalf("unconfirmed status = %d", rr.Code)
+	}
+	if rr := call(`{"confirm":true}`); rr.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d", rr.Code)
+	}
+	if _, ok := st.Get(p.ID); ok {
+		t.Fatal("deleted project is still present")
+	}
+}
+
 func TestDeploymentTypes(t *testing.T) {
 	now := time.Now().UTC()
 	srv, _ := testServer(t, 60, now)

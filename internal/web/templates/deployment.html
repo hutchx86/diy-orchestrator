@@ -213,6 +213,16 @@
       {{else}}
       <div class="panel"><p class="muted">No commands yet.</p></div>
       {{end}}
+
+      <div class="section-head"><h2>Danger zone</h2></div>
+      <section class="panel">
+        <p class="hint">Deleting the deployment revokes its keys and removes its report and command history. This works even when the agent never reported or finished setup.</p>
+        <form method="post" action="/deployments/{{.Project.ID}}/delete" class="inline-form">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label class="check"><input type="checkbox" name="confirm" value="1" required> I understand the keys stop working.</label>
+          <button class="btn danger" type="submit">Delete deployment</button>
+        </form>
+      </section>
     </div>
   </main>
 </div>

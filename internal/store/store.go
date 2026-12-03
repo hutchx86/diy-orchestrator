@@ -291,6 +291,52 @@ func (s *Store) AddKey(projectID, name string, scopes []string, ttl time.Duratio
 	return proj.view(), token, nil
 }
 
+// DeleteProject removes a project, its keys and its stored report. It is the
+// escape hatch for an enrollment that was never completed, so it requires no
+// report and no advertised capability. The removed keys stop working on the
+// next request because keyIndex no longer names the project.
+func (s *Store) DeleteProject(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	proj, ok := s.projects[id]
+	if !ok {
+		return ErrNotFound
+	}
+
+	path := s.reportPath(id)
+	report, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return fmt.Errorf("store: read report: %w", readErr)
+	}
+	if readErr == nil {
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("store: remove report: %w", err)
+		}
+	}
+
+	delete(s.projects, id)
+	for _, k := range proj.Keys {
+		delete(s.keyIndex, k.ID)
+	}
+	if err := s.saveLocked(); err != nil {
+		s.projects[id] = proj
+		for _, k := range proj.Keys {
+			s.keyIndex[k.ID] = id
+		}
+		if readErr == nil {
+			if werr := writeAtomic(path, report, 0o600); werr != nil {
+				return fmt.Errorf("%w (restore report: %v)", err, werr)
+			}
+		}
+		return err
+	}
+	s.audit.Log("project_deleted", map[string]any{
+		"project_id": id, "name": proj.Name, "kind": proj.Kind,
+	})
+	return nil
+}
+
 // RevokeKey revokes one key. Revoking twice is a no-op.
 func (s *Store) RevokeKey(projectID, keyID string) error {
 	s.mu.Lock()

@@ -223,6 +223,17 @@ func (m *Manager) Cancel(projectID, commandID string) (Command, error) {
 	return adminCopy(cmd), nil
 }
 
+// DeleteProject drops the in-memory command history for a removed project.
+// Commands are never persisted, so this only releases memory.
+func (m *Manager) DeleteProject(projectID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, id := range m.byProject[projectID] {
+		delete(m.commands, id)
+	}
+	delete(m.byProject, projectID)
+}
+
 // List returns newest first, with secret parameters redacted.
 func (m *Manager) List(projectID string, limit int) []Command {
 	m.mu.Lock()
