@@ -16,17 +16,26 @@
 
       <div class="type-grid">
         {{range .Types}}
-        <a class="panel choice type-card" href="/setup/{{.Path}}" data-nav>
+        <div class="panel choice type-card {{.Class}}">
           <div class="type-top">
-            <h2>{{.Name}}</h2>
-            {{if .Quick}}<span class="pill ok">quick install</span>{{end}}
+            <span class="type-badge">{{.Mark}}</span>
+            <h2><a href="/setup/{{.Path}}" data-nav>{{.Name}}</a></h2>
           </div>
           <p class="hint">{{.Summary}}</p>
+          <div class="type-actions">
+            {{if .Quick}}
+            <a class="btn small" href="/setup/{{.Path}}?mode=quick" data-nav>Quick</a>
+            {{else}}
+            <span class="btn small ghost is-disabled" aria-disabled="true">Quick soon</span>
+            {{end}}
+            <a class="btn small ghost" href="/setup/{{.Path}}?mode=manual" data-nav>Manual</a>
+            <a class="btn small ghost" href="/setup/{{.Path}}?mode=import" data-nav>Import</a>
+          </div>
           <div class="type-foot">
             <span>{{if .Count}}{{.Count}} deployed{{else}}none yet{{end}}</span>
-            <span class="link">Choose</span>
+            <a class="link" href="/setup/{{.Path}}" data-nav>Details</a>
           </div>
-        </a>
+        </div>
         {{end}}
       </div>
 

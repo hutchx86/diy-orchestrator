@@ -14,6 +14,8 @@ type deploymentType struct {
 	Kind         string
 	Path         string
 	Name         string
+	Mark         string
+	Class        string
 	Summary      string
 	Requirements string
 	GuideURL     string
@@ -22,37 +24,37 @@ type deploymentType struct {
 
 var deploymentTypes = []deploymentType{
 	{
-		Kind: "diy-port", Path: "diy-port", Name: "diy-port", Quick: true,
+		Kind: "diy-port", Path: "diy-port", Name: "diy-port", Mark: "AP", Class: "k-port", Quick: true,
 		Summary:      "AI Port emulator: pairs cameras, relays streams and runs local object detection.",
 		Requirements: "Root on the target host, a Protect console address, and a supported SBC or PC.",
 		GuideURL:     "https://github.com/hutchx86/diy-port#quick-start",
 	},
 	{
-		Kind: "diy-key", Path: "diy-key", Name: "diy-key",
+		Kind: "diy-key", Path: "diy-key", Name: "diy-key", Mark: "AK", Class: "k-key",
 		Summary:      "AI Key emulator for Protect AI workloads and model queues.",
 		Requirements: "See the project's setup guide.",
 		GuideURL:     "https://github.com/hutchx86/diy-key",
 	},
 	{
-		Kind: "diy-switch", Path: "diy-switch", Name: "diy-switch",
+		Kind: "diy-switch", Path: "diy-switch", Name: "diy-switch", Mark: "SW", Class: "k-switch",
 		Summary:      "UniFi switch emulator backed by Open vSwitch.",
 		Requirements: "See the project's setup guide.",
 		GuideURL:     "https://github.com/hutchx86/diy-switch",
 	},
 	{
-		Kind: "diy-sdwan", Path: "diy-sdwan", Name: "diy-sdwan",
+		Kind: "diy-sdwan", Path: "diy-sdwan", Name: "diy-sdwan", Mark: "SD", Class: "k-sdwan",
 		Summary:      "SD-WAN hub and site controller with WireGuard peers.",
 		Requirements: "A Linux hub with WireGuard, and one or more site hosts.",
 		GuideURL:     "https://github.com/hutchx86/diy-sdwan",
 	},
 	{
-		Kind: "diy-phone", Path: "diy-phone", Name: "diy-phone",
+		Kind: "diy-phone", Path: "diy-phone", Name: "diy-phone", Mark: "PH", Class: "k-phone",
 		Summary:      "UniFi Talk phone emulator with SIP and handset provisioning.",
 		Requirements: "See the project's setup guide.",
 		GuideURL:     "https://github.com/hutchx86/diy-phone",
 	},
 	{
-		Kind: "", Path: "other", Name: "Other",
+		Kind: "", Path: "other", Name: "Other", Mark: "??", Class: "k-other",
 		Summary:      "A diy-suite daemon that is not listed. Enter the kind it reports.",
 		Requirements: "Know the kind string the daemon sends, or leave it blank to accept the first report.",
 	},

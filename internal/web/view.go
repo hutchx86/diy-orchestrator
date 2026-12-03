@@ -329,6 +329,10 @@ func kindClass(kind string) string {
 		return "k-key"
 	case "diy-port":
 		return "k-port"
+	case "diy-switch":
+		return "k-switch"
+	case "diy-phone":
+		return "k-phone"
 	}
 	return "k-other"
 }

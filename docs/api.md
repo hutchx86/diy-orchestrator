@@ -59,7 +59,8 @@ record a project; the UI calls it a deployment.
 
 1. Open `/deployments` and choose **New deployment**.
 2. Choose the project: diy-port, diy-key, diy-switch, diy-sdwan, diy-phone or
-   Other.
+   Other. Each card carries Quick, Manual and Import; Details opens the project
+   page with its requirements and setup guide.
 3. Choose a method:
    - **Quick install**: available where a one-command bootstrap exists
      (diy-port today). Enter a deployment name, the Protect console address and

@@ -206,13 +206,15 @@ Choose **New deployment** in the UI. The flow is project first, then method:
 <img src="docs/images/new-deployment.png" width="720" alt="New deployment type chooser">
 
 - **Choose a project**: diy-port, diy-key, diy-switch, diy-sdwan, diy-phone, or
-  Other for an unlisted daemon.
+  Other for an unlisted daemon. Every card carries **Quick**, **Manual** and
+  **Import**; **Details** opens the project page with its requirements and setup
+  guide.
 - **Quick install** is available where a one-command bootstrap exists. diy-port
   is the first: enter the console address and instance name and the next page
   gives you one command. It redeems a single-use `diyoe_` token for both keys,
   clones diy-port, installs it, writes `/etc/diy-port/orchestrator.env` at
-  `0600` and restarts the unit. The keys never appear in the command. The type
-  page marks quick as not available for the other projects.
+  `0600` and restarts the unit. The keys never appear in the command. Cards
+  without a bootstrap show a muted **Quick soon**.
 - **Manual install** creates the deployment and issues both keys. It does not
   install the daemon; the next page gives you the values and the project's setup
   guide.

@@ -312,7 +312,7 @@ func TestDeploymentTypes(t *testing.T) {
 	body := rr.Body.String()
 	for _, want := range []string{
 		"diy-port", "diy-key", "diy-switch", "diy-sdwan", "diy-phone", "Other",
-		"quick install", "New deployment",
+		"Quick", "Quick soon", "Manual", "Import", "New deployment",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
