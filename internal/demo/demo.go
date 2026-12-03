@@ -24,6 +24,7 @@ func Seed(s *store.Store) error {
 	}{
 		{"demo-hub", "diy-sdwan", sdwan},
 		{"demo-key", "diy-key", key},
+		{"demo-key-2", "diy-key", keyAlt},
 		{"demo-port", "diy-port", port},
 	}
 	for _, spec := range specs {
@@ -150,6 +151,17 @@ func key(tick float64) info.DeviceInfo {
 			}, nil),
 		},
 	}
+}
+
+// keyAlt is a second diy-key with its own identity and a phase-shifted wave,
+// so two deployments of one kind render with different curves.
+func keyAlt(tick float64) info.DeviceInfo {
+	d := key(tick + 5)
+	d.Instance.ID = "upstairs-key"
+	d.Instance.Name = "upstairs-key"
+	d.Instance.Address = "192.0.2.43"
+	d.Instance.UptimeSeconds = 3 * 24 * 3600
+	return d
 }
 
 func port(tick float64) info.DeviceInfo {
