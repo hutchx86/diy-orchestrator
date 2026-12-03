@@ -27,7 +27,7 @@ func (s *Server) handleFleet(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAddKeyForm(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
-		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(), "Could not read the form."))
+		s.renderDeploymentError(w, r, "Could not read the form.")
 		return
 	}
 	days, _ := strconv.Atoi(r.PostFormValue("ttl_days"))
@@ -38,7 +38,7 @@ func (s *Server) handleAddKeyForm(w http.ResponseWriter, r *http.Request) {
 	}
 	project, key, err := s.cfg.Store.AddKey(r.PathValue("id"), r.PostFormValue("name"), scopes, ttl)
 	if err != nil {
-		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(), formError(err)))
+		s.renderDeploymentError(w, r, formError(err))
 		return
 	}
 	action := "Key issued"
@@ -56,10 +56,21 @@ func (s *Server) handleAddKeyForm(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRevokeKeyForm(w http.ResponseWriter, r *http.Request) {
 	if err := s.cfg.Store.RevokeKey(r.PathValue("id"), r.PathValue("keyID")); err != nil {
-		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(), formError(err)))
+		s.renderDeploymentError(w, r, formError(err))
 		return
 	}
-	http.Redirect(w, r, "/deployments", http.StatusSeeOther)
+	http.Redirect(w, r, "/deployments/"+r.PathValue("id"), http.StatusSeeOther)
+}
+
+// renderDeploymentError keeps key form errors on the deployment page, where
+// the key controls live.
+func (s *Server) renderDeploymentError(w http.ResponseWriter, r *http.Request, msg string) {
+	project, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, "deployment", s.deploymentPageData(w, r, project, "", msg))
 }
 
 func (s *Server) handleCreated(w http.ResponseWriter, r *http.Request) {

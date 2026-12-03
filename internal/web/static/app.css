@@ -270,14 +270,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .projects-table td { padding: 10px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
 .projects-table .nm { font-weight: 650; }
 .projects-table .sub { font-size: 10.5px; color: var(--muted); font-family: ui-monospace, monospace; }
-.key-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 3px 0; }
-.key-name { font-weight: 600; }
-.key-row form { margin: 0; }
 .status { font-size: 10px; font-weight: 700; border-radius: 99px; padding: 2px 7px; }
 .status.ok { background: var(--ok-soft); color: var(--ok); }
 .status.bad { background: var(--bad-soft); color: var(--bad); }
 .status.warn { background: var(--warn-soft); color: var(--warn); }
-.add-key-row td { background: var(--panel-2); border-bottom: 1px solid var(--line); }
 .muted { color: var(--muted); }
 
 .key-reveal { max-width: 760px; }

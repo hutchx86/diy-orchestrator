@@ -47,7 +47,7 @@
 
         <p class="hint">Commands are queued for the enrolled agent <b>{{.Project.Name}}</b> and run on its host, not on the orchestrator host.</p>
         {{if not .HasCaps}}<div class="alert warn">This agent has not advertised any control capabilities. Update it to report them before queueing commands.</div>{{end}}
-        {{if eq .ControlKeys 0}}<div class="alert warn">No active control key. Issue one from the deployment row on the <a href="/deployments">deployments page</a>.</div>{{end}}
+        {{if eq .ControlKeys 0}}<div class="alert warn">No active control key. Issue one under Access keys below.</div>{{end}}
       </section>
 
       {{if .CameraFirst}}
@@ -144,6 +144,43 @@
         <p>The agent has not advertised capabilities yet.</p>
       </div>
       {{end}}
+
+      <div class="section-head"><h2>Access keys</h2><span class="hint">The agent reports with a report key and polls commands with a control key.</span></div>
+      <div class="panel">
+        {{if .Keys}}
+        <table class="projects-table">
+          <thead><tr><th>Name</th><th>Key ID</th><th>Scope</th><th>Status</th><th>Expires</th><th></th></tr></thead>
+          <tbody>
+          {{range .Keys}}
+            <tr>
+              <td>{{.Name}}</td>
+              <td><code>{{.ID}}</code></td>
+              <td>{{.Scopes}}</td>
+              <td><span class="status {{if eq .Status "active"}}ok{{else}}bad{{end}}">{{.Status}}</span></td>
+              <td>{{.Expires}}{{if .Renewal}}<div class="sub">{{.Renewal}}</div>{{end}}</td>
+              <td>
+                {{if .Active}}
+                <form method="post" action="/deployments/{{$.Project.ID}}/keys/{{.ID}}/revoke">
+                  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                  <button class="btn danger small" type="submit">Revoke</button>
+                </form>
+                {{end}}
+              </td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+        {{else}}
+        <p class="hint">No keys have been issued for this deployment.</p>
+        {{end}}
+        <form method="post" action="/deployments/{{.Project.ID}}/keys" class="inline-form">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input name="name" placeholder="Key label" maxlength="64" autocomplete="off">
+          <input name="ttl_days" type="number" min="1" max="365" placeholder="TTL days (default 90)">
+          <select name="scope"><option value="report">report</option><option value="control">control</option></select>
+          <button class="btn small" type="submit">Add key</button>
+        </form>
+      </div>
 
       <div class="section-head"><h2>Command history</h2></div>
       {{if .Commands}}

@@ -295,9 +295,29 @@ func TestDeploymentsGroupedByKind(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"<h3>diy-sdwan</h3>", "<h3>diy-key</h3>", "<h3>diy-port</h3>", "<h3>Unassigned</h3>", "auto-renews"} {
+	for _, want := range []string{"<h3>diy-sdwan</h3>", "<h3>diy-key</h3>", "<h3>diy-port</h3>", "<h3>Unassigned</h3>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing group %q", want)
+		}
+	}
+	if strings.Contains(body, "Add key") || strings.Contains(body, "TTL days") {
+		t.Error("key controls should not be on the deployments list")
+	}
+}
+
+func TestDeploymentKeysOnDetailPage(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"Access keys", "Add key", "TTL days", "auto-renews", p.Keys[0].ID} {
+		if !strings.Contains(body, want) {
+			t.Errorf("deployment page is missing %q", want)
 		}
 	}
 }

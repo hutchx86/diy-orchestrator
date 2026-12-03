@@ -231,41 +231,7 @@ func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, project
 		if row.Stale {
 			alerts++
 		}
-		for _, k := range p.Keys {
-			kr := keyRow{
-				ID:       k.ID,
-				Name:     k.Name,
-				Scopes:   strings.Join(k.Scopes, ", "),
-				Created:  k.CreatedAt.Format("2006-01-02"),
-				Expires:  "never",
-				LastUsed: "never",
-				Status:   "active",
-				Active:   true,
-			}
-			if k.ExpiresAt != nil {
-				kr.Expires = k.ExpiresAt.Format("2006-01-02")
-				if !now.Before(*k.ExpiresAt) {
-					kr.Status = "expired"
-					kr.Active = false
-				}
-			}
-			if k.LastUsedAt != nil {
-				kr.LastUsed = shortDuration(now.Sub(*k.LastUsedAt)) + " ago"
-			}
-			if k.RevokedAt != nil {
-				kr.Status = "revoked"
-				kr.Active = false
-			}
-			if k.ExpiresAt != nil && k.RevokedAt == nil && now.Before(*k.ExpiresAt) {
-				renewAfter := k.ExpiresAt.Add(-window)
-				if now.Before(renewAfter) {
-					kr.Renewal = "auto-renews " + renewAfter.Format("2006-01-02")
-				} else {
-					kr.Renewal = "renews on next use"
-				}
-			}
-			row.Keys = append(row.Keys, kr)
-		}
+		row.Keys = keyRows(p, now, window)
 		rows = append(rows, row)
 	}
 	base.AlertCount = alerts
@@ -275,6 +241,46 @@ func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, project
 		Error:    errMsg,
 		Groups:   groupDeployments(rows),
 	}
+}
+
+func keyRows(project store.ProjectView, now time.Time, window time.Duration) []keyRow {
+	rows := make([]keyRow, 0, len(project.Keys))
+	for _, k := range project.Keys {
+		kr := keyRow{
+			ID:       k.ID,
+			Name:     k.Name,
+			Scopes:   strings.Join(k.Scopes, ", "),
+			Created:  k.CreatedAt.Format("2006-01-02"),
+			Expires:  "never",
+			LastUsed: "never",
+			Status:   "active",
+			Active:   true,
+		}
+		if k.ExpiresAt != nil {
+			kr.Expires = k.ExpiresAt.Format("2006-01-02")
+			if !now.Before(*k.ExpiresAt) {
+				kr.Status = "expired"
+				kr.Active = false
+			}
+		}
+		if k.LastUsedAt != nil {
+			kr.LastUsed = shortDuration(now.Sub(*k.LastUsedAt)) + " ago"
+		}
+		if k.RevokedAt != nil {
+			kr.Status = "revoked"
+			kr.Active = false
+		}
+		if k.ExpiresAt != nil && k.RevokedAt == nil && now.Before(*k.ExpiresAt) {
+			renewAfter := k.ExpiresAt.Add(-window)
+			if now.Before(renewAfter) {
+				kr.Renewal = "auto-renews " + renewAfter.Format("2006-01-02")
+			} else {
+				kr.Renewal = "renews on next use"
+			}
+		}
+		rows = append(rows, kr)
+	}
+	return rows
 }
 
 func groupDeployments(rows []deploymentRow) []deploymentGroup {

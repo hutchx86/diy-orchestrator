@@ -164,6 +164,7 @@ type deploymentPage struct {
 	SelectedGroup string
 	Selected      *actionGroup
 	Usage         []usageView
+	Keys          []keyRow
 	Commands      []commandView
 	Notice        string
 	Error         string
@@ -544,6 +545,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		SelectedGroup: selectedName,
 		Selected:      selected,
 		Usage:         s.buildUsage(project),
+		Keys:          keyRows(project, s.now(), s.cfg.Store.KeyRenewWindow()),
 		Commands:      commands,
 		Notice:        notice,
 		Error:         errMsg,
