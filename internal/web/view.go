@@ -201,6 +201,7 @@ type createdData struct {
 
 func (s *Server) projectsData(w http.ResponseWriter, r *http.Request, projects []store.ProjectView, errMsg string) projectsData {
 	base := s.newBase(w, r, "Projects", fmt.Sprintf("%d enrolled", len(projects)), "projects")
+	base.BackURL = "/"
 	base.DevicesCount = len(projects)
 	alerts := 0
 	rows := make([]projectRow, 0, len(projects))

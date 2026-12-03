@@ -268,6 +268,10 @@ func (s *Server) actionPageData(w http.ResponseWriter, r *http.Request, project 
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Project control", project.Name, "projects")
+	base.BackURL = "/projects/" + project.ID
+	if av.SiteID != "" {
+		base.BackURL = "/projects/" + project.ID + "/sites/" + av.SiteID
+	}
 	base.DevicesCount = len(snapshot)
 	base.AlertCount = alerts
 	return actionPage{
@@ -416,6 +420,7 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Project control", project.Name, "projects")
+	base.BackURL = "/projects"
 	base.DevicesCount = len(snapshot)
 	base.AlertCount = alerts
 

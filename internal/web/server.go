@@ -280,6 +280,7 @@ func writeJSONError(w http.ResponseWriter, status int, code, message string) {
 type baseData struct {
 	Title        string
 	Subtitle     string
+	BackURL      string
 	Active       string
 	CSRF         string
 	DevicesCount int

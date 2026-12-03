@@ -112,6 +112,7 @@ func (s *Server) handleCreated(w http.ResponseWriter, r *http.Request) {
 	projects := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(projects)
 	base := s.newBase(w, r, item.Action, item.ProjectName, "projects")
+	base.BackURL = "/projects"
 	base.DevicesCount = len(projects)
 	base.AlertCount = alerts
 	s.render(w, "created", createdData{
@@ -136,6 +137,7 @@ func (s *Server) handleAddSite(w http.ResponseWriter, r *http.Request) {
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Add site", "Create a new deployment or import an existing daemon", "projects")
+	base.BackURL = "/projects"
 	base.DevicesCount = len(snapshot)
 	base.AlertCount = alerts
 	s.render(w, "add_site", base)
@@ -159,6 +161,7 @@ func (s *Server) renderNewSite(w http.ResponseWriter, r *http.Request, mode, err
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, title, subtitle, "projects")
+	base.BackURL = "/projects/new"
 	base.DevicesCount = len(snapshot)
 	base.AlertCount = alerts
 	s.render(w, "new_site", newSiteData{baseData: base, Mode: mode, Error: errMsg})

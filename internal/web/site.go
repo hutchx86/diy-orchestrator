@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"net/http"
+	"sort"
 
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
@@ -97,6 +98,9 @@ func (s *Server) siteActions(project store.ProjectView) []actionView {
 		}
 		out = append(out, s.buildActionView(project, a))
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return !out[i].Destructive && out[j].Destructive
+	})
 	return out
 }
 
@@ -123,6 +127,7 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Site control", project.Name, "projects")
+	base.BackURL = "/projects/" + project.ID
 	base.DevicesCount = len(snapshot)
 	base.AlertCount = alerts
 

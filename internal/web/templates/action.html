@@ -52,7 +52,7 @@
           {{end}}
           <div class="actions">
             <button type="submit" class="btn"{{if eq .Action.Name "site.delete"}} disabled{{end}}{{if .Action.Blocked}} disabled{{end}}>{{.Action.SubmitLabel}}</button>
-            <a class="btn ghost" href="/projects/{{.Project.ID}}">Cancel</a>
+            <a class="btn ghost" href="{{.BackURL}}" data-nav>Cancel</a>
           </div>
         </form>
       </section>

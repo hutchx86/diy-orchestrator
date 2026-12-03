@@ -20,7 +20,7 @@
       <section class="panel">
         <div class="panel-head">
           <h2>Sites</h2>
-          <a class="btn" href="/projects/new">Add site</a>
+          <a class="btn" href="/projects/new" data-nav>Add site</a>
         </div>
         <p class="hint">Create a new deployment or import an existing daemon. Each site gets its own report and control keys.</p>
       </section>
@@ -38,7 +38,7 @@
               {{range .Projects}}
                 {{$project := .}}
                 <tr>
-                  <td><div class="nm"><a href="/projects/{{.ID}}">{{.Name}}</a></div><div class="sub">{{.ID}}</div></td>
+                  <td><div class="nm"><a href="/projects/{{.ID}}" data-nav>{{.Name}}</a></div><div class="sub">{{.ID}}</div></td>
                   <td>{{if .Stale}}<span class="status bad">{{.LastReport}}</span>{{else}}<span class="status ok">{{.LastReport}}</span>{{end}}</td>
                   <td>
                     {{range .Keys}}

@@ -19,7 +19,7 @@
           </div>
           <div class="actions">
             {{if .Kind}}<span class="kind {{.KindClass}}">{{.Kind}}</span>{{end}}
-            <a class="btn ghost" href="/projects">Back to projects</a>
+            <a class="btn ghost" href="/projects" data-nav>Back to projects</a>
           </div>
         </div>
         <div class="meta-row">
@@ -53,12 +53,12 @@
       {{if .SiteFirst}}
       <div class="section-head">
         <h2>Sites</h2><span class="hint">{{len .Sites}} reported</span>
-        {{if .AddSite}}<div class="right"><a class="btn small" href="/projects/{{.Project.ID}}/actions/site.create">Add site</a></div>{{end}}
+        {{if .AddSite}}<div class="right"><a class="btn small" href="/projects/{{.Project.ID}}/actions/site.create" data-nav>Add site</a></div>{{end}}
       </div>
       {{if .Sites}}
       <div class="site-grid">
         {{range .Sites}}
-        <a class="site-card" href="/projects/{{$.Project.ID}}/sites/{{.ID}}">
+        <a class="site-card" href="/projects/{{$.Project.ID}}/sites/{{.ID}}" data-nav>
           <div class="site-top">
             <div><h3>{{.Name}}</h3><div class="sub">{{.ID}}</div></div>
             <span class="pill {{.HealthClass}}">{{.HealthLabel}}</span>
@@ -77,13 +77,15 @@
       {{end}}
       {{end}}
 
+      {{if or .Groups (not .SiteFirst)}}
       <div class="section-head"><h2>{{.ManageTitle}}</h2><span class="hint">Choose a category, then an action.</span></div>
+      {{end}}
 
       {{if .Groups}}
       <div class="split">
         <div class="category-stack">
           {{range .Groups}}
-          <a class="category-card {{if eq .Name $.SelectedGroup}}on{{end}}" href="/projects/{{$.Project.ID}}?group={{.Name}}">
+          <a class="category-card {{if eq .Name $.SelectedGroup}}on{{end}}" href="/projects/{{$.Project.ID}}?group={{.Name}}" data-nav>
             <div class="category-top"><h3>{{.Name}}</h3><span class="count">{{.Count}}</span></div>
             <p>{{.Summary}}</p>
           </a>
@@ -100,7 +102,7 @@
               <h4>{{.Label}}{{if .Destructive}} <span class="pill bad">destructive</span>{{end}}{{if .Blocked}} <span class="pill warn">blocked</span>{{end}}</h4>
               <p>{{.Description}}</p>
             </div>
-            <a class="btn small {{if .Destructive}}danger{{end}}" href="/projects/{{$.Project.ID}}/actions/{{.Name}}">{{.Verb}}</a>
+            <a class="btn small {{if .Destructive}}danger{{end}}" href="/projects/{{$.Project.ID}}/actions/{{.Name}}" data-nav>{{.Verb}}</a>
           </div>
           {{end}}
         </section>

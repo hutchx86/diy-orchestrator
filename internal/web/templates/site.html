@@ -16,7 +16,7 @@
           </div>
           <div class="actions">
             <span class="pill {{.Site.HealthClass}}">{{.Site.HealthLabel}}</span>
-            <a class="btn ghost" href="/projects/{{.Project.ID}}">Back to {{.Project.Name}}</a>
+            <a class="btn ghost" href="/projects/{{.Project.ID}}" data-nav>Back to {{.Project.Name}}</a>
           </div>
         </div>
         <div class="meta-row">
@@ -40,7 +40,7 @@
           </div>
           <h3>{{.Label}}</h3>
           <p>{{.Description}}</p>
-          <a class="btn small {{if .Destructive}}danger{{end}}" href="/projects/{{$.Project.ID}}/actions/{{.Name}}?site_id={{$.Site.ID}}">{{.Verb}}</a>
+          <a class="btn small {{if .Destructive}}danger{{end}}" href="/projects/{{$.Project.ID}}/actions/{{.Name}}?site_id={{$.Site.ID}}" data-nav>{{.Verb}}</a>
         </article>
         {{end}}
       </div>

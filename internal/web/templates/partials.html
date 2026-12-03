@@ -29,6 +29,9 @@
 
 {{define "topbar"}}
 <header class="topbar">
+  {{if .BackURL}}<a class="icon-btn back-btn" href="{{.BackURL}}" data-nav title="Back" aria-label="Back">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+  </a>{{end}}
   <div>
     <h1>{{.Title}}</h1>
     <div class="sub">{{.Subtitle}}</div>

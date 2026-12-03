@@ -381,7 +381,7 @@ func TestSiteFirst(t *testing.T) {
 	srv, st := testServer(t, 60, now)
 	p, _ := project(t, st, "hub", "diy-sdwan")
 	d := infoFrom(reportBody("diy-sdwan", now))
-	d.Capabilities = []string{"site.create", "site.sync", "site.delete", "routes.set_enabled"}
+	d.Capabilities = []string{"site.create", "site.update", "site.sync", "site.delete", "site.config", "routes.set_enabled", "endpoint.set", "cert.pin"}
 	d.Entities = []info.Entity{{
 		ID: "site-a", Kind: "site", Name: "Site A", Health: "ok",
 		Metrics: []info.Metric{
@@ -415,10 +415,13 @@ func TestSiteFirst(t *testing.T) {
 		t.Fatalf("site status = %d", site.Code)
 	}
 	sbody := site.Body.String()
-	for _, want := range []string{"Manage this site", "Sync now", "Delete", "Manage"} {
+	for _, want := range []string{"Manage this site", "Sync now", "Delete", "Manage", `href="` + base + `" data-nav`} {
 		if !strings.Contains(sbody, want) {
 			t.Errorf("site page is missing %q", want)
 		}
+	}
+	if strings.Index(sbody, "Delete site") < strings.Index(sbody, "Pin console certificate") {
+		t.Error("Delete site should be the last site action")
 	}
 
 	action := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"/actions/site.delete?site_id=site-a", nil))
@@ -426,7 +429,7 @@ func TestSiteFirst(t *testing.T) {
 		t.Fatalf("action status = %d", action.Code)
 	}
 	abody := action.Body.String()
-	for _, want := range []string{`name="param_site_id" value="site-a"`, `data-confirm-name="Site A"`, "Site A"} {
+	for _, want := range []string{`name="param_site_id" value="site-a"`, `data-confirm-name="Site A"`, "Site A", `href="` + base + `/sites/site-a" data-nav`} {
 		if !strings.Contains(abody, want) {
 			t.Errorf("action page is missing %q", want)
 		}
