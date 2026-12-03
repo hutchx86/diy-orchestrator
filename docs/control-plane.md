@@ -161,13 +161,16 @@ Cancels a pending command. A delivered command is already in flight and returns
 | `routes.set_enabled` | no | `site_id`, `peer_id`, `enabled` |
 | `settings.set_topology` | no | `topology` (hub-and-spoke or mesh) |
 | `endpoint.set` | no | `site_id`, `endpoint` |
-| `cert.pin` | no | `site_id`, `fingerprint` |
+| `cert.pin` | no | `site_id` |
 | `fritzbox.add` | no | `name`, `lan_address`, `endpoint` |
 | `hub.apply` | yes | none |
 
 `site.create` adds the site to the inventory and generates its WireGuard
 config. It does not deploy or configure hardware. The result includes the
 generated config, which contains a private key and is shown once.
+
+`cert.pin` fetches the console's current certificate and pins it. The operator
+does not supply a fingerprint.
 
 ### diy-port
 
@@ -239,10 +242,11 @@ reports. The series come from `cpu.percent`, `mem.*`, and `storage.*` or
 `no history yet`.
 
 Below the header, `diy-sdwan` shows the site list from the last report's `site`
-entities. Open a site to see its actions: edit, sync, WireGuard config, routes,
-endpoint, certificate and delete. Project settings such as topology,
-FRITZ!Box and the hub apply stay on the project page. The other kinds use
-category cards with a side submenu.
+entities. Open a site to see its route table and site actions. Sync now is in
+the site header, below the health and route pills. The actions cover edit,
+WireGuard config, endpoint, certificate and delete. Project settings such as
+topology, FRITZ!Box and the hub apply stay on the project page. The other kinds
+use category cards with a side submenu.
 
 The site header mirrors the project header's height with a site stats strip
 (peers, throughput, handshake), so moving from the project to a site does not
@@ -253,6 +257,10 @@ enabled or disabled pill, and a per-peer Enable or Disable button. There is no
 separate route submenu. It uses the `lan_subnets` and `disabled_peers` states
 from the site entities. If the hub does not report them, the page shows "not
 reported" and assumes routes are enabled.
+
+When a site reports `cert_status=changed`, a red banner appears above the site
+header with a Re-pin certificate button. The button queues `cert.pin` without a
+fingerprint; the agent fetches the console's current certificate and pins it.
 
 Every action has a specific verb: Add, Edit, Sync now, View config, Delete,
 Manage, Change, Pin, Apply. Each action opens a dedicated form page with

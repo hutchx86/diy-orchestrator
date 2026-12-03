@@ -423,6 +423,12 @@ func TestSiteFirst(t *testing.T) {
 	if strings.Contains(sbody, "Enable or disable routes") {
 		t.Error("routes should be inline on the site page, not an action card")
 	}
+	if !strings.Contains(sbody, `name="action" value="site.sync"`) {
+		t.Error("Sync now should post site.sync from the site header")
+	}
+	if strings.Contains(sbody, `/actions/site.sync`) {
+		t.Error("sync should not be a site action card")
+	}
 	if strings.Index(sbody, "Delete site") < strings.Index(sbody, "Pin console certificate") {
 		t.Error("Delete site should be the last site action")
 	}
@@ -550,6 +556,74 @@ func TestSiteRoutes(t *testing.T) {
 		t.Fatalf("Location = %q", got)
 	}
 	if got := srv.cfg.Control.List(p.ID, 10); len(got) != 1 || got[0].Action != "routes.set_enabled" {
+		t.Fatalf("command not queued: %+v", got)
+	}
+}
+
+func TestCertRepin(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "hub", "diy-sdwan")
+	d := infoFrom(reportBody("diy-sdwan", now))
+	d.Capabilities = []string{"cert.pin"}
+	d.Entities = []info.Entity{{
+		ID: "site-a", Kind: "site", Name: "Site A", Health: "ok",
+		States: []info.State{
+			{Key: "cert_status", Label: "Certificate", Value: "changed", Severity: "error"},
+		},
+	}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	base := "/projects/" + p.ID
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"/sites/site-a", nil))
+	if page.Code != http.StatusOK {
+		t.Fatalf("status = %d", page.Code)
+	}
+	body := page.Body.String()
+	for _, want := range []string{
+		"alert bad cert-alert", "Console certificate changed", "Re-pin certificate",
+		`name="action" value="cert.pin"`,
+		`name="param_site_id" value="site-a"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("site page is missing %q", want)
+		}
+	}
+	if strings.Contains(body, `name="fingerprint"`) {
+		t.Error("re-pin must not ask for a fingerprint")
+	}
+
+	action := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"/actions/cert.pin?site_id=site-a", nil))
+	if action.Code != http.StatusOK {
+		t.Fatalf("action status = %d", action.Code)
+	}
+	abody := action.Body.String()
+	if strings.Contains(abody, `name="fingerprint"`) {
+		t.Error("cert.pin must not ask for a fingerprint")
+	}
+	if !strings.Contains(abody, `name="param_site_id" value="site-a"`) {
+		t.Error("cert.pin action lost the preselected site")
+	}
+
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{
+		"action":        {"cert.pin"},
+		"param_site_id": {"site-a"},
+		"return":        {base + "/sites/site-a"},
+		"csrf":          {csrf},
+	}
+	req := httptest.NewRequest(http.MethodPost, base+"/commands", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("post status = %d body = %s", rr.Code, rr.Body.String())
+	}
+	if got := rr.Header().Get("Location"); got != base+"/sites/site-a?queued=cert.pin" {
+		t.Fatalf("Location = %q", got)
+	}
+	if got := srv.cfg.Control.List(p.ID, 10); len(got) != 1 || got[0].Action != "cert.pin" {
 		t.Fatalf("command not queued: %+v", got)
 	}
 }

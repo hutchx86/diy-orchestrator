@@ -6,9 +6,20 @@
       <h1 class="detail-title">{{.Site.Name}}</h1>
       <div class="sub">{{.Site.ID}}</div>
     </div>
-    <div class="actions">
-      <span class="pill {{.Site.HealthClass}}">{{.Site.HealthLabel}}</span>
-      {{if .Site.RoutesDisabled}}<span class="pill warn">routes disabled</span>{{end}}
+    <div class="site-actions">
+      <div class="site-badges">
+        <span class="pill {{.Site.HealthClass}}">{{.Site.HealthLabel}}</span>
+        {{if .Site.RoutesDisabled}}<span class="pill warn">routes disabled</span>{{end}}
+      </div>
+      {{if .CanSync}}
+      <form method="post" action="/projects/{{.Project.ID}}/commands" class="inline-form">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="action" value="site.sync">
+        <input type="hidden" name="param_site_id" value="{{.Site.ID}}">
+        <input type="hidden" name="return" value="/projects/{{.Project.ID}}/sites/{{.Site.ID}}">
+        <button class="btn small" type="submit">Sync now</button>
+      </form>
+      {{end}}
     </div>
   </div>
   <div class="meta-row">
@@ -53,6 +64,23 @@
   <main>
     {{template "topbar" .}}
     <div class="content">
+      {{if .Site.CertChanged}}
+      <div class="alert bad cert-alert">
+        <div>
+          <strong>Console certificate changed.</strong>
+          The console's certificate no longer matches the pinned fingerprint. Re-pin to trust the current certificate.
+        </div>
+        {{if .CanPinCert}}
+        <form method="post" action="/projects/{{.Project.ID}}/commands" class="inline-form">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="action" value="cert.pin">
+          <input type="hidden" name="param_site_id" value="{{.Site.ID}}">
+          <input type="hidden" name="return" value="/projects/{{.Project.ID}}/sites/{{.Site.ID}}">
+          <button class="btn small danger" type="submit">Re-pin certificate</button>
+        </form>
+        {{end}}
+      </div>
+      {{end}}
       {{template "siteHeader" .}}
 
       {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}

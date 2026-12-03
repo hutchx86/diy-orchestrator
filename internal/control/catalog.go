@@ -125,10 +125,9 @@ var catalogs = map[string][]Action{
 			Name:        "cert.pin",
 			Group:       "Settings",
 			Label:       "Pin console certificate",
-			Description: "Pin a console's self-signed certificate by SHA-256 fingerprint.",
+			Description: "Fetch the console's current certificate and pin its SHA-256 fingerprint.",
 			Fields: []Field{
 				{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site"},
-				{Name: "fingerprint", Label: "SHA-256 fingerprint", Type: "text", Required: true},
 			},
 		},
 		{

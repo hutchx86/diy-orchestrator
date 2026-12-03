@@ -133,10 +133,12 @@ refused while a camera is paired.
 
 For `diy-sdwan`, the project page starts with the sites reported by the hub.
 Open a site and its route table is there immediately: destination, subnets,
-enabled or disabled state and a per-peer Enable or Disable button. The site
-actions below cover edit, sync, WireGuard config, endpoint, certificate and
-delete. Project settings such as topology, FRITZ!Box and the hub apply stay on
-the project page. The other kinds use category cards with a side submenu.
+enabled or disabled state and a per-peer Enable or Disable button. Sync now is
+in the site header. A changed console certificate shows a red banner with a
+one-click re-pin. The site actions below cover edit, WireGuard config, endpoint,
+certificate and delete. Project settings such as topology, FRITZ!Box and the
+hub apply stay on the project page. The other kinds use category cards with a
+side submenu.
 
 Each action has a specific verb, and each form has labeled fields and hints.
 Destructive actions show a warning and require a confirmation checkbox. The

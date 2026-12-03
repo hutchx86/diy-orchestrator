@@ -26,6 +26,8 @@ type siteView struct {
 	DisabledPeers  []string
 	RoutesKnown    bool
 	RoutesDisabled bool
+	CertStatus     string
+	CertChanged    bool
 }
 
 func siteViews(project store.ProjectView) []siteView {
@@ -62,6 +64,9 @@ func siteViews(project store.ProjectView) []siteView {
 						v.DisabledPeers = append(v.DisabledPeers, id)
 					}
 				}
+			case "cert_status":
+				v.CertStatus = fmt.Sprint(st.Value)
+				v.CertChanged = strings.EqualFold(v.CertStatus, "changed") || strings.EqualFold(v.CertStatus, "mismatch")
 			}
 		}
 		v.RoutesDisabled = len(v.DisabledPeers) > 0
@@ -100,15 +105,19 @@ func siteScoped(a control.Action) bool {
 	return false
 }
 
-func (s *Server) siteActions(project store.ProjectView) []actionView {
-	caps := capabilities(project)
-	allowed := make(map[string]bool, len(caps))
-	for _, c := range caps {
-		allowed[c] = true
+func capabilitySet(project store.ProjectView) map[string]bool {
+	set := make(map[string]bool)
+	for _, c := range capabilities(project) {
+		set[c] = true
 	}
+	return set
+}
+
+func (s *Server) siteActions(project store.ProjectView) []actionView {
+	allowed := capabilitySet(project)
 	out := make([]actionView, 0)
 	for _, a := range control.Actions(projectKind(project)) {
-		if a.Name == "routes.set_enabled" {
+		if a.Name == "routes.set_enabled" || a.Name == "site.sync" {
 			continue
 		}
 		if !siteScoped(a) || !allowed[a.Name] {
@@ -132,6 +141,8 @@ type sitePage struct {
 	AnyDisabled bool
 	RoutesKnown bool
 	Notice      string
+	CanSync     bool
+	CanPinCert  bool
 }
 
 func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +195,7 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 	if q := r.URL.Query().Get("queued"); q != "" {
 		notice = "Command queued: " + q
 	}
+	caps := capabilitySet(project)
 
 	s.render(w, "site", sitePage{
 		baseData:    base,
@@ -195,6 +207,8 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 		AnyDisabled: anyDisabled,
 		RoutesKnown: site.RoutesKnown,
 		Notice:      notice,
+		CanSync:     caps["site.sync"],
+		CanPinCert:  caps["cert.pin"],
 	})
 }
 
