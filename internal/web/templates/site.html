@@ -1,3 +1,41 @@
+{{define "siteHeader"}}
+<section class="detail-card">
+  <div class="detail-row">
+    <div>
+      <span class="detail-label">Site</span>
+      <h1 class="detail-title">{{.Site.Name}}</h1>
+      <div class="sub">{{.Site.ID}}</div>
+    </div>
+    <div class="actions">
+      <span class="pill {{.Site.HealthClass}}">{{.Site.HealthLabel}}</span>
+      {{if .Site.RoutesDisabled}}<span class="pill warn">routes disabled</span>{{end}}
+    </div>
+  </div>
+  <div class="meta-row">
+    <span>Role <b>{{if .Site.Role}}{{.Site.Role}}{{else}}n/a{{end}}</b></span>
+    <span>Sync <b>{{if .Site.Sync}}{{.Site.Sync}}{{else}}n/a{{end}}</b></span>
+  </div>
+  <div class="site-stats">
+    <div class="site-stat">
+      <span class="site-stat-label">Peers</span>
+      <div class="site-stat-value">{{if .Site.Peers}}{{.Site.Peers}}{{else}}n/a{{end}}</div>
+      <div class="site-stat-sub">connected</div>
+    </div>
+    <div class="site-stat">
+      <span class="site-stat-label">Throughput</span>
+      <div class="site-stat-value">{{if .Site.RX}}{{.Site.RX}}{{else}}n/a{{end}}</div>
+      <div class="site-stat-sub">TX {{if .Site.TX}}{{.Site.TX}}{{else}}n/a{{end}}</div>
+    </div>
+    <div class="site-stat">
+      <span class="site-stat-label">Handshake</span>
+      <div class="site-stat-value">{{if .Site.Handshake}}{{.Site.Handshake}}{{else}}n/a{{end}}</div>
+      <div class="site-stat-sub">last seen</div>
+    </div>
+  </div>
+  <p class="hint">Actions are queued for the enrolled agent <b>{{.Project.Name}}</b> and run on its host, not on the orchestrator host.</p>
+</section>
+{{end}}
+
 {{define "site"}}<!doctype html>
 <html lang="en" data-theme="dark">
 <head>{{template "head" .}}</head>
@@ -7,43 +45,7 @@
   <main>
     {{template "topbar" .}}
     <div class="content">
-      <section class="detail-card">
-        <div class="detail-row">
-          <div>
-            <span class="detail-label">Site</span>
-            <h1 class="detail-title">{{.Site.Name}}</h1>
-            <div class="sub">{{.Site.ID}}</div>
-          </div>
-          <div class="actions">
-            <span class="pill {{.Site.HealthClass}}">{{.Site.HealthLabel}}</span>
-            <a class="btn ghost" href="/projects/{{.Project.ID}}" data-nav>Back to {{.Project.Name}}</a>
-          </div>
-        </div>
-        <div class="meta-row">
-          <span>Role <b>{{if .Site.Role}}{{.Site.Role}}{{else}}—{{end}}</b></span>
-          <span>Sync <b>{{if .Site.Sync}}{{.Site.Sync}}{{else}}—{{end}}</b></span>
-        </div>
-
-        <div class="site-stats">
-          <div class="site-stat">
-            <span class="site-stat-label">Peers</span>
-            <div class="site-stat-value">{{if .Site.Peers}}{{.Site.Peers}}{{else}}—{{end}}</div>
-            <div class="site-stat-sub">connected</div>
-          </div>
-          <div class="site-stat">
-            <span class="site-stat-label">Throughput</span>
-            <div class="site-stat-value">{{if .Site.RX}}{{.Site.RX}}{{else}}—{{end}}</div>
-            <div class="site-stat-sub">TX {{if .Site.TX}}{{.Site.TX}}{{else}}—{{end}}</div>
-          </div>
-          <div class="site-stat">
-            <span class="site-stat-label">Handshake</span>
-            <div class="site-stat-value">{{if .Site.Handshake}}{{.Site.Handshake}}{{else}}—{{end}}</div>
-            <div class="site-stat-sub">last seen</div>
-          </div>
-        </div>
-
-        <p class="hint">Actions are queued for the enrolled agent <b>{{.Project.Name}}</b> and run on its host, not on the orchestrator host.</p>
-      </section>
+      {{template "siteHeader" .}}
 
       <div class="section-head"><h2>Manage this site</h2><span class="hint">Choose an action.</span></div>
       {{if .Actions}}
@@ -56,7 +58,11 @@
           </div>
           <h3>{{.Label}}</h3>
           <p>{{.Description}}</p>
+          {{if eq .Name "routes.set_enabled"}}
+          <a class="btn small" href="/projects/{{$.Project.ID}}/sites/{{$.Site.ID}}/routes" data-nav>{{.Verb}}</a>
+          {{else}}
           <a class="btn small {{if .Destructive}}danger{{end}}" href="/projects/{{$.Project.ID}}/actions/{{.Name}}?site_id={{$.Site.ID}}" data-nav>{{.Verb}}</a>
+          {{end}}
         </article>
         {{end}}
       </div>

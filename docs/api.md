@@ -440,6 +440,10 @@ the last report before queueing; the UI shows the sites as a dropdown and keeps
 the delete button disabled until the name matches. When an action is opened
 from a site page, the UI preselects the site and sends `site_id` as a hidden
 field; the API still requires it in `params`.
+
+The diy-sdwan route page reads `lan_subnets` and `disabled_peers` states from
+the site entities reported by the hub. Agents that do not report them show
+"not reported" and assume routes are enabled.
 See [control-plane.md](control-plane.md) for the catalog, lifecycle, lease and
 at-least-once rules.
 

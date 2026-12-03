@@ -254,6 +254,10 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		if action.Name == "routes.set_enabled" {
+			http.Redirect(w, r, "/projects/"+project.ID+"/sites/"+siteID+"/routes", http.StatusSeeOther)
+			return
+		}
 	}
 	s.render(w, "action", s.actionPageData(w, r, project, action, ""))
 }
@@ -578,7 +582,15 @@ func (s *Server) handleCreateCommandForm(w http.ResponseWriter, r *http.Request)
 		s.render(w, "action", s.actionPageData(w, r, project, action, controlFormError(err)))
 		return
 	}
-	http.Redirect(w, r, "/projects/"+project.ID+"?queued="+url.QueryEscape(action.Name), http.StatusSeeOther)
+	target := "/projects/" + project.ID
+	if ret := strings.TrimSpace(r.PostFormValue("return")); strings.HasPrefix(ret, "/projects/") && !strings.HasPrefix(ret, "//") {
+		target = ret
+	}
+	sep := "?"
+	if strings.Contains(target, "?") {
+		sep = "&"
+	}
+	http.Redirect(w, r, target+sep+"queued="+url.QueryEscape(action.Name), http.StatusSeeOther)
 }
 
 func (s *Server) checkCommandPreconditions(project store.ProjectView, actionName string, params map[string]any) error {

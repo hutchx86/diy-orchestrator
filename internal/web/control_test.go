@@ -415,7 +415,7 @@ func TestSiteFirst(t *testing.T) {
 		t.Fatalf("site status = %d", site.Code)
 	}
 	sbody := site.Body.String()
-	for _, want := range []string{"Manage this site", "site-stats", "Throughput", "Handshake", "Sync now", "Delete", "Manage", `href="` + base + `" data-nav`} {
+	for _, want := range []string{"Manage this site", "site-stats", "Throughput", "Handshake", "Sync now", "Delete", "Manage", base + "/sites/site-a/routes", `href="` + base + `" data-nav`} {
 		if !strings.Contains(sbody, want) {
 			t.Errorf("site page is missing %q", want)
 		}
@@ -465,6 +465,81 @@ func TestUsageGraph(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
 		}
+	}
+}
+
+func TestSiteRoutes(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "hub", "diy-sdwan")
+	d := infoFrom(reportBody("diy-sdwan", now))
+	d.Capabilities = []string{"routes.set_enabled"}
+	d.Entities = []info.Entity{
+		{
+			ID: "site-a", Kind: "site", Name: "Site A", Health: "ok",
+			States: []info.State{
+				{Key: "lan_subnets", Label: "LAN subnets", Value: "192.0.2.0/24", Severity: "info"},
+				{Key: "disabled_peers", Label: "Disabled peers", Value: "peer-b", Severity: "warn"},
+			},
+		},
+		{
+			ID: "peer-b", Kind: "site", Name: "Peer B", Health: "ok",
+			States: []info.State{
+				{Key: "lan_subnets", Label: "LAN subnets", Value: "198.51.100.0/24", Severity: "info"},
+				{Key: "disabled_peers", Label: "Disabled peers", Value: "", Severity: "info"},
+			},
+		},
+		{
+			ID: "old-trafford-udm", Kind: "site", Name: "Old Trafford UDM", Health: "ok",
+			States: []info.State{
+				{Key: "lan_subnets", Label: "LAN subnets", Value: "203.0.113.0/24", Severity: "info"},
+				{Key: "disabled_peers", Label: "Disabled peers", Value: "", Severity: "info"},
+			},
+		},
+	}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	base := "/projects/" + p.ID
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"/sites/site-a/routes", nil))
+	if page.Code != http.StatusOK {
+		t.Fatalf("status = %d", page.Code)
+	}
+	body := page.Body.String()
+	for _, want := range []string{
+		"Manage routes", "Routes to peers",
+		"Peer B", "198.51.100.0/24", "disabled", "Enable",
+		"Old Trafford UDM", "203.0.113.0/24", "enabled", "Disable",
+		`name="param_peer_id" value="peer-b"`,
+		`name="param_enabled" value="true"`,
+		`name="return" value="` + base + `/sites/site-a/routes"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("route page is missing %q", want)
+		}
+	}
+
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{
+		"action":        {"routes.set_enabled"},
+		"param_site_id": {"site-a"},
+		"param_peer_id": {"peer-b"},
+		"param_enabled": {"true"},
+		"return":        {base + "/sites/site-a/routes"},
+		"csrf":          {csrf},
+	}
+	req := httptest.NewRequest(http.MethodPost, base+"/commands", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("post status = %d body = %s", rr.Code, rr.Body.String())
+	}
+	if got := rr.Header().Get("Location"); got != base+"/sites/site-a/routes?queued=routes.set_enabled" {
+		t.Fatalf("Location = %q", got)
+	}
+	if got := srv.cfg.Control.List(p.ID, 10); len(got) != 1 || got[0].Action != "routes.set_enabled" {
+		t.Fatalf("command not queued: %+v", got)
 	}
 }
 

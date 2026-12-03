@@ -4,23 +4,28 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
 type siteView struct {
-	ID          string
-	Name        string
-	Role        string
-	Health      string
-	HealthLabel string
-	HealthClass string
-	Sync        string
-	Peers       string
-	RX          string
-	TX          string
-	Handshake   string
+	ID             string
+	Name           string
+	Role           string
+	Health         string
+	HealthLabel    string
+	HealthClass    string
+	Sync           string
+	Peers          string
+	RX             string
+	TX             string
+	Handshake      string
+	Subnets        string
+	DisabledPeers  []string
+	RoutesKnown    bool
+	RoutesDisabled bool
 }
 
 func siteViews(project store.ProjectView) []siteView {
@@ -48,8 +53,18 @@ func siteViews(project store.ProjectView) []siteView {
 				v.Role = fmt.Sprint(st.Value)
 			case "sync":
 				v.Sync = fmt.Sprint(st.Value)
+			case "lan_subnets":
+				v.Subnets = fmt.Sprint(st.Value)
+			case "disabled_peers":
+				v.RoutesKnown = true
+				for _, id := range strings.Split(fmt.Sprint(st.Value), ",") {
+					if id = strings.TrimSpace(id); id != "" {
+						v.DisabledPeers = append(v.DisabledPeers, id)
+					}
+				}
 			}
 		}
+		v.RoutesDisabled = len(v.DisabledPeers) > 0
 		for _, m := range entity.Metrics {
 			switch m.Key {
 			case "peers_up":
@@ -180,4 +195,85 @@ func applySitePreselect(av actionView, site siteView) actionView {
 	}
 	av.Fields = fields
 	return av
+}
+
+type routeView struct {
+	PeerID   string
+	PeerName string
+	Subnets  string
+	Disabled bool
+}
+
+type routesPage struct {
+	baseData
+	Project     store.ProjectView
+	Site        siteView
+	Routes      []routeView
+	AnyDisabled bool
+	RoutesKnown bool
+	Notice      string
+}
+
+func siteRoutes(project store.ProjectView, site siteView) []routeView {
+	disabled := make(map[string]bool, len(site.DisabledPeers))
+	for _, id := range site.DisabledPeers {
+		disabled[id] = true
+	}
+	out := make([]routeView, 0)
+	for _, peer := range siteViews(project) {
+		if peer.ID == site.ID {
+			continue
+		}
+		out = append(out, routeView{
+			PeerID:   peer.ID,
+			PeerName: peer.Name,
+			Subnets:  peer.Subnets,
+			Disabled: disabled[peer.ID],
+		})
+	}
+	return out
+}
+
+func (s *Server) handleSiteRoutes(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	site, ok := findSite(project, r.PathValue("siteID"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	routes := siteRoutes(project, site)
+	anyDisabled := false
+	for _, rt := range routes {
+		if rt.Disabled {
+			anyDisabled = true
+			break
+		}
+	}
+
+	snapshot := s.cfg.Store.Snapshot()
+	_, _, _, alerts := s.buildDevices(snapshot)
+	base := s.newBase(w, r, "Manage routes", project.Name, "projects")
+	base.BackURL = "/projects/" + project.ID + "/sites/" + site.ID
+	base.DevicesCount = len(snapshot)
+	base.AlertCount = alerts
+
+	notice := ""
+	if q := r.URL.Query().Get("queued"); q != "" {
+		notice = "Command queued: " + q
+	}
+
+	s.render(w, "site_routes", routesPage{
+		baseData:    base,
+		Project:     project,
+		Site:        site,
+		Routes:      routes,
+		AnyDisabled: anyDisabled,
+		RoutesKnown: site.RoutesKnown,
+		Notice:      notice,
+	})
 }

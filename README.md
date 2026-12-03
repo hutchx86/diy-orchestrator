@@ -131,11 +131,15 @@ refused while a camera is paired.
 
 <img src="docs/images/control-site.png" width="720" alt="Site control page with site actions">
 
+<img src="docs/images/control-routes.png" width="720" alt="Peer route management">
+
 For `diy-sdwan`, the project page starts with the sites reported by the hub.
 Open a site to get its actions: edit, sync, WireGuard config, routes, endpoint,
-certificate and delete. Project settings such as topology, FRITZ!Box and the
-hub apply stay on the project page. The other kinds use category cards with a
-side submenu.
+certificate and delete. **Routes** opens a peer table with the destination,
+subnets, enabled or disabled state and a per-peer Enable or Disable button,
+matching the diy-sdwan route view. Project settings such as topology,
+FRITZ!Box and the hub apply stay on the project page. The other kinds use
+category cards with a side submenu.
 
 Each action has a specific verb, and each form has labeled fields and hints.
 Destructive actions show a warning and require a confirmation checkbox. The

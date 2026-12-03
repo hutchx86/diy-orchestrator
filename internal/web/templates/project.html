@@ -61,7 +61,10 @@
         <a class="site-card" href="/projects/{{$.Project.ID}}/sites/{{.ID}}" data-nav>
           <div class="site-top">
             <div><h3>{{.Name}}</h3><div class="sub">{{.ID}}</div></div>
-            <span class="pill {{.HealthClass}}">{{.HealthLabel}}</span>
+            <div class="actions">
+              <span class="pill {{.HealthClass}}">{{.HealthLabel}}</span>
+              {{if .RoutesDisabled}}<span class="pill warn">routes disabled</span>{{end}}
+            </div>
           </div>
           <div class="site-meta">
             <span>Role <b>{{if .Role}}{{.Role}}{{else}}—{{end}}</b></span>
