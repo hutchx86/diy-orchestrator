@@ -108,6 +108,9 @@ func (s *Server) siteActions(project store.ProjectView) []actionView {
 	}
 	out := make([]actionView, 0)
 	for _, a := range control.Actions(projectKind(project)) {
+		if a.Name == "routes.set_enabled" {
+			continue
+		}
 		if !siteScoped(a) || !allowed[a.Name] {
 			continue
 		}
@@ -121,10 +124,14 @@ func (s *Server) siteActions(project store.ProjectView) []actionView {
 
 type sitePage struct {
 	baseData
-	Project  store.ProjectView
-	Site     siteView
-	Actions  []actionView
-	Commands []commandView
+	Project     store.ProjectView
+	Site        siteView
+	Actions     []actionView
+	Commands    []commandView
+	Routes      []routeView
+	AnyDisabled bool
+	RoutesKnown bool
+	Notice      string
 }
 
 func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
@@ -165,12 +172,29 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	routes := siteRoutes(project, site)
+	anyDisabled := false
+	for _, rt := range routes {
+		if rt.Disabled {
+			anyDisabled = true
+			break
+		}
+	}
+	notice := ""
+	if q := r.URL.Query().Get("queued"); q != "" {
+		notice = "Command queued: " + q
+	}
+
 	s.render(w, "site", sitePage{
-		baseData: base,
-		Project:  project,
-		Site:     site,
-		Actions:  s.siteActions(project),
-		Commands: commands,
+		baseData:    base,
+		Project:     project,
+		Site:        site,
+		Actions:     s.siteActions(project),
+		Commands:    commands,
+		Routes:      routes,
+		AnyDisabled: anyDisabled,
+		RoutesKnown: site.RoutesKnown,
+		Notice:      notice,
 	})
 }
 
@@ -204,16 +228,6 @@ type routeView struct {
 	Disabled bool
 }
 
-type routesPage struct {
-	baseData
-	Project     store.ProjectView
-	Site        siteView
-	Routes      []routeView
-	AnyDisabled bool
-	RoutesKnown bool
-	Notice      string
-}
-
 func siteRoutes(project store.ProjectView, site siteView) []routeView {
 	disabled := make(map[string]bool, len(site.DisabledPeers))
 	for _, id := range site.DisabledPeers {
@@ -240,40 +254,10 @@ func (s *Server) handleSiteRoutes(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	site, ok := findSite(project, r.PathValue("siteID"))
-	if !ok {
+	siteID := r.PathValue("siteID")
+	if _, ok := findSite(project, siteID); !ok {
 		http.NotFound(w, r)
 		return
 	}
-
-	routes := siteRoutes(project, site)
-	anyDisabled := false
-	for _, rt := range routes {
-		if rt.Disabled {
-			anyDisabled = true
-			break
-		}
-	}
-
-	snapshot := s.cfg.Store.Snapshot()
-	_, _, _, alerts := s.buildDevices(snapshot)
-	base := s.newBase(w, r, "Manage routes", project.Name, "projects")
-	base.BackURL = "/projects/" + project.ID + "/sites/" + site.ID
-	base.DevicesCount = len(snapshot)
-	base.AlertCount = alerts
-
-	notice := ""
-	if q := r.URL.Query().Get("queued"); q != "" {
-		notice = "Command queued: " + q
-	}
-
-	s.render(w, "site_routes", routesPage{
-		baseData:    base,
-		Project:     project,
-		Site:        site,
-		Routes:      routes,
-		AnyDisabled: anyDisabled,
-		RoutesKnown: site.RoutesKnown,
-		Notice:      notice,
-	})
+	http.Redirect(w, r, "/projects/"+project.ID+"/sites/"+siteID, http.StatusSeeOther)
 }

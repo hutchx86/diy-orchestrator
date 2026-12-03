@@ -255,7 +255,7 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if action.Name == "routes.set_enabled" {
-			http.Redirect(w, r, "/projects/"+project.ID+"/sites/"+siteID+"/routes", http.StatusSeeOther)
+			http.Redirect(w, r, "/projects/"+project.ID+"/sites/"+siteID, http.StatusSeeOther)
 			return
 		}
 	}

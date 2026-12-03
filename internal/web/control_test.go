@@ -415,10 +415,13 @@ func TestSiteFirst(t *testing.T) {
 		t.Fatalf("site status = %d", site.Code)
 	}
 	sbody := site.Body.String()
-	for _, want := range []string{"Manage this site", "site-stats", "Throughput", "Handshake", "Sync now", "Delete", "Manage", base + "/sites/site-a/routes", `href="` + base + `" data-nav`} {
+	for _, want := range []string{"Manage this site", "site-stats", "Throughput", "Handshake", "Sync now", "Delete", "Routes to peers", "No other sites", `href="` + base + `" data-nav`} {
 		if !strings.Contains(sbody, want) {
 			t.Errorf("site page is missing %q", want)
 		}
+	}
+	if strings.Contains(sbody, "Enable or disable routes") {
+		t.Error("routes should be inline on the site page, not an action card")
 	}
 	if strings.Index(sbody, "Delete site") < strings.Index(sbody, "Pin console certificate") {
 		t.Error("Delete site should be the last site action")
@@ -501,22 +504,30 @@ func TestSiteRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := "/projects/" + p.ID
-	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"/sites/site-a/routes", nil))
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"/sites/site-a", nil))
 	if page.Code != http.StatusOK {
 		t.Fatalf("status = %d", page.Code)
 	}
 	body := page.Body.String()
 	for _, want := range []string{
-		"Manage routes", "Routes to peers",
+		"Routes to peers",
 		"Peer B", "198.51.100.0/24", "disabled", "Enable",
 		"Old Trafford UDM", "203.0.113.0/24", "enabled", "Disable",
 		`name="param_peer_id" value="peer-b"`,
 		`name="param_enabled" value="true"`,
-		`name="return" value="` + base + `/sites/site-a/routes"`,
+		`name="return" value="` + base + `/sites/site-a"`,
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("route page is missing %q", want)
+			t.Errorf("site page is missing %q", want)
 		}
+	}
+	if strings.Contains(body, "Enable or disable routes") {
+		t.Error("routes should be inline, not an action card")
+	}
+
+	redirect := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"/sites/site-a/routes", nil))
+	if redirect.Code != http.StatusSeeOther || redirect.Header().Get("Location") != base+"/sites/site-a" {
+		t.Fatalf("old route page should redirect to the site page, got %d %q", redirect.Code, redirect.Header().Get("Location"))
 	}
 
 	csrf, cookie := csrfPair(t, srv.Handler())
@@ -525,7 +536,7 @@ func TestSiteRoutes(t *testing.T) {
 		"param_site_id": {"site-a"},
 		"param_peer_id": {"peer-b"},
 		"param_enabled": {"true"},
-		"return":        {base + "/sites/site-a/routes"},
+		"return":        {base + "/sites/site-a"},
 		"csrf":          {csrf},
 	}
 	req := httptest.NewRequest(http.MethodPost, base+"/commands", strings.NewReader(form.Encode()))
@@ -535,7 +546,7 @@ func TestSiteRoutes(t *testing.T) {
 	if rr.Code != http.StatusSeeOther {
 		t.Fatalf("post status = %d body = %s", rr.Code, rr.Body.String())
 	}
-	if got := rr.Header().Get("Location"); got != base+"/sites/site-a/routes?queued=routes.set_enabled" {
+	if got := rr.Header().Get("Location"); got != base+"/sites/site-a?queued=routes.set_enabled" {
 		t.Fatalf("Location = %q", got)
 	}
 	if got := srv.cfg.Control.List(p.ID, 10); len(got) != 1 || got[0].Action != "routes.set_enabled" {

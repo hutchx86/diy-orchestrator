@@ -47,6 +47,42 @@
     <div class="content">
       {{template "siteHeader" .}}
 
+      {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
+      {{if .AnyDisabled}}<div class="alert warn"><strong>Routes disabled.</strong> Some routes from {{.Site.Name}} are off. Enable them below to restore them.</div>{{end}}
+      {{if not .RoutesKnown}}<div class="alert warn">This hub has not reported route state yet. The buttons assume routes are enabled.</div>{{end}}
+
+      <div class="section-head"><h2>Routes to peers</h2><span class="hint">{{len .Routes}} destinations</span></div>
+      {{if .Routes}}
+      <div class="panel flush">
+        <table class="projects-table routes-table">
+          <thead><tr><th>Destination</th><th>Subnets</th><th>Route</th><th></th></tr></thead>
+          <tbody>
+          {{range .Routes}}
+            <tr>
+              <td><div class="nm">{{.PeerName}}</div><div class="sub">{{.PeerID}}</div></td>
+              <td>{{if .Subnets}}<code>{{.Subnets}}</code>{{else}}<span class="muted">not reported</span>{{end}}</td>
+              <td><span class="pill {{if .Disabled}}warn{{else}}ok{{end}}">{{if .Disabled}}disabled{{else}}enabled{{end}}</span></td>
+              <td class="right">
+                <form method="post" action="/projects/{{$.Project.ID}}/commands">
+                  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                  <input type="hidden" name="action" value="routes.set_enabled">
+                  <input type="hidden" name="param_site_id" value="{{$.Site.ID}}">
+                  <input type="hidden" name="param_peer_id" value="{{.PeerID}}">
+                  <input type="hidden" name="param_enabled" value="{{if .Disabled}}true{{else}}false{{end}}">
+                  <input type="hidden" name="return" value="/projects/{{$.Project.ID}}/sites/{{$.Site.ID}}">
+                  <button class="btn small {{if not .Disabled}}danger{{end}}" type="submit">{{if .Disabled}}Enable{{else}}Disable{{end}}</button>
+                </form>
+              </td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">Click Enable or Disable to toggle all routes from {{.Site.Name}} to that peer. A disabled route stays on the console but is pushed inactive.</p>
+      {{else}}
+      <div class="empty"><h3>No other sites</h3><p>Add another site before there is a route to manage.</p></div>
+      {{end}}
+
       <div class="section-head"><h2>Manage this site</h2><span class="hint">Choose an action.</span></div>
       {{if .Actions}}
       <div class="action-grid">
@@ -58,11 +94,7 @@
           </div>
           <h3>{{.Label}}</h3>
           <p>{{.Description}}</p>
-          {{if eq .Name "routes.set_enabled"}}
-          <a class="btn small" href="/projects/{{$.Project.ID}}/sites/{{$.Site.ID}}/routes" data-nav>{{.Verb}}</a>
-          {{else}}
           <a class="btn small {{if .Destructive}}danger{{end}}" href="/projects/{{$.Project.ID}}/actions/{{.Name}}?site_id={{$.Site.ID}}" data-nav>{{.Verb}}</a>
-          {{end}}
         </article>
         {{end}}
       </div>

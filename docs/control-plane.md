@@ -248,11 +248,11 @@ The site header mirrors the project header's height with a site stats strip
 (peers, throughput, handshake), so moving from the project to a site does not
 jump the menu upward when the orchestrator usage strip disappears.
 
-Routes open a dedicated peer table: destination, subnets, an enabled or
-disabled pill, and a per-peer Enable or Disable button. It uses the
-`lan_subnets` and `disabled_peers` states from the site entities. If the hub
-does not report them, the page shows "not reported" and assumes routes are
-enabled.
+The site page opens with the peer route table: destination, subnets, an
+enabled or disabled pill, and a per-peer Enable or Disable button. There is no
+separate route submenu. It uses the `lan_subnets` and `disabled_peers` states
+from the site entities. If the hub does not report them, the page shows "not
+reported" and assumes routes are enabled.
 
 Every action has a specific verb: Add, Edit, Sync now, View config, Delete,
 Manage, Change, Pin, Apply. Each action opens a dedicated form page with
