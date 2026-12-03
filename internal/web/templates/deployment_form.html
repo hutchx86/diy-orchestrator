@@ -64,7 +64,9 @@
             <p class="hint">The kind the daemon reports. Leave it blank to accept the first report's kind.</p>
           </div>
           {{else}}
-          <p class="hint">Type: <b>{{.Type.Name}}</b>. <a href="/deployments/new" data-nav>Choose a different project</a>.</p>
+          <div class="field">
+            <p class="hint">Type: <b>{{.Type.Name}}</b>. <a href="/deployments/new" data-nav>Choose a different project</a>.</p>
+          </div>
           {{end}}
 
           <div class="actions">
