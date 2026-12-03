@@ -8,7 +8,6 @@
 **A small Go service that issues a report key per project and renders the
 latest monitoring report pushed by each `diy-*` device.**
 
-<img src="docs/images/fleet-dark.png" width="720" alt="Fleet view in dark mode">
 
 </div>
 
@@ -62,7 +61,6 @@ A stale or missing report marks the card, but the last good report is kept. A
 revoked key stops working on the next request. Every key event and accepted
 report is written to an audit log without the key itself.
 
-<img src="docs/images/projects.png" width="720" alt="Deployments page with the report endpoint and enrolled deployments">
 
 | Component | Language | Role |
 | --- | --- | --- |
@@ -131,9 +129,7 @@ config, route toggles, topology, endpoint, certificate and FRITZ!Box actions.
 host reboot. Destructive actions need a confirmation, and the rename action is
 refused while a camera is paired.
 
-<img src="docs/images/control.png" width="720" alt="Project control page with the site list">
 
-<img src="docs/images/control-site.png" width="720" alt="Site control page with routes and site actions">
 
 For `diy-sdwan`, the deployment page starts with the sites reported by the hub.
 Open a site and its route table is there immediately: destination, subnets,
@@ -148,7 +144,6 @@ Each action has a specific verb, and each form has labeled fields and hints.
 Destructive actions show a warning and require a confirmation checkbox. The
 command history below shows status, parameters and results.
 
-<img src="docs/images/control-action.png" width="720" alt="Action form">
 
 The full catalog, lease and delivery rules are in
 [docs/control-plane.md](docs/control-plane.md).
@@ -178,7 +173,6 @@ internal/demo/         synthetic projects for -mock
 packaging/             systemd unit, container, example report/environment
 docs/api.md            full monitoring API reference
 docs/control-plane.md  control channel, catalog and lifecycle
-docs/images/           README screenshots
 .github/workflows/     CI
 ```
 
@@ -203,7 +197,6 @@ diyorchestrator \
 
 Choose **New deployment** in the UI. The flow is project first, then method:
 
-<img src="docs/images/new-deployment.png" width="720" alt="New deployment type chooser">
 
 - **Choose a project**: diy-port, diy-key, diy-switch, diy-sdwan, diy-phone, or
   Other for an unlisted daemon. Every card carries **Quick**, **Manual** and
