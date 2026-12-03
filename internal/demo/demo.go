@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -32,6 +33,9 @@ func Seed(s *store.Store) error {
 		}
 		if len(project.Keys) == 0 {
 			return fmt.Errorf("demo: %s has no key", spec.name)
+		}
+		if _, _, err := s.AddKey(project.ID, "control", []string{apikey.ScopeControl}, 0); err != nil {
+			return fmt.Errorf("demo: control key %s: %w", spec.name, err)
 		}
 		keyID := project.Keys[0].ID
 		for i := 0; i < samples; i++ {
