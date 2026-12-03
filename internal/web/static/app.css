@@ -254,6 +254,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .btn.small { padding: 5px 9px; font-size: 11.5px; }
 .btn.danger { background: transparent; border-color: var(--bad); color: var(--bad); }
 .btn.danger:hover { background: var(--bad-soft); }
+.btn.copied { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+.btn.copy-failed { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
 .btn:disabled, button:disabled { opacity: .4; cursor: not-allowed; filter: none; }
 
 .alert { border-radius: 9px; padding: 10px 12px; font-size: 12px; margin-bottom: 14px; border: 1px solid var(--line); }

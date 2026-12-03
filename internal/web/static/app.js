@@ -49,17 +49,68 @@
     });
   }
 
+  // execCommand is the only option outside a secure context. The admin UI is
+  // often opened over plain HTTP on a LAN address, where navigator.clipboard is
+  // undefined, so the button must not depend on it.
+  function legacyCopy(value) {
+    var ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, value.length);
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  function copyText(value) {
+    if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(value).catch(function () {
+        if (legacyCopy(value)) return;
+        throw new Error('copy failed');
+      });
+    }
+    if (legacyCopy(value)) return Promise.resolve();
+    return Promise.reject(new Error('copy failed'));
+  }
+
+  function selectCopySource(el) {
+    var code = el.closest('.copy-row') && el.closest('.copy-row').querySelector('code');
+    if (!code) return;
+    var range = document.createRange();
+    range.selectNodeContents(code);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function copyFeedback(el, ok) {
+    if (!el.dataset.label) el.dataset.label = el.textContent;
+    el.textContent = ok ? 'Copied' : 'Press Ctrl+C';
+    el.classList.toggle('copied', ok);
+    el.classList.toggle('copy-failed', !ok);
+    if (!ok) selectCopySource(el);
+    clearTimeout(el.copyTimer);
+    el.copyTimer = setTimeout(function () {
+      el.textContent = el.dataset.label;
+      el.classList.remove('copied', 'copy-failed');
+    }, 1800);
+  }
+
   function initCopy() {
     document.querySelectorAll('[data-copy]').forEach(function (el) {
       if (el.dataset.bound) return;
       el.dataset.bound = '1';
       el.addEventListener('click', function () {
-        var value = el.getAttribute('data-copy') || '';
-        if (!navigator.clipboard || !navigator.clipboard.writeText) return;
-        navigator.clipboard.writeText(value).then(function () {
-          var old = el.textContent;
-          el.textContent = 'Copied';
-          setTimeout(function () { el.textContent = old; }, 1500);
+        copyText(el.getAttribute('data-copy') || '').then(function () {
+          copyFeedback(el, true);
+        }, function () {
+          copyFeedback(el, false);
         });
       });
     });
