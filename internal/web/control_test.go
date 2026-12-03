@@ -355,37 +355,84 @@ func TestSiteDeleteAction(t *testing.T) {
 	}
 }
 
-func TestProjectCategoryCards(t *testing.T) {
+func TestProjectSettingsCards(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
 	p, _ := project(t, st, "hub", "diy-sdwan")
 	d := infoFrom(reportBody("diy-sdwan", now))
-	d.Capabilities = []string{"site.create", "routes.set_enabled", "settings.set_topology", "endpoint.set"}
+	d.Capabilities = []string{"site.create", "settings.set_topology", "endpoint.set"}
 	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
 		t.Fatal(err)
 	}
-	base := "/projects/" + p.ID
-	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base, nil))
-	if page.Code != http.StatusOK {
-		t.Fatalf("status = %d", page.Code)
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
 	}
-	body := page.Body.String()
-	for _, want := range []string{"Add site", ">Add</a>", "Routing", "Settings"} {
+	body := rr.Body.String()
+	for _, want := range []string{"Add site", "Project settings", "Set topology", ">Change</a>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
 		}
 	}
+}
 
-	routing := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"?group=Routing", nil))
-	if routing.Code != http.StatusOK {
-		t.Fatalf("routing status = %d", routing.Code)
+func TestSiteFirst(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "hub", "diy-sdwan")
+	d := infoFrom(reportBody("diy-sdwan", now))
+	d.Capabilities = []string{"site.create", "site.sync", "site.delete", "routes.set_enabled"}
+	d.Entities = []info.Entity{{
+		ID: "site-a", Kind: "site", Name: "Site A", Health: "ok",
+		Metrics: []info.Metric{
+			{Key: "peers_up", Label: "Peers", Unit: "count", Value: 3.0},
+			{Key: "rx.bytes_per_second", Label: "RX", Unit: "bytes_per_second", Value: 4.2e5},
+			{Key: "last_handshake", Label: "Handshake", Unit: "seconds", Value: 12.0},
+		},
+		States: []info.State{{Key: "role", Label: "Role", Value: "spoke", Severity: "info"}},
+	}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
 	}
-	rbody := routing.Body.String()
-	if !strings.Contains(rbody, "Enable or disable routes") || !strings.Contains(rbody, ">Manage</a>") {
-		t.Fatal("routing submenu was not selected")
+	base := "/projects/" + p.ID
+
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base, nil))
+	if page.Code != http.StatusOK {
+		t.Fatalf("project status = %d", page.Code)
 	}
-	if strings.Contains(rbody, "Add site") {
-		t.Fatal("sites submenu is still shown on the routing page")
+	body := page.Body.String()
+	for _, want := range []string{"Sites", "Site A", base + "/sites/site-a", "Add site"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("project page is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "Sync now") {
+		t.Error("site-scoped actions should not be on the project page")
+	}
+
+	site := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"/sites/site-a", nil))
+	if site.Code != http.StatusOK {
+		t.Fatalf("site status = %d", site.Code)
+	}
+	sbody := site.Body.String()
+	for _, want := range []string{"Manage this site", "Sync now", "Delete", "Manage"} {
+		if !strings.Contains(sbody, want) {
+			t.Errorf("site page is missing %q", want)
+		}
+	}
+
+	action := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"/actions/site.delete?site_id=site-a", nil))
+	if action.Code != http.StatusOK {
+		t.Fatalf("action status = %d", action.Code)
+	}
+	abody := action.Body.String()
+	for _, want := range []string{`name="param_site_id" value="site-a"`, `data-confirm-name="Site A"`, "Site A"} {
+		if !strings.Contains(abody, want) {
+			t.Errorf("action page is missing %q", want)
+		}
+	}
+	if strings.Contains(abody, "<select") {
+		t.Error("action page should not show a site selector when the site is preselected")
 	}
 }
 

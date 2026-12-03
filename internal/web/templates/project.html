@@ -50,7 +50,34 @@
         {{if eq .ControlKeys 0}}<div class="alert warn">No active control key. Issue one from the project row on the <a href="/projects">projects page</a>.</div>{{end}}
       </section>
 
-      <div class="section-head"><h2>Manage</h2><span class="hint">Choose a category, then an action.</span></div>
+      {{if .SiteFirst}}
+      <div class="section-head">
+        <h2>Sites</h2><span class="hint">{{len .Sites}} reported</span>
+        {{if .AddSite}}<div class="right"><a class="btn small" href="/projects/{{.Project.ID}}/actions/site.create">Add site</a></div>{{end}}
+      </div>
+      {{if .Sites}}
+      <div class="site-grid">
+        {{range .Sites}}
+        <a class="site-card" href="/projects/{{$.Project.ID}}/sites/{{.ID}}">
+          <div class="site-top">
+            <div><h3>{{.Name}}</h3><div class="sub">{{.ID}}</div></div>
+            <span class="pill {{.HealthClass}}">{{.HealthLabel}}</span>
+          </div>
+          <div class="site-meta">
+            <span>Role <b>{{if .Role}}{{.Role}}{{else}}—{{end}}</b></span>
+            <span>Sync <b>{{if .Sync}}{{.Sync}}{{else}}—{{end}}</b></span>
+            <span>Peers <b>{{if .Peers}}{{.Peers}}{{else}}—{{end}}</b></span>
+          </div>
+          <div class="site-foot"><span>{{if .RX}}{{.RX}}{{else}}—{{end}} · {{if .Handshake}}{{.Handshake}}{{else}}—{{end}}</span><span class="link">Open</span></div>
+        </a>
+        {{end}}
+      </div>
+      {{else}}
+      <div class="empty"><h3>No sites reported yet</h3><p>Add a site or wait for the next hub report.</p></div>
+      {{end}}
+      {{end}}
+
+      <div class="section-head"><h2>{{.ManageTitle}}</h2><span class="hint">Choose a category, then an action.</span></div>
 
       {{if .Groups}}
       <div class="split">
@@ -79,7 +106,7 @@
         </section>
         {{end}}
       </div>
-      {{else}}
+      {{else if not .SiteFirst}}
       <div class="empty">
         <h3>No control actions</h3>
         <p>The agent has not advertised capabilities yet.</p>

@@ -1,0 +1,86 @@
+{{define "site"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <section class="detail-card">
+        <div class="detail-row">
+          <div>
+            <span class="detail-label">Site</span>
+            <h1 class="detail-title">{{.Site.Name}}</h1>
+            <div class="sub">{{.Site.ID}}</div>
+          </div>
+          <div class="actions">
+            <span class="pill {{.Site.HealthClass}}">{{.Site.HealthLabel}}</span>
+            <a class="btn ghost" href="/projects/{{.Project.ID}}">Back to {{.Project.Name}}</a>
+          </div>
+        </div>
+        <div class="meta-row">
+          <span>Role <b>{{if .Site.Role}}{{.Site.Role}}{{else}}—{{end}}</b></span>
+          <span>Sync <b>{{if .Site.Sync}}{{.Site.Sync}}{{else}}—{{end}}</b></span>
+          <span>Peers <b>{{if .Site.Peers}}{{.Site.Peers}}{{else}}—{{end}}</b></span>
+          <span>RX <b>{{if .Site.RX}}{{.Site.RX}}{{else}}—{{end}}</b></span>
+          <span>Handshake <b>{{if .Site.Handshake}}{{.Site.Handshake}}{{else}}—{{end}}</b></span>
+        </div>
+        <p class="hint">Actions are queued for the enrolled agent <b>{{.Project.Name}}</b> and run on its host, not on the orchestrator host.</p>
+      </section>
+
+      <div class="section-head"><h2>Manage this site</h2><span class="hint">Choose an action.</span></div>
+      {{if .Actions}}
+      <div class="action-grid">
+        {{range .Actions}}
+        <article class="action-card">
+          <div class="action-top">
+            <span class="action-dot {{if .Destructive}}bad{{end}}"></span>
+            {{if .Destructive}}<span class="pill bad">destructive</span>{{end}}
+          </div>
+          <h3>{{.Label}}</h3>
+          <p>{{.Description}}</p>
+          <a class="btn small {{if .Destructive}}danger{{end}}" href="/projects/{{$.Project.ID}}/actions/{{.Name}}?site_id={{$.Site.ID}}">{{.Verb}}</a>
+        </article>
+        {{end}}
+      </div>
+      {{else}}
+      <div class="empty"><h3>No site actions</h3><p>This agent has not advertised site-scoped capabilities.</p></div>
+      {{end}}
+
+      <div class="section-head"><h2>Command history</h2></div>
+      {{if .Commands}}
+      <div class="panel flush">
+        <table class="projects-table">
+          <thead><tr><th>When</th><th>Action</th><th>Status</th><th>Detail</th></tr></thead>
+          <tbody>
+          {{range .Commands}}
+            <tr>
+              <td class="nowrap">{{.Created}}</td>
+              <td>{{.Action}}</td>
+              <td><span class="status {{.StatusClass}}">{{.Status}}</span></td>
+              <td>
+                {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
+                {{if .Params}}<details><summary>params</summary><pre>{{.Params}}</pre></details>{{end}}
+                {{if .Result}}<details><summary>result</summary><pre>{{.Result}}</pre></details>{{end}}
+                {{if .CanCancel}}
+                <form method="post" action="/projects/{{$.Project.ID}}/commands/{{.ID}}/cancel" class="inline-form">
+                  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                  <button class="btn danger small" type="submit">Cancel</button>
+                </form>
+                {{end}}
+              </td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <div class="panel"><p class="muted">No commands for this site yet.</p></div>
+      {{end}}
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

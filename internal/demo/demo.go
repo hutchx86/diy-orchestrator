@@ -95,15 +95,18 @@ func sdwan(tick float64) info.DeviceInfo {
 			entity("site-a", "site", "site-a", "ok", []info.Metric{
 				metric("rx.bytes_per_second", "RX", "bytes_per_second", wave(tick, 4.2e5, 6e4)),
 				metric("last_handshake", "Handshake", "seconds", 12),
-			}, []info.State{state("role", "Role", "spoke", "info")}),
+				metric("peers_up", "Peers", "count", 1),
+			}, []info.State{state("role", "Role", "spoke", "info"), state("sync", "Sync", "ok", "ok")}),
 			entity("peer-b", "site", "peer-b", "ok", []info.Metric{
 				metric("rx.bytes_per_second", "RX", "bytes_per_second", wave(tick, 5.1e5, 7e4)),
 				metric("last_handshake", "Handshake", "seconds", 19),
-			}, []info.State{state("role", "Role", "spoke", "info")}),
+				metric("peers_up", "Peers", "count", 1),
+			}, []info.State{state("role", "Role", "spoke", "info"), state("sync", "Sync", "ok", "ok")}),
 			entity("old-trafford-udm", "site", "old-trafford-udm", "ok", []info.Metric{
 				metric("rx.bytes_per_second", "RX", "bytes_per_second", wave(tick, 2.9e5, 4e4)),
 				metric("last_handshake", "Handshake", "seconds", 24),
-			}, []info.State{state("role", "Role", "spoke", "info")}),
+				metric("peers_up", "Peers", "count", 1),
+			}, []info.State{state("role", "Role", "spoke", "info"), state("sync", "Sync", "ok", "ok")}),
 		},
 	}
 }

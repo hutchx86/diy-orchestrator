@@ -17,9 +17,13 @@
       {{if .Action.Blocked}}<div class="alert warn">{{.Action.Blocked}}</div>{{end}}
 
       <section class="panel narrow">
-        <form method="post" action="/projects/{{.Project.ID}}/commands">
+        <form method="post" action="/projects/{{.Project.ID}}/commands{{if .Action.SiteID}}?site_id={{.Action.SiteID}}{{end}}">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="action" value="{{.Action.Name}}">
+          {{if .Action.SiteID}}
+          <input type="hidden" name="param_site_id" value="{{.Action.SiteID}}">
+          <div class="site-pick"><span class="detail-label">Site</span><b>{{.Action.SiteName}}</b><a class="link" href="/projects/{{.Project.ID}}/sites/{{.Action.SiteID}}">change</a></div>
+          {{end}}
           {{range .Action.Fields}}
           <div class="field">
             <label for="param_{{.Name}}">{{.Label}}{{if .Required}} <span class="req">required</span>{{end}}</label>
@@ -36,7 +40,7 @@
             {{else if eq .Type "number"}}
               <input id="param_{{.Name}}" type="number" step="any" name="param_{{.Name}}">
             {{else}}
-              <input id="param_{{.Name}}" type="text" name="param_{{.Name}}"{{if .ConfirmSource}} data-confirm-source="param_{{.ConfirmSource}}"{{end}}>
+              <input id="param_{{.Name}}" type="text" name="param_{{.Name}}"{{if .ConfirmSource}}{{if not $.Action.SiteID}} data-confirm-source="param_{{.ConfirmSource}}"{{end}}{{end}}{{if $.Action.SiteID}} data-confirm-name="{{$.Action.SiteName}}"{{end}}>
             {{end}}
             {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
           </div>

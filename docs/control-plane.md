@@ -238,19 +238,23 @@ reports. The series come from `cpu.percent`, `mem.*`, and `storage.*` or
 `disk.*` in the report; an agent that does not report them shows `n/a` and
 `no history yet`.
 
-Below the header, the advertised action groups appear as cards: Sites,
-Routing, Settings, Advanced, and so on. Selecting a card shows its actions in a
-side panel with a specific verb button: Add, Edit, Sync now, View config,
-Delete, Manage, Change, Pin, Apply. Each action opens a dedicated form page
-with labeled fields and hints. Destructive actions show a warning banner and
-require a confirmation checkbox. Commands appear in the history immediately
-with `pending`, then update to `delivered`, `succeeded` or `failed` after the
-agent polls.
+Below the header, `diy-sdwan` shows the site list from the last report's `site`
+entities. Open a site to see its actions: edit, sync, WireGuard config, routes,
+endpoint, certificate and delete. Project settings such as topology,
+FRITZ!Box and the hub apply stay on the project page. The other kinds use
+category cards with a side submenu.
 
-Site selectors are populated from the last report's `site` entities. For
-`site.delete`, the form requires the selected site name to be typed before the
-Delete button enables, and the orchestrator also rejects a mismatched name
-before queueing.
+Every action has a specific verb: Add, Edit, Sync now, View config, Delete,
+Manage, Change, Pin, Apply. Each action opens a dedicated form page with
+labeled fields and hints. When an action is opened from a site page, the site
+is preselected and the site selector is hidden; the form shows the site name
+instead. Destructive actions show a warning banner and require a confirmation
+checkbox. Commands appear in the history immediately with `pending`, then
+update to `delivered`, `succeeded` or `failed` after the agent polls.
+
+Site selectors come from the last report's `site` entities. For `site.delete`,
+the form requires the selected site name to be typed before the Delete button
+enables, and the orchestrator also rejects a mismatched name before queueing.
 
 Commands are queued for the enrolled agent and run on that agent's host. The
 orchestrator never executes them locally. The diy-sdwan `site.create` action

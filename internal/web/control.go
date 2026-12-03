@@ -153,6 +153,10 @@ type projectPage struct {
 	EntityLabel   string
 	EntityCount   int
 	ControlKeys   int
+	SiteFirst     bool
+	Sites         []siteView
+	AddSite       bool
+	ManageTitle   string
 	Groups        []actionGroup
 	SelectedGroup string
 	Selected      *actionGroup
@@ -184,6 +188,8 @@ type actionView struct {
 	Destructive bool
 	Blocked     string
 	SubmitLabel string
+	SiteID      string
+	SiteName    string
 	Fields      []fieldView
 }
 
@@ -243,10 +249,22 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "project", s.projectPageData(w, r, project, "", err.Error()))
 		return
 	}
+	if siteID := r.URL.Query().Get("site_id"); siteID != "" {
+		if _, ok := findSite(project, siteID); !ok {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	s.render(w, "action", s.actionPageData(w, r, project, action, ""))
 }
 
 func (s *Server) actionPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, action control.Action, errMsg string) actionPage {
+	av := s.buildActionView(project, action)
+	if siteID := r.URL.Query().Get("site_id"); siteID != "" && siteScoped(action) {
+		if site, ok := findSite(project, siteID); ok {
+			av = applySitePreselect(av, site)
+		}
+	}
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Project control", project.Name, "projects")
@@ -255,7 +273,7 @@ func (s *Server) actionPageData(w http.ResponseWriter, r *http.Request, project 
 	return actionPage{
 		baseData: base,
 		Project:  project,
-		Action:   s.buildActionView(project, action),
+		Action:   av,
 		Error:    errMsg,
 	}
 }
@@ -402,6 +420,8 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 	base.AlertCount = alerts
 
 	kind := projectKind(project)
+	siteFirst := kind == "diy-sdwan"
+	sites := siteViews(project)
 	caps := capabilities(project)
 	allowed := make(map[string]bool, len(caps))
 	for _, c := range caps {
@@ -409,10 +429,18 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 	}
 	entityLabel, entityCount := projectEntityMeta(kind, project)
 
+	addSite := false
 	groupOrder := make([]string, 0)
 	grouped := make(map[string][]actionView)
 	for _, a := range control.Actions(kind) {
 		if !allowed[a.Name] {
+			continue
+		}
+		if siteFirst && siteScoped(a) {
+			continue
+		}
+		if siteFirst && a.Name == "site.create" {
+			addSite = true
 			continue
 		}
 		av := s.buildActionView(project, a)
@@ -470,6 +498,11 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 		last = shortDuration(s.now().Sub(*project.LastReportAt)) + " ago"
 	}
 
+	manageTitle := "Manage"
+	if siteFirst {
+		manageTitle = "Project settings"
+	}
+
 	return projectPage{
 		baseData:      base,
 		Project:       project,
@@ -482,6 +515,10 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 		EntityLabel:   entityLabel,
 		EntityCount:   entityCount,
 		ControlKeys:   activeControlKeys(project, s.now()),
+		SiteFirst:     siteFirst,
+		Sites:         sites,
+		AddSite:       addSite,
+		ManageTitle:   manageTitle,
 		Groups:        groups,
 		SelectedGroup: selectedName,
 		Selected:      selected,

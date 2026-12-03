@@ -437,7 +437,9 @@ orchestrator only accepts advertised actions. Commands are held in memory only;
 secret parameters and results are never persisted or written to the audit log.
 For `site.delete`, the API validates `confirm_name` against the selected site in
 the last report before queueing; the UI shows the sites as a dropdown and keeps
-the delete button disabled until the name matches.
+the delete button disabled until the name matches. When an action is opened
+from a site page, the UI preselects the site and sends `site_id` as a hidden
+field; the API still requires it in `params`.
 See [control-plane.md](control-plane.md) for the catalog, lifecycle, lease and
 at-least-once rules.
 

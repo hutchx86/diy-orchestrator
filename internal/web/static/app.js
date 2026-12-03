@@ -15,12 +15,24 @@
     label();
   }
 
-  document.querySelectorAll('[data-confirm-source]').forEach(function (input) {
+  document.querySelectorAll('[data-confirm-source], [data-confirm-name]').forEach(function (input) {
     var form = input.form;
     if (!form) return;
-    var source = form.querySelector('[name="' + input.getAttribute('data-confirm-source') + '"]');
     var submit = form.querySelector('button[type="submit"]');
-    if (!source || !submit) return;
+    if (!submit) return;
+
+    if (input.hasAttribute('data-confirm-name')) {
+      var expected = input.getAttribute('data-confirm-name');
+      var syncFixed = function () {
+        submit.disabled = input.value.trim() !== expected;
+      };
+      input.addEventListener('input', syncFixed);
+      syncFixed();
+      return;
+    }
+
+    var source = form.querySelector('[name="' + input.getAttribute('data-confirm-source') + '"]');
+    if (!source) return;
     var sync = function () {
       var opt = source.options[source.selectedIndex];
       var name = opt ? opt.getAttribute('data-name') : '';

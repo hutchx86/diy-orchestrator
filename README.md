@@ -95,9 +95,11 @@ report is written to an audit log without the key itself.
   no re-enrollment while the project reports or polls commands.
 - **Grouped projects**: enrolled sites are grouped by kind, so the suite stays
   readable as it grows.
-- **Category cards with a submenu**: project actions are grouped as cards
-  (Sites, Routing, Settings, Advanced) with a side submenu and a specific verb
-  per action, not a generic Configure.
+- **Site-first control for diy-sdwan**: pick a site first, then the action.
+  Project-level settings stay on the project page.
+- **Category cards for project settings**: the remaining project actions are
+  grouped as cards with a side submenu and a specific verb, not a generic
+  Configure.
 - **Host usage strip**: CPU, RAM and disk current values plus a sparkline from
   the last reports, derived from the report metrics.
 - **JSON admin API**: create projects, list them, add, rotate and revoke keys.
@@ -125,14 +127,21 @@ config, route toggles, topology, endpoint, certificate and FRITZ!Box actions.
 host reboot. Destructive actions need a confirmation, and the rename action is
 refused while a camera is paired.
 
-<img src="docs/images/control.png" width="720" alt="Project control page">
+<img src="docs/images/control.png" width="720" alt="Project control page with the site list">
 
-<img src="docs/images/control-action.png" width="720" alt="Create site form">
+<img src="docs/images/control-site.png" width="720" alt="Site control page with site actions">
 
-In the UI, the project page groups actions by area. **Configure** opens a
-dedicated form with labeled fields and hints. Destructive actions show a
-warning and require a confirmation checkbox. The command history below the
-actions shows status, parameters and results.
+For `diy-sdwan`, the project page starts with the sites reported by the hub.
+Open a site to get its actions: edit, sync, WireGuard config, routes, endpoint,
+certificate and delete. Project settings such as topology, FRITZ!Box and the
+hub apply stay on the project page. The other kinds use category cards with a
+side submenu.
+
+Each action has a specific verb, and each form has labeled fields and hints.
+Destructive actions show a warning and require a confirmation checkbox. The
+command history below shows status, parameters and results.
+
+<img src="docs/images/control-action.png" width="720" alt="Action form">
 
 The full catalog, lease and delivery rules are in
 [docs/control-plane.md](docs/control-plane.md).

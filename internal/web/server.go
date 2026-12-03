@@ -107,6 +107,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /projects/new/create", s.admin(http.HandlerFunc(s.handleNewSiteForm)))
 	mux.Handle("GET /projects/new/import", s.admin(http.HandlerFunc(s.handleNewSiteForm)))
 	mux.Handle("GET /projects/{id}", s.admin(http.HandlerFunc(s.handleProject)))
+	mux.Handle("GET /projects/{id}/sites/{siteID}", s.admin(http.HandlerFunc(s.handleSite)))
 	mux.Handle("GET /projects/{id}/actions/{action}", s.admin(http.HandlerFunc(s.handleActionPage)))
 	mux.Handle("POST /projects", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateProjectForm))))
 	mux.Handle("POST /projects/{id}/keys", s.admin(s.csrfHTML(http.HandlerFunc(s.handleAddKeyForm))))
