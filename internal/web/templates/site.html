@@ -23,8 +23,16 @@
     </div>
     <div class="site-stat">
       <span class="site-stat-label">Throughput</span>
-      <div class="site-stat-value">{{if .Site.RX}}{{.Site.RX}}{{else}}n/a{{end}}</div>
-      <div class="site-stat-sub">TX {{if .Site.TX}}{{.Site.TX}}{{else}}n/a{{end}}</div>
+      <div class="throughput-row">
+        <div class="throughput-side">
+          <span class="throughput-tag">RX</span>
+          <span class="throughput-num">{{if .Site.RX}}{{.Site.RX}}{{else}}n/a{{end}}</span>
+        </div>
+        <div class="throughput-side right">
+          <span class="throughput-tag">TX</span>
+          <span class="throughput-num">{{if .Site.TX}}{{.Site.TX}}{{else}}n/a{{end}}</span>
+        </div>
+      </div>
     </div>
     <div class="site-stat">
       <span class="site-stat-label">Handshake</span>

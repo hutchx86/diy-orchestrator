@@ -94,16 +94,19 @@ func sdwan(tick float64) info.DeviceInfo {
 		Entities: []info.Entity{
 			entity("site-a", "site", "site-a", "ok", []info.Metric{
 				metric("rx.bytes_per_second", "RX", "bytes_per_second", wave(tick, 4.2e5, 6e4)),
+				metric("tx.bytes_per_second", "TX", "bytes_per_second", wave(tick, 1.1e5, 2e4)),
 				metric("last_handshake", "Handshake", "seconds", 12),
 				metric("peers_up", "Peers", "count", 1),
 			}, []info.State{state("role", "Role", "spoke", "info"), state("sync", "Sync", "ok", "ok"), state("lan_subnets", "LAN subnets", "192.0.2.0/24", "info"), state("disabled_peers", "Disabled peers", "peer-b", "warn")}),
 			entity("peer-b", "site", "peer-b", "ok", []info.Metric{
 				metric("rx.bytes_per_second", "RX", "bytes_per_second", wave(tick, 5.1e5, 7e4)),
+				metric("tx.bytes_per_second", "TX", "bytes_per_second", wave(tick, 1.7e5, 2.5e4)),
 				metric("last_handshake", "Handshake", "seconds", 19),
 				metric("peers_up", "Peers", "count", 1),
 			}, []info.State{state("role", "Role", "spoke", "info"), state("sync", "Sync", "ok", "ok"), state("lan_subnets", "LAN subnets", "198.51.100.0/24", "info"), state("disabled_peers", "Disabled peers", "", "info")}),
 			entity("old-trafford-udm", "site", "old-trafford-udm", "ok", []info.Metric{
 				metric("rx.bytes_per_second", "RX", "bytes_per_second", wave(tick, 2.9e5, 4e4)),
+				metric("tx.bytes_per_second", "TX", "bytes_per_second", wave(tick, 0.8e5, 1.5e4)),
 				metric("last_handshake", "Handshake", "seconds", 24),
 				metric("peers_up", "Peers", "count", 1),
 			}, []info.State{state("role", "Role", "spoke", "info"), state("sync", "Sync", "ok", "ok"), state("lan_subnets", "LAN subnets", "203.0.113.0/24", "info"), state("disabled_peers", "Disabled peers", "", "info")}),
