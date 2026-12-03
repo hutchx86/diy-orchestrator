@@ -22,12 +22,21 @@ func TestPortProjectShowsCamerasAndInstanceAction(t *testing.T) {
 		Entities: []info.Entity{
 			{
 				ID: "front-door", Kind: "camera", Name: "front-door", Health: "ok",
-				Metrics: []info.Metric{{Key: "fps", Label: "FPS", Unit: "count", Value: 30}},
-				States:  []info.State{{Key: "stream", Label: "Stream", Value: "3840x2160", Severity: "info"}},
+				Metrics: []info.Metric{
+					{Key: "fps", Label: "FPS", Unit: "count", Value: 30},
+					{Key: "inference_ms", Label: "Inference", Unit: "count", Value: 38},
+				},
+				States: []info.State{
+					{Key: "stream", Label: "Stream", Value: "3840x2160", Severity: "info"},
+					{Key: "ip", Label: "IP", Value: "192.0.2.50", Severity: "info"},
+				},
 			},
 			{
 				ID: "side-gate", Kind: "camera", Name: "side-gate", Health: "error",
-				States: []info.State{{Key: "offline", Label: "Offline", Value: "3m", Severity: "error"}},
+				States: []info.State{
+					{Key: "offline", Label: "Offline", Value: "3m", Severity: "error"},
+					{Key: "ip", Label: "IP", Value: "192.0.2.51", Severity: "info"},
+				},
 			},
 		},
 	}
@@ -41,8 +50,8 @@ func TestPortProjectShowsCamerasAndInstanceAction(t *testing.T) {
 	}
 	body := rr.Body.String()
 	for _, want := range []string{
-		"Cameras", "front-door", "side-gate", "3840x2160", "offline 3m",
-		"Create another instance",
+		"Cameras", "1 of 2 connected", "front-door", "side-gate", "3840x2160",
+		"38 ms", "192.0.2.50", "192.0.2.51", "offline 3m", "Create another instance",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)

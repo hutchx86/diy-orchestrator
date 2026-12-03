@@ -16,6 +16,7 @@ type cameraView struct {
 	FPS         string
 	Inference   string
 	Stream      string
+	IP          string
 	Offline     string
 }
 
@@ -50,6 +51,8 @@ func cameraViews(project store.ProjectView) []cameraView {
 			switch st.Key {
 			case "stream":
 				v.Stream = fmt.Sprint(st.Value)
+			case "ip":
+				v.IP = fmt.Sprint(st.Value)
 			case "offline":
 				v.Offline = fmt.Sprint(st.Value)
 			}
@@ -57,4 +60,16 @@ func cameraViews(project store.ProjectView) []cameraView {
 		out = append(out, v)
 	}
 	return out
+}
+
+// camerasConnected counts cameras that are neither failed nor reported
+// offline, so the page can say "1 of 2 connected" without a separate metric.
+func camerasConnected(cams []cameraView) int {
+	n := 0
+	for _, c := range cams {
+		if c.Health != "error" && c.Offline == "" {
+			n++
+		}
+	}
+	return n
 }

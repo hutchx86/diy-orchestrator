@@ -143,31 +143,32 @@ func (s *Server) handleCancelCommand(w http.ResponseWriter, r *http.Request) {
 
 type deploymentPage struct {
 	baseData
-	Project       store.ProjectView
-	Kind          string
-	KindClass     string
-	Endpoint      string
-	LastReport    string
-	Capabilities  []string
-	HasCaps       bool
-	EntityLabel   string
-	EntityCount   int
-	ControlKeys   int
-	SiteFirst     bool
-	Sites         []siteView
-	AddSite       bool
-	CameraFirst   bool
-	Cameras       []cameraView
-	AddInstance   bool
-	ManageTitle   string
-	Groups        []actionGroup
-	SelectedGroup string
-	Selected      *actionGroup
-	Usage         []usageView
-	Keys          []keyRow
-	Commands      []commandView
-	Notice        string
-	Error         string
+	Project          store.ProjectView
+	Kind             string
+	KindClass        string
+	Endpoint         string
+	LastReport       string
+	Capabilities     []string
+	HasCaps          bool
+	EntityLabel      string
+	EntityCount      int
+	ControlKeys      int
+	SiteFirst        bool
+	Sites            []siteView
+	AddSite          bool
+	CameraFirst      bool
+	Cameras          []cameraView
+	CamerasConnected int
+	AddInstance      bool
+	ManageTitle      string
+	Groups           []actionGroup
+	SelectedGroup    string
+	Selected         *actionGroup
+	Usage            []usageView
+	Keys             []keyRow
+	Commands         []commandView
+	Notice           string
+	Error            string
 }
 
 type actionGroup struct {
@@ -523,32 +524,33 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	}
 
 	return deploymentPage{
-		baseData:      base,
-		Project:       project,
-		Kind:          kind,
-		KindClass:     kindClass(kind),
-		Endpoint:      s.reportEndpoint(r),
-		LastReport:    last,
-		Capabilities:  caps,
-		HasCaps:       len(caps) > 0,
-		EntityLabel:   entityLabel,
-		EntityCount:   entityCount,
-		ControlKeys:   activeControlKeys(project, s.now()),
-		SiteFirst:     siteFirst,
-		Sites:         sites,
-		AddSite:       addSite,
-		CameraFirst:   cameraFirst,
-		Cameras:       cameras,
-		AddInstance:   addInstance,
-		ManageTitle:   manageTitle,
-		Groups:        groups,
-		SelectedGroup: selectedName,
-		Selected:      selected,
-		Usage:         s.buildUsage(project),
-		Keys:          keyRows(project, s.now(), s.cfg.Store.KeyRenewWindow()),
-		Commands:      commands,
-		Notice:        notice,
-		Error:         errMsg,
+		baseData:         base,
+		Project:          project,
+		Kind:             kind,
+		KindClass:        kindClass(kind),
+		Endpoint:         s.reportEndpoint(r),
+		LastReport:       last,
+		Capabilities:     caps,
+		HasCaps:          len(caps) > 0,
+		EntityLabel:      entityLabel,
+		EntityCount:      entityCount,
+		ControlKeys:      activeControlKeys(project, s.now()),
+		SiteFirst:        siteFirst,
+		Sites:            sites,
+		AddSite:          addSite,
+		CameraFirst:      cameraFirst,
+		Cameras:          cameras,
+		CamerasConnected: camerasConnected(cameras),
+		AddInstance:      addInstance,
+		ManageTitle:      manageTitle,
+		Groups:           groups,
+		SelectedGroup:    selectedName,
+		Selected:         selected,
+		Usage:            s.buildUsage(project),
+		Keys:             keyRows(project, s.now(), s.cfg.Store.KeyRenewWindow()),
+		Commands:         commands,
+		Notice:           notice,
+		Error:            errMsg,
 	}
 }
 

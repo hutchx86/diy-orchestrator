@@ -196,10 +196,10 @@ func port(tick float64) info.DeviceInfo {
 			entity("front-door", "camera", "front-door", "ok", []info.Metric{
 				metric("fps", "FPS", "count", 30),
 				metric("inference_ms", "Inference", "count", 38),
-			}, []info.State{state("stream", "Stream", "3840x2160", "info")}),
+			}, []info.State{state("stream", "Stream", "3840x2160", "info"), state("ip", "IP", "192.0.2.50", "info")}),
 			entity("side-gate", "camera", "side-gate", "error", []info.Metric{
 				metric("fps", "FPS", "count", 0),
-			}, []info.State{state("offline", "Offline", "3m", "error")}),
+			}, []info.State{state("offline", "Offline", "3m", "error"), state("ip", "IP", "192.0.2.51", "info")}),
 			entity("inference", "queue", "inference", "ok", []info.Metric{
 				metric("running", "Running", "count", 1),
 				metric("queued", "Queued", "count", 0),

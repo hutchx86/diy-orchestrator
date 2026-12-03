@@ -52,7 +52,7 @@
 
       {{if .CameraFirst}}
       <div class="section-head">
-        <h2>Cameras</h2><span class="hint">{{len .Cameras}} reported</span>
+        <h2>Cameras</h2><span class="hint">{{.CamerasConnected}} of {{len .Cameras}} connected</span>
         {{if .AddInstance}}<div class="right"><a class="btn small" href="/deployments/{{.Project.ID}}/actions/instance.create" data-nav>Create another instance</a></div>{{end}}
       </div>
       {{if .Cameras}}
@@ -67,6 +67,7 @@
             <span>FPS <b>{{if .FPS}}{{.FPS}}{{else}}—{{end}}</b></span>
             <span>Inference <b>{{if .Inference}}{{.Inference}}{{else}}—{{end}}</b></span>
             <span>Stream <b>{{if .Stream}}{{.Stream}}{{else}}—{{end}}</b></span>
+            <span>IP <b>{{if .IP}}{{.IP}}{{else}}—{{end}}</b></span>
           </div>
           <div class="site-foot"><span>{{if .Offline}}offline {{.Offline}}{{else}}streaming{{end}}</span></div>
         </div>

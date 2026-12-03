@@ -504,6 +504,12 @@ the delete button disabled until the name matches. When an action is opened
 from a site page, the UI preselects the site and sends `site_id` as a hidden
 field; the API still requires it in `params`.
 
+The diy-port page reads `camera` entities. `fps` and `inference_ms` are
+metrics; `stream` (resolution, e.g. `3840x2160`) and `ip` (camera address) are
+states. A camera counts as disconnected when its health is `error` or it
+reports an `offline` state; the section head shows the connected count out of
+the reported total.
+
 The diy-sdwan site page reads `lan_subnets`, `disabled_peers` and `cert_status`
 states from the site entities reported by the hub. The route table is inline on
 the site page. A `cert_status` of `changed` shows the red re-pin banner. Agents
