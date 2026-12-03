@@ -159,8 +159,8 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
-	base := s.newBase(w, r, "Site control", project.Name, "projects")
-	base.BackURL = "/projects/" + project.ID
+	base := s.newBase(w, r, "Site control", project.Name, "deployments")
+	base.BackURL = "/deployments/" + project.ID
 	base.DevicesCount = len(snapshot)
 	base.AlertCount = alerts
 
@@ -273,5 +273,5 @@ func (s *Server) handleSiteRoutes(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	http.Redirect(w, r, "/projects/"+project.ID+"/sites/"+siteID, http.StatusSeeOther)
+	http.Redirect(w, r, "/deployments/"+project.ID+"/sites/"+siteID, http.StatusSeeOther)
 }

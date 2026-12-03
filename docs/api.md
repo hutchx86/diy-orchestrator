@@ -50,30 +50,35 @@ command channel, and have an expiry. The default lifetime is 90 days
 (`-key-ttl`); a creation request can shorten or lengthen it with `ttl_seconds`.
 A project may have at most five active keys.
 
-## Enrolling a project
+## Enrolling a deployment
 
 ### In the UI
 
-1. Open `/projects` and choose **Add site**.
-2. Pick one of three paths:
-   - **Create new site (quick)**: diy-port only. Enter a site name, the Protect
-     console address and an instance name. The next page shows one command to
-     run on the target host. The command redeems a single-use token, installs
-     diy-port, writes the keys at mode `0600` and restarts the instance.
-   - **Create new site**: any kind. The next page shows the report endpoint,
+A deployment is one enrolled daemon. The store and the admin API still call that
+record a project; the UI calls it a deployment.
+
+1. Open `/deployments` and choose **New deployment**.
+2. Choose the project: diy-port, diy-key, diy-switch, diy-sdwan, diy-phone or
+   Other.
+3. Choose a method:
+   - **Quick install**: available where a one-command bootstrap exists
+     (diy-port today). Enter a deployment name, the Protect console address and
+     an instance name. The next page shows one command to run on the target
+     host. It redeems a single-use token, installs diy-port, writes the keys at
+     mode `0600` and restarts the instance.
+   - **Manual install**: any project. The next page shows the report endpoint,
      report key, control key and the project's setup guide. Install the agent
      yourself.
-   - **Import existing site**: a daemon that is already running. The next page
-     shows the endpoint and both keys; add them to its environment and restart
-     it.
-3. Confirm the first report appears on the project page.
+   - **Import existing**: a daemon that is already running. The next page shows
+     the endpoint and both keys; add them to its environment and restart it.
+4. Confirm the first report appears on the deployment page.
 
 The key page is a one-time reference. Refreshing it, or opening the link again,
 shows an expired message instead of the keys.
 
-**Create new site creates the orchestrator project and issues the keys. It does
-not run anything on the orchestrator host.** Quick mode is the exception: the
-command you copy runs on the target host, not here.
+**Manual install creates the deployment and issues the keys. It does not run
+anything on the orchestrator host.** Quick is the exception: the command you
+copy runs on the target host, not here.
 
 The admin API still returns one report key. The UI additionally issues a control
 key so the agent can poll commands. To do the same over the API, call the
@@ -87,7 +92,7 @@ Quick mode does not put the keys in the command. It mints a token:
 
 The token is 256 bits, single-use, valid for 30 minutes, and kept only as a
 SHA-256 digest in the orchestrator's memory. An orchestrator restart before the
-command runs invalidates it; create another site. The token is low-value but
+command runs invalidates it; create another deployment. The token is low-value but
 still appears in shell history and briefly in `ps`; that is why it is one-time
 and short-lived.
 
@@ -438,7 +443,7 @@ limit is a provisioning problem and should be handled by revoking the keys.
    removed from the store.
 
 Key expiry is enforced at authentication. An expired key returns `401`; the
-project page shows the expiry date, `auto-renews` or `renews on next use`, and
+deployment page shows the expiry date, `auto-renews` or `renews on next use`, and
 `expired` status.
 
 Renewal is sliding expiry, not secret rotation. A leaked key that stays active

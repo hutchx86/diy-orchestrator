@@ -1,0 +1,39 @@
+{{define "deployment_types"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="page-head">
+        <h1>New deployment</h1>
+        <p class="hint">Choose the diy-suite project to deploy. Each type has its own setup paths, requirements and fields.</p>
+      </div>
+
+      {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
+
+      <div class="type-grid">
+        {{range .Types}}
+        <a class="panel choice type-card" href="/setup/{{.Path}}" data-nav>
+          <div class="type-top">
+            <h2>{{.Name}}</h2>
+            {{if .Quick}}<span class="pill ok">quick install</span>{{end}}
+          </div>
+          <p class="hint">{{.Summary}}</p>
+          <div class="type-foot">
+            <span>{{if .Count}}{{.Count}} deployed{{else}}none yet{{end}}</span>
+            <span class="link">Choose</span>
+          </div>
+        </a>
+        {{end}}
+      </div>
+
+      <p class="hint">Quick install is available where a one-command bootstrap exists. Manual install and import work for every type.</p>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

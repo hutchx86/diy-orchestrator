@@ -154,20 +154,21 @@ func (s *Server) deviceView(p store.ProjectView, now time.Time) deviceView {
 	return v
 }
 
-type projectsData struct {
+type deploymentsData struct {
 	baseData
 	Endpoint string
 	Error    string
-	Groups   []projectGroup
+	Groups   []deploymentGroup
 }
 
-type projectGroup struct {
-	Name     string
-	Count    int
-	Projects []projectRow
+type deploymentGroup struct {
+	Name        string
+	Count       int
+	AddPath     string
+	Deployments []deploymentRow
 }
 
-type projectRow struct {
+type deploymentRow struct {
 	ID         string
 	Name       string
 	Kind       string
@@ -204,16 +205,16 @@ type createdData struct {
 	TokenExpires string
 }
 
-func (s *Server) projectsData(w http.ResponseWriter, r *http.Request, projects []store.ProjectView, errMsg string) projectsData {
-	base := s.newBase(w, r, "Projects", fmt.Sprintf("%d enrolled", len(projects)), "projects")
+func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, projects []store.ProjectView, errMsg string) deploymentsData {
+	base := s.newBase(w, r, "Deployments", fmt.Sprintf("%d enrolled", len(projects)), "deployments")
 	base.BackURL = "/"
 	base.DevicesCount = len(projects)
 	alerts := 0
-	rows := make([]projectRow, 0, len(projects))
+	rows := make([]deploymentRow, 0, len(projects))
 	now := s.now()
 	window := s.cfg.Store.KeyRenewWindow()
 	for _, p := range projects {
-		row := projectRow{ID: p.ID, Name: p.Name, Kind: p.Kind, LastReport: "never"}
+		row := deploymentRow{ID: p.ID, Name: p.Name, Kind: p.Kind, LastReport: "never"}
 		if p.Kind == "" && p.Report != nil {
 			row.Kind = p.Report.Kind
 		}
@@ -268,22 +269,22 @@ func (s *Server) projectsData(w http.ResponseWriter, r *http.Request, projects [
 		rows = append(rows, row)
 	}
 	base.AlertCount = alerts
-	return projectsData{
+	return deploymentsData{
 		baseData: base,
 		Endpoint: s.reportEndpoint(r),
 		Error:    errMsg,
-		Groups:   groupProjects(rows),
+		Groups:   groupDeployments(rows),
 	}
 }
 
-func groupProjects(rows []projectRow) []projectGroup {
+func groupDeployments(rows []deploymentRow) []deploymentGroup {
 	order := []string{"diy-sdwan", "diy-key", "diy-port", "diy-switch", "diy-phone", "Unassigned"}
 	known := make(map[string]bool, len(order))
 	for _, name := range order {
 		known[name] = true
 	}
 
-	groups := make(map[string]*projectGroup)
+	groups := make(map[string]*deploymentGroup)
 	var extras []string
 	seenExtra := make(map[string]bool)
 	for _, row := range rows {
@@ -293,19 +294,22 @@ func groupProjects(rows []projectRow) []projectGroup {
 		}
 		g := groups[name]
 		if g == nil {
-			g = &projectGroup{Name: name}
+			g = &deploymentGroup{Name: name}
+			if typ, ok := findDeploymentType(name); ok {
+				g.AddPath = "/setup/" + typ.Path
+			}
 			groups[name] = g
 			if !known[name] && !seenExtra[name] {
 				extras = append(extras, name)
 				seenExtra[name] = true
 			}
 		}
-		g.Projects = append(g.Projects, row)
+		g.Deployments = append(g.Deployments, row)
 		g.Count++
 	}
 
 	sort.Strings(extras)
-	out := make([]projectGroup, 0, len(groups))
+	out := make([]deploymentGroup, 0, len(groups))
 	for _, name := range order {
 		if g := groups[name]; g != nil {
 			out = append(out, *g)

@@ -179,7 +179,7 @@ func TestProjectPage(t *testing.T) {
 	recordCaps(t, st, p, "diy-key", now, "host.reboot")
 	controlKey(t, st, p.ID)
 
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID, nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
@@ -205,7 +205,7 @@ func TestProjectPageRenameBlockedByCamera(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID+"/actions/instance.rename", nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID+"/actions/instance.rename", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
@@ -220,7 +220,7 @@ func TestActionPage(t *testing.T) {
 	p, _ := project(t, st, "key-1", "diy-key")
 	recordCaps(t, st, p, "diy-key", now, "host.reboot")
 
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID+"/actions/host.reboot", nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID+"/actions/host.reboot", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
@@ -238,7 +238,7 @@ func TestActionPageSecretField(t *testing.T) {
 	p, _ := project(t, st, "hub", "diy-sdwan")
 	recordCaps(t, st, p, "diy-sdwan", now, "site.create")
 
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID+"/actions/site.create", nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID+"/actions/site.create", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
@@ -282,7 +282,7 @@ func TestProjectMetaByKind(t *testing.T) {
 		if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
 			t.Fatalf("%s: RecordReport: %v", c.kind, err)
 		}
-		rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID, nil))
+		rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
 		if rr.Code != http.StatusOK {
 			t.Fatalf("%s: status = %d", c.kind, rr.Code)
 		}
@@ -308,7 +308,7 @@ func TestSiteDeleteAction(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	page := serve(h, httptest.NewRequest(http.MethodGet, "/projects/"+p.ID+"/actions/site.delete", nil))
+	page := serve(h, httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID+"/actions/site.delete", nil))
 	if page.Code != http.StatusOK {
 		t.Fatalf("page status = %d", page.Code)
 	}
@@ -332,7 +332,7 @@ func TestSiteDeleteAction(t *testing.T) {
 			"confirm":            {"yes"},
 			"csrf":               {csrf},
 		}
-		req := httptest.NewRequest(http.MethodPost, "/projects/"+p.ID+"/commands", strings.NewReader(form.Encode()))
+		req := httptest.NewRequest(http.MethodPost, "/deployments/"+p.ID+"/commands", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.AddCookie(cookie)
 		return serve(h, req)
@@ -364,12 +364,12 @@ func TestProjectSettingsCards(t *testing.T) {
 	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
 		t.Fatal(err)
 	}
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID, nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"Add site", "Project settings", "Set topology", ">Change</a>"} {
+	for _, want := range []string{"Add site", "Deployment settings", "Set topology", ">Change</a>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
 		}
@@ -394,7 +394,7 @@ func TestSiteFirst(t *testing.T) {
 	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
 		t.Fatal(err)
 	}
-	base := "/projects/" + p.ID
+	base := "/deployments/" + p.ID
 
 	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base, nil))
 	if page.Code != http.StatusOK {
@@ -465,7 +465,7 @@ func TestUsageGraph(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+p.ID, nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
@@ -509,7 +509,7 @@ func TestSiteRoutes(t *testing.T) {
 	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
 		t.Fatal(err)
 	}
-	base := "/projects/" + p.ID
+	base := "/deployments/" + p.ID
 	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"/sites/site-a", nil))
 	if page.Code != http.StatusOK {
 		t.Fatalf("status = %d", page.Code)
@@ -575,7 +575,7 @@ func TestCertRepin(t *testing.T) {
 	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
 		t.Fatal(err)
 	}
-	base := "/projects/" + p.ID
+	base := "/deployments/" + p.ID
 	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, base+"/sites/site-a", nil))
 	if page.Code != http.StatusOK {
 		t.Fatalf("status = %d", page.Code)
@@ -631,7 +631,7 @@ func TestCertRepin(t *testing.T) {
 func TestProjectPageUnknown(t *testing.T) {
 	now := time.Now().UTC()
 	srv, _ := testServer(t, 60, now)
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/prj_missing", nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/prj_missing", nil))
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rr.Code)
 	}

@@ -29,13 +29,13 @@ go build ./...
 ./diyorchestrator -mock -listen 127.0.0.1:8095
 ```
 
-Open `http://127.0.0.1:8095/`. `-mock` seeds three synthetic projects in a
+Open `http://127.0.0.1:8095/`. `-mock` seeds three synthetic deployments in a
 temporary state directory and disables admin auth on loopback only. For a real
-project, open `/projects`, choose **Add site**, then **Create new site
-(quick)**, **Create new site** or **Import existing site**. Quick hands you one
-command that installs diy-port and redeems a single-use enrollment token; the
-other two show the report endpoint and keys once. The full contract is in
-[docs/api.md](docs/api.md).
+one, open `/deployments`, choose **New deployment**, pick the diy-suite project,
+then **Quick install**, **Manual install** or **Import existing**. Quick hands
+you one command that installs diy-port and redeems a single-use enrollment
+token; the other two show the report endpoint and keys once. The full contract
+is in [docs/api.md](docs/api.md).
 
 ## At a glance
 
@@ -62,7 +62,7 @@ A stale or missing report marks the card, but the last good report is kept. A
 revoked key stops working on the next request. Every key event and accepted
 report is written to an audit log without the key itself.
 
-<img src="docs/images/projects.png" width="720" alt="Projects page with the report endpoint and enrolled projects">
+<img src="docs/images/projects.png" width="720" alt="Deployments page with the report endpoint and enrolled deployments">
 
 | Component | Language | Role |
 | --- | --- | --- |
@@ -95,13 +95,15 @@ report is written to an audit log without the key itself.
 - **Light and dark**: a persisted per-user toggle, dark by default.
 - **Auto-renewing keys**: a key within 30 days of expiry is extended on use;
   no re-enrollment while the project reports or polls commands.
-- **Grouped projects**: enrolled sites are grouped by kind, so the suite stays
-  readable as it grows.
+- **Grouped deployments**: enrolled daemons are grouped by project type, so the
+  fleet stays readable as it grows.
+- **Type-first setup**: pick diy-port, diy-key, diy-switch, diy-sdwan or
+  diy-phone, then quick, manual or import. Quick install is per project where a
+  one-command bootstrap exists.
 - **Site-first control for diy-sdwan**: pick a site first, then the action.
-  Project-level settings stay on the project page.
-- **Category cards for project settings**: the remaining project actions are
-  grouped as cards with a side submenu and a specific verb, not a generic
-  Configure.
+  Deployment-level settings stay on the deployment page.
+- **Category cards for deployment settings**: the remaining actions are grouped
+  as cards with a side submenu and a specific verb, not a generic Configure.
 - **Host usage strip**: CPU, RAM and disk current values plus a sparkline from
   the last reports, derived from the report metrics.
 - **JSON admin API**: create projects, list them, add, rotate and revoke keys.
@@ -133,13 +135,13 @@ refused while a camera is paired.
 
 <img src="docs/images/control-site.png" width="720" alt="Site control page with routes and site actions">
 
-For `diy-sdwan`, the project page starts with the sites reported by the hub.
+For `diy-sdwan`, the deployment page starts with the sites reported by the hub.
 Open a site and its route table is there immediately: destination, subnets,
 enabled or disabled state and a per-peer Enable or Disable button. Sync now is
 in the site header. A changed console certificate shows a red banner with a
 one-click re-pin. The site actions below cover edit, WireGuard config, endpoint,
 certificate and delete. Project settings such as topology, FRITZ!Box and the
-hub apply stay on the project page. The other kinds use category cards with a
+hub apply stay on the deployment page. The other kinds use category cards with a
 side submenu.
 
 Each action has a specific verb, and each form has labeled fields and hints.
@@ -199,22 +201,26 @@ diyorchestrator \
   -dev-insecure-no-auth
 ```
 
-Create a project in the UI. The flow is **Add site**, then one of three paths:
+Choose **New deployment** in the UI. The flow is project first, then method:
 
-<img src="docs/images/add-site.png" width="720" alt="Add site chooser">
+<img src="docs/images/new-deployment.png" width="720" alt="New deployment type chooser">
 
-- **Create new site (quick)** is diy-port only. Enter the console address and
-  instance name; the next page gives you one command. It redeems a single-use
-  `diyoe_` token for both keys, clones diy-port, installs it, writes
-  `/etc/diy-port/orchestrator.env` at `0600` and restarts the unit. The keys
-  never appear in the command.
-- **Create new site** creates the orchestrator project and issues both keys. It
-  does not install the daemon; the next page gives you the values and the
-  project's setup guide.
-- **Import existing site** is for a daemon that is already running. Add the
-  values to its environment and restart it.
+- **Choose a project**: diy-port, diy-key, diy-switch, diy-sdwan, diy-phone, or
+  Other for an unlisted daemon.
+- **Quick install** is available where a one-command bootstrap exists. diy-port
+  is the first: enter the console address and instance name and the next page
+  gives you one command. It redeems a single-use `diyoe_` token for both keys,
+  clones diy-port, installs it, writes `/etc/diy-port/orchestrator.env` at
+  `0600` and restarts the unit. The keys never appear in the command. The type
+  page marks quick as not available for the other projects.
+- **Manual install** creates the deployment and issues both keys. It does not
+  install the daemon; the next page gives you the values and the project's setup
+  guide.
+- **Import existing** is for a daemon that is already running. Add the values to
+  its environment and restart it.
 
-The non-quick paths show the report endpoint, report key and control key once:
+The manual and import paths show the report endpoint, report key and control key
+once:
 
     Report endpoint: https://orchestrator.example/api/v1/report
     Report key:      diyo_...
@@ -319,7 +325,7 @@ redaction and destructive confirmation.
 <summary>Troubleshooting</summary>
 
 **A project shows 401.** The key is missing, wrong, expired or revoked. Check
-the project page for the key status and expiry, then rotate or issue a new key.
+the deployment page for the key status and expiry, then rotate or issue a new key.
 
 **A project shows 403 on an admin call.** The CSRF token is missing or stale.
 Fetch `/csrf` again and send its value in `X-CSRF-Token` with the same cookie.

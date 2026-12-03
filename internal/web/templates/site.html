@@ -12,11 +12,11 @@
         {{if .Site.RoutesDisabled}}<span class="pill warn">routes disabled</span>{{end}}
       </div>
       {{if .CanSync}}
-      <form method="post" action="/projects/{{.Project.ID}}/commands" class="inline-form">
+      <form method="post" action="/deployments/{{.Project.ID}}/commands" class="inline-form">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <input type="hidden" name="action" value="site.sync">
         <input type="hidden" name="param_site_id" value="{{.Site.ID}}">
-        <input type="hidden" name="return" value="/projects/{{.Project.ID}}/sites/{{.Site.ID}}">
+        <input type="hidden" name="return" value="/deployments/{{.Project.ID}}/sites/{{.Site.ID}}">
         <button class="btn small" type="submit">Sync now</button>
       </form>
       {{end}}
@@ -71,11 +71,11 @@
           The console's certificate no longer matches the pinned fingerprint. Re-pin to trust the current certificate.
         </div>
         {{if .CanPinCert}}
-        <form method="post" action="/projects/{{.Project.ID}}/commands" class="inline-form">
+        <form method="post" action="/deployments/{{.Project.ID}}/commands" class="inline-form">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="action" value="cert.pin">
           <input type="hidden" name="param_site_id" value="{{.Site.ID}}">
-          <input type="hidden" name="return" value="/projects/{{.Project.ID}}/sites/{{.Site.ID}}">
+          <input type="hidden" name="return" value="/deployments/{{.Project.ID}}/sites/{{.Site.ID}}">
           <button class="btn small danger" type="submit">Re-pin certificate</button>
         </form>
         {{end}}
@@ -99,13 +99,13 @@
               <td>{{if .Subnets}}<code>{{.Subnets}}</code>{{else}}<span class="muted">not reported</span>{{end}}</td>
               <td><span class="pill {{if .Disabled}}warn{{else}}ok{{end}}">{{if .Disabled}}disabled{{else}}enabled{{end}}</span></td>
               <td class="right">
-                <form method="post" action="/projects/{{$.Project.ID}}/commands">
+                <form method="post" action="/deployments/{{$.Project.ID}}/commands">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <input type="hidden" name="action" value="routes.set_enabled">
                   <input type="hidden" name="param_site_id" value="{{$.Site.ID}}">
                   <input type="hidden" name="param_peer_id" value="{{.PeerID}}">
                   <input type="hidden" name="param_enabled" value="{{if .Disabled}}true{{else}}false{{end}}">
-                  <input type="hidden" name="return" value="/projects/{{$.Project.ID}}/sites/{{$.Site.ID}}">
+                  <input type="hidden" name="return" value="/deployments/{{$.Project.ID}}/sites/{{$.Site.ID}}">
                   <button class="btn small {{if not .Disabled}}danger{{end}}" type="submit">{{if .Disabled}}Enable{{else}}Disable{{end}}</button>
                 </form>
               </td>
@@ -130,7 +130,7 @@
           </div>
           <h3>{{.Label}}</h3>
           <p>{{.Description}}</p>
-          <a class="btn small {{if .Destructive}}danger{{end}}" href="/projects/{{$.Project.ID}}/actions/{{.Name}}?site_id={{$.Site.ID}}" data-nav>{{.Verb}}</a>
+          <a class="btn small {{if .Destructive}}danger{{end}}" href="/deployments/{{$.Project.ID}}/actions/{{.Name}}?site_id={{$.Site.ID}}" data-nav>{{.Verb}}</a>
         </article>
         {{end}}
       </div>
@@ -154,7 +154,7 @@
                 {{if .Params}}<details><summary>params</summary><pre>{{.Params}}</pre></details>{{end}}
                 {{if .Result}}<details><summary>result</summary><pre>{{.Result}}</pre></details>{{end}}
                 {{if .CanCancel}}
-                <form method="post" action="/projects/{{$.Project.ID}}/commands/{{.ID}}/cancel" class="inline-form">
+                <form method="post" action="/deployments/{{$.Project.ID}}/commands/{{.ID}}/cancel" class="inline-form">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <button class="btn danger small" type="submit">Cancel</button>
                 </form>

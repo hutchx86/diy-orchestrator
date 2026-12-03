@@ -267,22 +267,22 @@ func TestFleetPage(t *testing.T) {
 	}
 }
 
-func TestProjectsPage(t *testing.T) {
+func TestDeploymentsPage(t *testing.T) {
 	now := time.Now().UTC()
 	srv, _ := testServer(t, 60, now)
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects", nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"Add site", "Report endpoint", "Enrolled projects"} {
+	for _, want := range []string{"New deployment", "Report endpoint", "Enrolled deployments"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
 		}
 	}
 }
 
-func TestProjectsGroupedByKind(t *testing.T) {
+func TestDeploymentsGroupedByKind(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
 	project(t, st, "hub", "diy-sdwan")
@@ -290,7 +290,7 @@ func TestProjectsGroupedByKind(t *testing.T) {
 	project(t, st, "port-1", "diy-port")
 	project(t, st, "unassigned", "")
 
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects", nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
@@ -302,36 +302,47 @@ func TestProjectsGroupedByKind(t *testing.T) {
 	}
 }
 
-func TestAddSiteChooser(t *testing.T) {
+func TestDeploymentTypes(t *testing.T) {
 	now := time.Now().UTC()
 	srv, _ := testServer(t, 60, now)
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/new", nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/new", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"Create new site", "Create new site (quick)", "Import existing site", "single-use enrollment token"} {
+	for _, want := range []string{
+		"diy-port", "diy-key", "diy-switch", "diy-sdwan", "diy-phone", "Other",
+		"quick install", "New deployment",
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
 		}
 	}
 }
 
-func TestNewSiteForms(t *testing.T) {
+func TestDeploymentForms(t *testing.T) {
 	now := time.Now().UTC()
 	srv, _ := testServer(t, 60, now)
 	cases := []struct {
 		path string
 		want string
 	}{
-		{"/projects/new/create", "Create new site"},
-		{"/projects/new/import", "Import existing site"},
-		{"/projects/new/quick", "Create new site (quick)"},
+		{"/setup/diy-port?mode=quick", "Quick install: diy-port"},
+		{"/setup/diy-key?mode=manual", "Manual install: diy-key"},
+		{"/setup/diy-sdwan?mode=import", "Import existing: diy-sdwan"},
+		{"/setup/other?mode=manual", "Manual install: Other"},
 	}
 	for _, c := range cases {
 		rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, c.path, nil))
 		if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), c.want) {
 			t.Errorf("%s: status = %d", c.path, rr.Code)
+		}
+	}
+
+	for _, path := range []string{"/setup/diy-key?mode=quick", "/setup/other?mode=quick"} {
+		rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, path, nil))
+		if rr.Code != http.StatusSeeOther {
+			t.Errorf("%s: status = %d, want redirect", path, rr.Code)
 		}
 	}
 }
@@ -350,7 +361,7 @@ func TestQuickSiteIssuesCommandAndRedeemsToken(t *testing.T) {
 		"name": {"quick-port"}, "mode": {"quick"}, "console": {"192.0.2.1"},
 		"instance_name": {"main"}, "accel": {"cpu"}, "csrf": {tokenResp.Token},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/projects", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/setup/diy-port", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(csrf.Result().Cookies()[0])
 	rr := serve(h, req)
@@ -431,7 +442,7 @@ func TestQuickFormRejectsBadInput(t *testing.T) {
 		"name": {"quick-port"}, "mode": {"quick"}, "console": {"bad host; rm -rf /"},
 		"instance_name": {"main"}, "csrf": {tokenResp.Token},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/projects", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/setup/diy-port", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(csrf.Result().Cookies()[0])
 	rr := serve(h, req)
@@ -470,8 +481,8 @@ func TestOneTimeKeyPage(t *testing.T) {
 	_ = json.Unmarshal(csrf.Body.Bytes(), &tokenResp)
 	cookies := csrf.Result().Cookies()
 
-	form := url.Values{"name": {"form-key"}, "kind": {"diy-key"}, "csrf": {tokenResp.Token}}
-	req := httptest.NewRequest(http.MethodPost, "/projects", strings.NewReader(form.Encode()))
+	form := url.Values{"name": {"form-key"}, "mode": {"manual"}, "csrf": {tokenResp.Token}}
+	req := httptest.NewRequest(http.MethodPost, "/setup/diy-key", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(cookies[0])
 	rr := serve(h, req)
@@ -479,7 +490,7 @@ func TestOneTimeKeyPage(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
 	location := rr.Header().Get("Location")
-	if !strings.HasPrefix(location, "/projects/created/") {
+	if !strings.HasPrefix(location, "/deployments/created/") {
 		t.Fatalf("Location = %q", location)
 	}
 
@@ -499,6 +510,52 @@ func TestOneTimeKeyPage(t *testing.T) {
 	again := serve(h, httptest.NewRequest(http.MethodGet, location, nil))
 	if !strings.Contains(again.Body.String(), "expired") {
 		t.Fatal("one-time key page was reusable")
+	}
+}
+
+func TestOldProjectRoutesRedirect(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	cases := map[string]string{
+		"/projects":               "/deployments",
+		"/projects/new":           "/deployments/new",
+		"/projects/new/quick":     "/setup/diy-port?mode=quick",
+		"/projects/prj_abc":       "/deployments/prj_abc",
+		"/projects/prj_abc/sites": "/deployments/prj_abc/sites",
+	}
+	for path, want := range cases {
+		rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, path, nil))
+		if rr.Code != http.StatusMovedPermanently {
+			t.Errorf("%s: status = %d, want 301", path, rr.Code)
+			continue
+		}
+		if got := rr.Header().Get("Location"); got != want {
+			t.Errorf("%s: Location = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestOtherDeploymentUsesCustomKind(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	h := srv.Handler()
+
+	csrf := serve(h, httptest.NewRequest(http.MethodGet, "/csrf", nil))
+	var tokenResp struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(csrf.Body.Bytes(), &tokenResp)
+	form := url.Values{"name": {"custom-1"}, "mode": {"manual"}, "kind": {"diy-custom"}, "csrf": {tokenResp.Token}}
+	req := httptest.NewRequest(http.MethodPost, "/setup/other", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(csrf.Result().Cookies()[0])
+	rr := serve(h, req)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	projects := st.Snapshot()
+	if len(projects) != 1 || projects[0].Kind != "diy-custom" {
+		t.Fatalf("projects = %+v", projects)
 	}
 }
 

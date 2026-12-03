@@ -1,0 +1,56 @@
+{{define "deployment_type"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="page-head">
+        <span class="detail-label">Project</span>
+        <h1>{{.Type.Name}}</h1>
+        <p class="hint">{{.Type.Summary}}</p>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Before you start</h2></div>
+        <p>{{.Type.Requirements}}</p>
+        {{if .Type.GuideURL}}<p class="hint"><a href="{{.Type.GuideURL}}" target="_blank" rel="noopener">Open the {{.Type.Name}} setup guide</a></p>{{end}}
+      </section>
+
+      <div class="method-grid">
+        {{if .Type.Quick}}
+        <section class="panel choice">
+          <h2>Quick install <span class="pill ok">recommended</span></h2>
+          <p class="hint">One command installs and enrolls the deployment. The command contains a single-use token, not the keys.</p>
+          <a class="btn" href="/setup/{{.Type.Path}}?mode=quick" data-nav>Quick install</a>
+        </section>
+        {{else}}
+        <section class="panel choice disabled">
+          <h2>Quick install</h2>
+          <p class="hint">No one-command bootstrap exists for {{.Type.Name}} yet. Use manual install or import.</p>
+          <span class="pill">not available yet</span>
+        </section>
+        {{end}}
+
+        <section class="panel choice">
+          <h2>Manual install</h2>
+          <p class="hint">Issue a report key and a control key, then follow the setup guide on the target host.</p>
+          <a class="btn" href="/setup/{{.Type.Path}}?mode=manual" data-nav>Manual install</a>
+        </section>
+
+        <section class="panel choice">
+          <h2>Import existing</h2>
+          <p class="hint">The daemon is already running. Issue the keys, add them to its environment and restart it.</p>
+          <a class="btn" href="/setup/{{.Type.Path}}?mode=import" data-nav>Import existing</a>
+        </section>
+      </div>
+
+      <p class="hint"><a href="/deployments/new" data-nav>Choose a different project</a></p>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

@@ -35,7 +35,7 @@ func TestPortProjectShowsCamerasAndInstanceAction(t *testing.T) {
 		t.Fatalf("RecordReport: %v", err)
 	}
 
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/projects/"+project.ID, nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+project.ID, nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d", rr.Code)
 	}

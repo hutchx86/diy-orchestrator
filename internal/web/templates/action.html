@@ -17,12 +17,12 @@
       {{if .Action.Blocked}}<div class="alert warn">{{.Action.Blocked}}</div>{{end}}
 
       <section class="panel narrow">
-        <form method="post" action="/projects/{{.Project.ID}}/commands{{if .Action.SiteID}}?site_id={{.Action.SiteID}}{{end}}">
+        <form method="post" action="/deployments/{{.Project.ID}}/commands{{if .Action.SiteID}}?site_id={{.Action.SiteID}}{{end}}">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="action" value="{{.Action.Name}}">
           {{if .Action.SiteID}}
           <input type="hidden" name="param_site_id" value="{{.Action.SiteID}}">
-          <div class="site-pick"><span class="detail-label">Site</span><b>{{.Action.SiteName}}</b><a class="link" href="/projects/{{.Project.ID}}/sites/{{.Action.SiteID}}">change</a></div>
+          <div class="site-pick"><span class="detail-label">Site</span><b>{{.Action.SiteName}}</b><a class="link" href="/deployments/{{.Project.ID}}/sites/{{.Action.SiteID}}">change</a></div>
           {{end}}
           {{range .Action.Fields}}
           <div class="field">

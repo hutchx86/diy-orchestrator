@@ -8,16 +8,16 @@
     {{template "topbar" .}}
     <div class="content">
       <section class="kpis">
-        <div class="kpi"><div class="k">Projects</div><div class="v">{{.DevicesCount}}</div><div class="d">enrolled devices</div></div>
+        <div class="kpi"><div class="k">Deployments</div><div class="v">{{.DevicesCount}}</div><div class="d">enrolled</div></div>
         <div class="kpi"><div class="k">Healthy</div><div class="v good">{{.HealthyCount}}</div><div class="d good">reporting normally</div></div>
         <div class="kpi"><div class="k">Degraded</div><div class="v warn">{{.DegradedCount}}</div><div class="d">stale, awaiting or error</div></div>
         <div class="kpi"><div class="k">Open alerts</div><div class="v bad">{{.AlertCount}}</div><div class="d bad">stale, warn or error</div></div>
       </section>
 
       <div class="section-head">
-        <h2>Projects</h2>
+        <h2>Deployments</h2>
         <span class="hint">reports from /api/v1/report</span>
-        <div class="right"><a class="chip" href="/projects">Manage</a></div>
+        <div class="right"><a class="chip" href="/deployments" data-nav>Manage</a></div>
       </div>
 
       {{if .Devices}}
@@ -43,16 +43,16 @@
           <div class="card-foot">
             <span>{{.Footer}}</span>
             {{if .Error}}<span class="err" title="{{.Error}}">error</span>{{end}}
-            <a href="/projects">Manage</a>
+            <a href="/deployments/{{.ID}}" data-nav>Manage</a>
           </div>
         </article>
         {{end}}
       </section>
       {{else}}
       <div class="empty">
-        <h3>No projects enrolled</h3>
-        <p>Create a project to issue its first report key.</p>
-        <a class="btn" href="/projects">Enroll a project</a>
+        <h3>No deployments enrolled</h3>
+        <p>Choose a diy-suite project to issue its first report key.</p>
+        <a class="btn" href="/deployments/new" data-nav>New deployment</a>
       </div>
       {{end}}
     </div>

@@ -1,4 +1,4 @@
-{{define "new_site"}}<!doctype html>
+{{define "deployment_form"}}<!doctype html>
 <html lang="en" data-theme="dark">
 <head>{{template "head" .}}</head>
 <body>
@@ -8,21 +8,22 @@
     {{template "topbar" .}}
     <div class="content">
       <div class="page-head">
-        <h1>{{if eq .Mode "quick"}}Create new site (quick){{else if eq .Mode "create"}}Create new site{{else}}Import existing site{{end}}</h1>
-        <p class="hint">{{if eq .Mode "quick"}}The orchestrator creates the project, issues both keys and gives you one command to run on the target host. The command redeems a single-use token for the keys and installs diy-port.{{else if eq .Mode "create"}}The orchestrator creates the project and issues a report key and a control key. The next page gives you the values and the project's setup guide.{{else}}The daemon is already running. The orchestrator issues a report key and a control key; add them to the daemon's environment and restart it.{{end}}</p>
+        <span class="detail-label">Project</span>
+        <h1>{{if eq .Mode "quick"}}Quick install{{else if eq .Mode "import"}}Import existing{{else}}Manual install{{end}}: {{.Type.Name}}</h1>
+        <p class="hint">{{if eq .Mode "quick"}}The orchestrator creates the deployment, issues both keys and gives you one command to run on the target host. The command redeems a single-use token for the keys and installs the project.{{else if eq .Mode "import"}}The daemon is already running. The orchestrator creates the deployment and issues a report key and a control key; add them to its environment and restart it.{{else}}The orchestrator creates the deployment and issues a report key and a control key. The next page gives you the values and the setup guide.{{end}}</p>
       </div>
 
       {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
 
       <section class="panel narrow">
-        <form method="post" action="/projects">
+        <form method="post" action="/setup/{{.Type.Path}}">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="mode" value="{{.Mode}}">
 
           <div class="field">
-            <label for="name">Site name</label>
-            <input id="name" name="name" required maxlength="64" placeholder="demo-port-2" autocomplete="off">
-            <p class="hint">A unique name for this site. It is shown on the fleet and project pages.</p>
+            <label for="name">Deployment name</label>
+            <input id="name" name="name" required maxlength="64" placeholder="{{if eq .Type.Path "diy-port"}}demo-port-2{{else}}my-{{.Type.Path}}{{end}}" autocomplete="off">
+            <p class="hint">A unique name for this deployment. It is shown on the deployments list.</p>
           </div>
 
           {{if eq .Mode "quick"}}
@@ -56,24 +57,19 @@
             </select>
             <p class="hint">auto detects the backend on the target host.</p>
           </div>
-          {{else}}
+          {{else if eq .Type.Kind ""}}
           <div class="field">
-            <label for="kind">Kind</label>
-            <select id="kind" name="kind">
-              <option value="">any</option>
-              <option value="diy-sdwan">diy-sdwan</option>
-              <option value="diy-key">diy-key</option>
-              <option value="diy-port">diy-port</option>
-              <option value="diy-switch">diy-switch</option>
-              <option value="diy-phone">diy-phone</option>
-            </select>
-            <p class="hint">The daemon kind. Set it to bind reports to this kind; leave any to accept the first report's kind.</p>
+            <label for="kind">Type</label>
+            <input id="kind" name="kind" maxlength="32" placeholder="diy-something" autocomplete="off">
+            <p class="hint">The kind the daemon reports. Leave it blank to accept the first report's kind.</p>
           </div>
+          {{else}}
+          <p class="hint">Type: <b>{{.Type.Name}}</b>. <a href="/deployments/new" data-nav>Choose a different project</a>.</p>
           {{end}}
 
           <div class="actions">
-            <button type="submit" class="btn">{{if eq .Mode "quick"}}Create and show install command{{else if eq .Mode "create"}}Create and issue keys{{else}}Import and issue keys{{end}}</button>
-            <a class="btn ghost" href="/projects/new" data-nav>Back</a>
+            <button type="submit" class="btn">{{if eq .Mode "quick"}}Create and show install command{{else if eq .Mode "import"}}Import and issue keys{{else}}Create and issue keys{{end}}</button>
+            <a class="btn ghost" href="/setup/{{.Type.Path}}" data-nav>Back</a>
           </div>
         </form>
       </section>

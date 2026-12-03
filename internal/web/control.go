@@ -141,7 +141,7 @@ func (s *Server) handleCancelCommand(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"command": cmd})
 }
 
-type projectPage struct {
+type deploymentPage struct {
 	baseData
 	Project       store.ProjectView
 	Kind          string
@@ -224,7 +224,7 @@ type commandView struct {
 	CanCancel   bool
 }
 
-func (s *Server) handleProject(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleDeployment(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok {
 		http.NotFound(w, r)
@@ -234,7 +234,7 @@ func (s *Server) handleProject(w http.ResponseWriter, r *http.Request) {
 	if q := r.URL.Query().Get("queued"); q != "" {
 		notice = "Command queued: " + q
 	}
-	s.render(w, "project", s.projectPageData(w, r, project, notice, ""))
+	s.render(w, "deployment", s.deploymentPageData(w, r, project, notice, ""))
 }
 
 func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +249,7 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.checkAction(project, action.Name); err != nil {
-		s.render(w, "project", s.projectPageData(w, r, project, "", err.Error()))
+		s.render(w, "deployment", s.deploymentPageData(w, r, project, "", err.Error()))
 		return
 	}
 	if siteID := r.URL.Query().Get("site_id"); siteID != "" {
@@ -258,7 +258,7 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if action.Name == "routes.set_enabled" {
-			http.Redirect(w, r, "/projects/"+project.ID+"/sites/"+siteID, http.StatusSeeOther)
+			http.Redirect(w, r, "/deployments/"+project.ID+"/sites/"+siteID, http.StatusSeeOther)
 			return
 		}
 	}
@@ -274,10 +274,10 @@ func (s *Server) actionPageData(w http.ResponseWriter, r *http.Request, project 
 	}
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
-	base := s.newBase(w, r, "Project control", project.Name, "projects")
-	base.BackURL = "/projects/" + project.ID
+	base := s.newBase(w, r, "Deployment control", project.Name, "deployments")
+	base.BackURL = "/deployments/" + project.ID
 	if av.SiteID != "" {
-		base.BackURL = "/projects/" + project.ID + "/sites/" + av.SiteID
+		base.BackURL = "/deployments/" + project.ID + "/sites/" + av.SiteID
 	}
 	base.DevicesCount = len(snapshot)
 	base.AlertCount = alerts
@@ -413,7 +413,7 @@ func groupSummary(name string) string {
 	case "Host":
 		return "Reboot the host."
 	}
-	return "Project actions."
+	return "Deployment actions."
 }
 
 func plural(s string) string {
@@ -423,11 +423,11 @@ func plural(s string) string {
 	return s + "s"
 }
 
-func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, notice, errMsg string) projectPage {
+func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, notice, errMsg string) deploymentPage {
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
-	base := s.newBase(w, r, "Project control", project.Name, "projects")
-	base.BackURL = "/projects"
+	base := s.newBase(w, r, "Deployment control", project.Name, "deployments")
+	base.BackURL = "/deployments"
 	base.DevicesCount = len(snapshot)
 	base.AlertCount = alerts
 
@@ -518,10 +518,10 @@ func (s *Server) projectPageData(w http.ResponseWriter, r *http.Request, project
 
 	manageTitle := "Manage"
 	if siteFirst {
-		manageTitle = "Project settings"
+		manageTitle = "Deployment settings"
 	}
 
-	return projectPage{
+	return deploymentPage{
 		baseData:      base,
 		Project:       project,
 		Kind:          kind,
@@ -558,20 +558,20 @@ func (s *Server) handleCreateCommandForm(w http.ResponseWriter, r *http.Request)
 	}
 	kind := projectKind(project)
 	if kind == "" {
-		s.render(w, "project", s.projectPageData(w, r, project, "", "The project has not reported a kind yet."))
+		s.render(w, "deployment", s.deploymentPageData(w, r, project, "", "The project has not reported a kind yet."))
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.render(w, "project", s.projectPageData(w, r, project, "", "Could not read the form."))
+		s.render(w, "deployment", s.deploymentPageData(w, r, project, "", "Could not read the form."))
 		return
 	}
 	action, ok := control.Find(kind, r.PostFormValue("action"))
 	if !ok {
-		s.render(w, "project", s.projectPageData(w, r, project, "", "Unknown action."))
+		s.render(w, "deployment", s.deploymentPageData(w, r, project, "", "Unknown action."))
 		return
 	}
 	if err := s.checkAction(project, action.Name); err != nil {
-		s.render(w, "project", s.projectPageData(w, r, project, "", err.Error()))
+		s.render(w, "deployment", s.deploymentPageData(w, r, project, "", err.Error()))
 		return
 	}
 	params := make(map[string]any, len(action.Fields))
@@ -594,8 +594,8 @@ func (s *Server) handleCreateCommandForm(w http.ResponseWriter, r *http.Request)
 		s.render(w, "action", s.actionPageData(w, r, project, action, controlFormError(err)))
 		return
 	}
-	target := "/projects/" + project.ID
-	if ret := strings.TrimSpace(r.PostFormValue("return")); strings.HasPrefix(ret, "/projects/") && !strings.HasPrefix(ret, "//") {
+	target := "/deployments/" + project.ID
+	if ret := strings.TrimSpace(r.PostFormValue("return")); strings.HasPrefix(ret, "/deployments/") && !strings.HasPrefix(ret, "//") {
 		target = ret
 	}
 	sep := "?"
@@ -643,10 +643,10 @@ func (s *Server) handleCancelCommandForm(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if _, err := s.cfg.Control.Cancel(project.ID, r.PathValue("cmdID")); err != nil {
-		s.render(w, "project", s.projectPageData(w, r, project, "", controlFormError(err)))
+		s.render(w, "deployment", s.deploymentPageData(w, r, project, "", controlFormError(err)))
 		return
 	}
-	http.Redirect(w, r, "/projects/"+project.ID, http.StatusSeeOther)
+	http.Redirect(w, r, "/deployments/"+project.ID, http.StatusSeeOther)
 }
 
 func (s *Server) checkAction(project store.ProjectView, action string) error {

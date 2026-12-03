@@ -30,7 +30,7 @@ An agent advertises the actions it executes in the report:
     "capabilities": ["site.sync", "routes.set_enabled", "host.reboot"]
 
 The orchestrator only offers and accepts actions the agent advertises. If the
-capability list is empty, the project page shows no actions and the admin API
+capability list is empty, the deployment page shows no actions and the admin API
 returns `409 unsupported_action`.
 
 Capabilities are per report, so an upgrade that adds an action takes effect on
@@ -235,7 +235,7 @@ report.
 
 ## UI
 
-The project page starts with a project detail card and a CPU, RAM and disk
+The deployment page starts with a project detail card and a CPU, RAM and disk
 strip. The strip shows the current percentage and a sparkline from the last
 reports. The series come from `cpu.percent`, `mem.*`, and `storage.*` or
 `disk.*` in the report; an agent that does not report them shows `n/a` and
@@ -245,7 +245,7 @@ Below the header, `diy-sdwan` shows the site list from the last report's `site`
 entities. Open a site to see its route table and site actions. Sync now is in
 the site header, below the health and route pills. The actions cover edit,
 WireGuard config, endpoint, certificate and delete. Project settings such as
-topology, FRITZ!Box and the hub apply stay on the project page. The other kinds
+topology, FRITZ!Box and the hub apply stay on the deployment page. The other kinds
 use category cards with a side submenu.
 
 The site header mirrors the project header's height with a site stats strip
