@@ -51,8 +51,10 @@ func TestNormalizeRejects(t *testing.T) {
 }
 
 func TestNormalizeSelectRejectsUnknown(t *testing.T) {
-	a, _ := Find("diy-sdwan", "settings.set_topology")
-	if _, err := Normalize(a, map[string]any{"topology": "ring"}); err == nil {
+	a, _ := Find("diy-sdwan", "site.create")
+	if _, err := Normalize(a, map[string]any{
+		"id": "x", "name": "x", "console_addr": "192.0.2.1", "api_key": "k", "role": "ring",
+	}); err == nil {
 		t.Fatal("expected an error")
 	}
 }

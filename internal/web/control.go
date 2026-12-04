@@ -381,7 +381,7 @@ func actionVerb(action string) string {
 		return "View config"
 	case "routes.set_enabled":
 		return "Manage"
-	case "settings.set_topology", "endpoint.set":
+	case "endpoint.set":
 		return "Change"
 	case "cert.pin":
 		return "Pin"

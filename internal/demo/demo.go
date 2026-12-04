@@ -73,7 +73,7 @@ func sdwan(tick float64) info.DeviceInfo {
 		Kind:   "diy-sdwan",
 		Capabilities: []string{
 			"site.create", "site.update", "site.delete", "site.sync", "site.config",
-			"routes.set_enabled", "settings.set_topology", "endpoint.set",
+			"routes.set_enabled", "endpoint.set",
 			"cert.pin", "fritzbox.add", "hub.apply",
 		},
 		Instance: info.Instance{

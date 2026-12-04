@@ -121,15 +121,6 @@ var catalogs = map[string][]Action{
 			},
 		},
 		{
-			Name:        "settings.set_topology",
-			Group:       "Settings",
-			Label:       "Set topology",
-			Description: "Switch the daemon between hub-and-spoke and mesh.",
-			Fields: []Field{
-				{Name: "topology", Label: "Topology", Type: "select", Required: true, Options: []string{"hub-and-spoke", "mesh"}},
-			},
-		},
-		{
 			Name:        "endpoint.set",
 			Group:       "Settings",
 			Label:       "Set endpoint",

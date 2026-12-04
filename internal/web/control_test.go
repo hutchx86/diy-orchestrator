@@ -355,12 +355,12 @@ func TestSiteDeleteAction(t *testing.T) {
 	}
 }
 
-func TestProjectSettingsCards(t *testing.T) {
+func TestProjectActionCards(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
 	p, _ := project(t, st, "hub", "diy-sdwan")
 	d := infoFrom(reportBody("diy-sdwan", now))
-	d.Capabilities = []string{"site.create", "settings.set_topology", "endpoint.set"}
+	d.Capabilities = []string{"site.create"}
 	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
 		t.Fatal(err)
 	}
@@ -369,10 +369,11 @@ func TestProjectSettingsCards(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"Add site", "Deployment settings", "Set topology", ">Change</a>"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("page is missing %q", want)
-		}
+	if !strings.Contains(body, "Add site") {
+		t.Error("page is missing the Add site action")
+	}
+	if strings.Contains(body, "Set topology") {
+		t.Error("page still offers the removed Set topology action")
 	}
 }
 
