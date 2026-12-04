@@ -28,7 +28,10 @@ type Action struct {
 	Group       string
 	Description string
 	Destructive bool
-	Fields      []Field
+	// Interruptive actions cause a short loss of service but do not delete
+	// data or configuration.
+	Interruptive bool
+	Fields       []Field
 	// SecretResults names result keys that are shown once and then redacted:
 	// generated configs carry a private key.
 	SecretResults []string
@@ -206,11 +209,11 @@ var catalogs = map[string][]Action{
 	},
 	"diy-key": {
 		{
-			Name:        "host.reboot",
-			Group:       "Host",
-			Label:       "Reboot host",
-			Description: "Reboot the host. The project goes stale until it reports again.",
-			Destructive: true,
+			Name:         "host.reboot",
+			Group:        "Host",
+			Label:        "Reboot host",
+			Description:  "Reboot the host. The project goes stale until it reports again.",
+			Interruptive: true,
 		},
 		{
 			Name:        "settings.set_interval",

@@ -125,7 +125,7 @@
           {{range .Actions}}
           <div class="manage-action">
             <div class="manage-copy">
-              <h4>{{.Label}}{{if .Destructive}} <span class="pill bad">destructive</span>{{end}}{{if .Blocked}} <span class="pill warn">blocked</span>{{end}}</h4>
+              <h4>{{.Label}}{{if .Destructive}} <span class="pill bad">destructive</span>{{else if .Interruptive}} <span class="pill warn">interruptive</span>{{end}}{{if .Blocked}} <span class="pill warn">blocked</span>{{end}}</h4>
               <p>{{.Description}}</p>
             </div>
             <form method="post" action="/deployments/{{$.Project.ID}}/commands" class="manage-form">
@@ -152,10 +152,10 @@
                 {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
               </div>
               {{end}}
-              {{if .Destructive}}
-              <label class="check manage-confirm"><input type="checkbox" name="confirm" value="yes" required> Confirm this destructive action</label>
+              {{if or .Destructive .Interruptive}}
+              <label class="check manage-confirm"><input type="checkbox" name="confirm" value="yes" required> {{if .Destructive}}Confirm this destructive action{{else}}Confirm this interruptive action{{end}}</label>
               {{end}}
-              <button class="btn small {{if .Destructive}}danger{{else}}primary{{end}}" type="submit"{{if .Blocked}} disabled{{end}}>{{if .SubmitLabel}}{{.SubmitLabel}}{{else}}Run{{end}}</button>
+              <button class="btn small {{if .Destructive}}danger{{else if .Interruptive}}warn{{else}}primary{{end}}" type="submit"{{if .Blocked}} disabled{{end}}>{{if .SubmitLabel}}{{.SubmitLabel}}{{else}}Run{{end}}</button>
             </form>
           </div>
           {{end}}

@@ -13,7 +13,7 @@
       </div>
 
       {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
-      {{if .Action.Destructive}}<div class="alert warn"><strong>Destructive action.</strong> This changes the device. The command is queued, then the agent executes it on its next poll.</div>{{end}}
+      {{if .Action.Destructive}}<div class="alert warn"><strong>Destructive action.</strong> This changes the device. The command is queued, then the agent executes it on its next poll.</div>{{else if .Action.Interruptive}}<div class="alert warn"><strong>Interruptive action.</strong> Service is interrupted while this runs. The command is queued, then the agent executes it on its next poll.</div>{{end}}
       {{if .Action.Blocked}}<div class="alert warn">{{.Action.Blocked}}</div>{{end}}
 
       <section class="panel narrow">
@@ -45,7 +45,7 @@
             {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
           </div>
           {{end}}
-          {{if .Action.Destructive}}
+          {{if or .Action.Destructive .Action.Interruptive}}
           <div class="field check-field">
             <label class="check"><input type="checkbox" name="confirm" value="yes" required> I understand this changes the device.</label>
           </div>

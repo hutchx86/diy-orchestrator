@@ -65,8 +65,12 @@ func TestCatalogCoversKinds(t *testing.T) {
 			t.Errorf("%s has no actions", kind)
 		}
 	}
-	if _, ok := Find("diy-key", "host.reboot"); !ok {
+	reboot, ok := Find("diy-key", "host.reboot")
+	if !ok {
 		t.Fatal("diy-key reboot action missing")
+	}
+	if !reboot.Interruptive || reboot.Destructive {
+		t.Fatalf("host.reboot = %+v, want interruptive but not destructive", reboot)
 	}
 }
 

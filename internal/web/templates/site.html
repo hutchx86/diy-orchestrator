@@ -186,12 +186,12 @@
         {{range .Actions}}
         <article class="action-card">
           <div class="action-top">
-            <span class="action-dot {{if .Destructive}}bad{{end}}"></span>
-            {{if .Destructive}}<span class="pill bad">destructive</span>{{end}}
+            <span class="action-dot {{if .Destructive}}bad{{else if .Interruptive}}warn{{end}}"></span>
+            {{if .Destructive}}<span class="pill bad">destructive</span>{{else if .Interruptive}}<span class="pill warn">interruptive</span>{{end}}
           </div>
           <h3>{{.Label}}</h3>
           <p>{{.Description}}</p>
-          <a class="btn small {{if .Destructive}}danger{{end}}" href="/deployments/{{$.Project.ID}}/actions/{{.Name}}?site_id={{$.Site.ID}}" data-nav>{{.Verb}}</a>
+          <a class="btn small {{if .Destructive}}danger{{else if .Interruptive}}warn{{end}}" href="/deployments/{{$.Project.ID}}/actions/{{.Name}}?site_id={{$.Site.ID}}" data-nav>{{.Verb}}</a>
         </article>
         {{end}}
       </div>

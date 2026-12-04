@@ -90,7 +90,7 @@ func (m *Manager) Submit(projectID, kind, action string, raw map[string]any, con
 	if !ok {
 		return Command{}, fmt.Errorf("%w: %q", ErrInvalidAction, action)
 	}
-	if a.Destructive && !confirm {
+	if (a.Destructive || a.Interruptive) && !confirm {
 		return Command{}, ErrConfirmation
 	}
 	params, err := Normalize(a, raw)
@@ -133,7 +133,8 @@ func (m *Manager) Submit(projectID, kind, action string, raw map[string]any, con
 	m.byProject[projectID] = append(m.byProject[projectID], id)
 	m.log("command_created", map[string]any{
 		"project_id": projectID, "command_id": id, "action": action,
-		"destructive": a.Destructive, "requested_by": requestedBy,
+		"destructive": a.Destructive, "interruptive": a.Interruptive,
+		"requested_by": requestedBy,
 	})
 	return adminCopy(cmd), nil
 }

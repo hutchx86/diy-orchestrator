@@ -188,16 +188,17 @@ type actionPage struct {
 }
 
 type actionView struct {
-	Name        string
-	Label       string
-	Description string
-	Verb        string
-	Destructive bool
-	Blocked     string
-	SubmitLabel string
-	SiteID      string
-	SiteName    string
-	Fields      []fieldView
+	Name         string
+	Label        string
+	Description  string
+	Verb         string
+	Destructive  bool
+	Interruptive bool
+	Blocked      string
+	SubmitLabel  string
+	SiteID       string
+	SiteName     string
+	Fields       []fieldView
 }
 
 type fieldView struct {
@@ -297,13 +298,14 @@ func (s *Server) actionPageData(w http.ResponseWriter, r *http.Request, project 
 
 func (s *Server) buildActionView(project store.ProjectView, action control.Action) actionView {
 	av := actionView{
-		Name:        action.Name,
-		Label:       action.Label,
-		Description: action.Description,
-		Verb:        actionVerb(action.Name),
-		Destructive: action.Destructive,
-		SubmitLabel: submitLabel(action.Name),
-		Fields:      s.fieldsFor(project, action.Fields),
+		Name:         action.Name,
+		Label:        action.Label,
+		Description:  action.Description,
+		Verb:         actionVerb(action.Name),
+		Destructive:  action.Destructive,
+		Interruptive: action.Interruptive,
+		SubmitLabel:  submitLabel(action.Name),
+		Fields:       s.fieldsFor(project, action.Fields),
 	}
 	if action.Name == "instance.rename" {
 		if n := cameraCount(project); n > 0 {

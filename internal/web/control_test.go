@@ -214,6 +214,25 @@ func TestProjectPageRenameBlockedByCamera(t *testing.T) {
 	}
 }
 
+func TestRebootIsInterruptiveNotDestructive(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	recordCaps(t, st, p, "diy-key", now, "host.reboot")
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "interruptive") || !strings.Contains(body, "Confirm this interruptive action") {
+		t.Error("deployment page does not mark reboot as interruptive")
+	}
+	if strings.Contains(body, "destructive") {
+		t.Error("deployment page still marks reboot as destructive")
+	}
+}
+
 func TestActionPage(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
