@@ -7,6 +7,7 @@ set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${DIY_ORCH_BIN:-$ROOT/build/diyorchestrator-live}"
+RELAY_BIN="${DIY_ORCH_RELAY_BIN:-$ROOT/build/diyorchestrator-relay}"
 STATE="${DIY_ORCH_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/diy-orchestrator/live}"
 LISTEN="${DIY_ORCH_LISTEN:-127.0.0.1:8097}"
 RELAY="${DIY_ORCH_RELAY:-0.0.0.0:8099}"
@@ -33,9 +34,10 @@ while true; do
     sleep 5
     continue
   fi
-  if ! command -v socat >/dev/null 2>&1; then
-    echo "supervisor: socat is not installed" >>"$LOG"
-    exit 1
+  if [ ! -x "$RELAY_BIN" ]; then
+    echo "supervisor: missing executable $RELAY_BIN" >>"$LOG"
+    sleep 5
+    continue
   fi
 
   auth_args=()
@@ -46,10 +48,7 @@ while true; do
     -public-url "$PUBLIC_URL" >>"$LOG" 2>&1 &
   app=$!
 
-  relay_host="${RELAY%:*}"
-  relay_port="${RELAY##*:}"
-  socat "TCP-LISTEN:${relay_port},bind=${relay_host},fork,reuseaddr" \
-    "TCP:${LISTEN}" >>"$LOG" 2>&1 &
+  "$RELAY_BIN" -listen "$RELAY" -target "$LISTEN" >>"$LOG" 2>&1 &
   relay=$!
 
   wait -n "$app" "$relay"
