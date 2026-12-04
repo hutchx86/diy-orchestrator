@@ -77,6 +77,19 @@ func TestDiySdwanFritzIsNotOffered(t *testing.T) {
 	}
 }
 
+func TestReportIntervalAction(t *testing.T) {
+	for _, kind := range []string{"diy-port", "diy-key"} {
+		action, ok := Find(kind, "settings.set_interval")
+		if !ok {
+			t.Errorf("%s has no settings.set_interval", kind)
+			continue
+		}
+		if len(action.Fields) != 1 || action.Fields[0].Name != "seconds" || action.Fields[0].Type != "number" {
+			t.Errorf("%s fields = %+v", kind, action.Fields)
+		}
+	}
+}
+
 func TestSiteUpdateOmitsRoleAndKind(t *testing.T) {
 	a, ok := Find("diy-sdwan", "site.update")
 	if !ok {

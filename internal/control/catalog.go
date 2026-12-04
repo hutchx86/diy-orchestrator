@@ -202,6 +202,16 @@ var catalogs = map[string][]Action{
 			Label:       "List instances",
 			Description: "Return the instance registry from this host.",
 		},
+		{
+			Name:        "settings.set_interval",
+			Group:       "Settings",
+			Label:       "Set report interval",
+			Description: "Change how often this deployment posts a report to the orchestrator.",
+			Fields: []Field{{
+				Name: "seconds", Label: "Interval (seconds)", Type: "number", Required: true,
+				Help: "1 to 86400. The reporter applies it on its next cycle.",
+			}},
+		},
 	},
 	"diy-key": {
 		{
@@ -210,6 +220,16 @@ var catalogs = map[string][]Action{
 			Label:       "Reboot host",
 			Description: "Reboot the host. The project goes stale until it reports again.",
 			Destructive: true,
+		},
+		{
+			Name:        "settings.set_interval",
+			Group:       "Settings",
+			Label:       "Set report interval",
+			Description: "Change how often this deployment posts a report to the orchestrator.",
+			Fields: []Field{{
+				Name: "seconds", Label: "Interval (seconds)", Type: "number", Required: true,
+				Help: "1 to 86400. The reporter applies it on its next cycle.",
+			}},
 		},
 	},
 }
