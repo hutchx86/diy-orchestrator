@@ -17,7 +17,7 @@
     <a class="{{if eq .Active "deployments"}}on{{end}}" href="/deployments"><span class="dot"></span>Deployments<span class="count">{{.DevicesCount}}</span></a>
     <a href="#"><span class="dot"></span>Alerts<span class="count bad">{{.AlertCount}}</span></a>
     <a href="#"><span class="dot"></span>Activity</a>
-    <a href="#"><span class="dot"></span>Settings</a>
+    <a class="{{if eq .Active "settings"}}on{{end}}" href="/settings"><span class="dot"></span>Settings</a>
   </nav>
   <div class="side-foot">
     {{if .SessionEmail}}Signed in as <b>{{.SessionEmail}}</b><br>{{end}}

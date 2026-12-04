@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/demo"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
@@ -49,6 +50,7 @@ func run() error {
 		behindTLSProxy  = flag.Bool("behind-tls-proxy", false, "TLS is terminated by a trusted reverse proxy")
 		allowPlaintext  = flag.Bool("allow-plaintext", false, "allow plaintext HTTP on a non-loopback address")
 		devNoAuth       = flag.Bool("dev-insecure-no-auth", false, "disable admin authentication, loopback only")
+		resetLocal      = flag.Bool("reset-local-password", false, "clear the local admin password and show first-run setup")
 		mockMode        = flag.Bool("mock", false, "seed synthetic projects in a temporary state directory")
 		oidcIssuer      = flag.String("oidc-issuer", "", "Authentik issuer URL")
 		oidcClientID    = flag.String("oidc-client-id", "", "Authentik client ID")
@@ -68,6 +70,15 @@ func run() error {
 	}
 	if *oidcRedirect == "" {
 		*oidcRedirect = os.Getenv("DIY_ORCHESTRATOR_OIDC_REDIRECT_URL")
+	}
+	if *oidcSecret == "" {
+		*oidcSecret = os.Getenv("DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET")
+	}
+	if !*resetLocal {
+		switch strings.ToLower(strings.TrimSpace(os.Getenv("DIY_ORCHESTRATOR_RESET_LOCAL_PASSWORD"))) {
+		case "1", "true", "yes", "on":
+			*resetLocal = true
+		}
 	}
 
 	stateDir := *stateDirFlag
@@ -112,27 +123,48 @@ func run() error {
 	}
 
 	cookieSecure := *tlsCert != "" || *behindTLSProxy
+	sessionKey, err := loadOrCreateSecret(filepath.Join(stateDir, "session.key"), "DIY_ORCHESTRATOR_SESSION_KEY")
+	if err != nil {
+		return err
+	}
+	auth, err := authn.New(filepath.Join(stateDir, "auth.json"), sessionKey, cookieSecure)
+	if err != nil {
+		return err
+	}
+	if *resetLocal {
+		if err := auth.ClearLocalPassword(); err != nil {
+			return fmt.Errorf("reset local password: %w", err)
+		}
+		log.Printf("diy-orchestrator: local admin password cleared; complete setup at /auth/setup")
+	}
+	if auth.NeedsSetup() {
+		log.Printf("diy-orchestrator: no local administrator yet; complete setup at /auth/setup")
+	}
+
+	// Explicit flags/environment win over the auth file, so automated
+	// provisioning stays authoritative. Otherwise use the saved settings.
+	fileOIDC := auth.OIDCConfig()
+	if *oidcIssuer == "" && *oidcClientID == "" && *oidcRedirect == "" && *oidcSecret == "" && fileOIDC != nil {
+		*oidcIssuer = fileOIDC.IssuerURL
+		*oidcClientID = fileOIDC.ClientID
+		*oidcRedirect = fileOIDC.RedirectURL
+		*oidcSecret = fileOIDC.ClientSecret
+	} else if *oidcIssuer != "" || *oidcClientID != "" || *oidcRedirect != "" || *oidcSecret != "" {
+		auth.SetOIDCManaged(true)
+	}
 
 	var provider *oidcauth.Authenticator
 	if *oidcIssuer != "" {
-		secret := *oidcSecret
-		if secret == "" {
-			secret = os.Getenv("DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET")
-		}
-		if secret == "" {
+		if *oidcSecret == "" {
 			return errors.New("OIDC client secret is missing; set -oidc-client-secret or DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET")
 		}
 		if *oidcClientID == "" || *oidcRedirect == "" {
 			return errors.New("OIDC requires -oidc-client-id and -oidc-redirect-url")
 		}
-		sessionKey, err := loadOrCreateSecret(filepath.Join(stateDir, "session.key"), "DIY_ORCHESTRATOR_SESSION_KEY")
-		if err != nil {
-			return err
-		}
 		provider, err = oidcauth.New(context.Background(), oidcauth.Config{
 			IssuerURL:    *oidcIssuer,
 			ClientID:     *oidcClientID,
-			ClientSecret: secret,
+			ClientSecret: *oidcSecret,
 			RedirectURL:  *oidcRedirect,
 			SessionKey:   sessionKey,
 			CookieSecure: cookieSecure,
@@ -148,6 +180,7 @@ func run() error {
 		PublicURL:        *publicURL,
 		StaleAfter:       *staleAfter,
 		ReportsPerMinute: *reportRate,
+		Auth:             auth,
 		OIDC:             provider,
 		DevNoAuth:        *devNoAuth,
 		CookieSecure:     cookieSecure,
@@ -176,7 +209,13 @@ func run() error {
 		_ = httpSrv.Shutdown(shutdown)
 	}()
 
-	authMode := "oidc"
+	authMode := "local"
+	if provider != nil {
+		authMode = "local+oidc"
+	}
+	if auth.NeedsSetup() {
+		authMode = "setup-required"
+	}
 	if *devNoAuth {
 		authMode = "dev-no-auth"
 	}
@@ -216,12 +255,6 @@ func validatePosture(listen string, devNoAuth bool, oidcIssuer, tlsCert, tlsKey 
 		if publicURL == "" {
 			return errors.New("non-loopback listen requires -public-url so issued endpoints are correct")
 		}
-		if oidcIssuer == "" && !devNoAuth {
-			return errors.New("non-loopback listen requires OIDC, not dev auth")
-		}
-	}
-	if oidcIssuer == "" && !devNoAuth {
-		return errors.New("admin UI needs OIDC or explicit -dev-insecure-no-auth (loopback only)")
 	}
 	return nil
 }

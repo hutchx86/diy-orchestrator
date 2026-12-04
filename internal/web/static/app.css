@@ -59,6 +59,16 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 
+.auth-body { background: var(--bg); }
+.auth-shell { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.auth-card { width: min(430px, 100%); padding: 26px; }
+.auth-card h1 { margin: 18px 0 16px; font-size: 22px; }
+.auth-brand { padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+.auth-card label { display: flex; flex-direction: column; gap: 5px; margin: 12px 0; font-size: 11px; color: var(--muted); font-weight: 600; }
+.auth-card input { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; color: var(--ink); font: inherit; font-size: 13px; }
+.auth-card .btn { width: 100%; margin-top: 8px; }
+.auth-separator { text-align: center; color: var(--muted); font-size: 11px; margin: 16px 0 10px; }
+
 body {
   margin: 0;
   background: var(--bg);

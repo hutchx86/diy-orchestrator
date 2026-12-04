@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
@@ -35,6 +36,7 @@ type Config struct {
 	PublicURL        string
 	StaleAfter       time.Duration
 	ReportsPerMinute int
+	Auth             *authn.Manager
 	OIDC             *oidcauth.Authenticator
 	DevNoAuth        bool
 	CookieSecure     bool
@@ -99,6 +101,9 @@ func New(cfg Config) (*Server, error) {
 		protectCache: make(map[string]protectCacheEntry),
 		protectBusy:  make(map[string]bool),
 	}
+	if cfg.Auth != nil {
+		cfg.Auth.SetOIDCActive(cfg.OIDC != nil)
+	}
 	srv.warmProtect()
 	return srv, nil
 }
@@ -113,10 +118,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/commands", s.handleCommandNext)
 	mux.HandleFunc("POST /api/v1/commands/{id}/result", s.handleCommandResult)
 
+	if s.cfg.Auth != nil {
+		s.cfg.Auth.Register(mux)
+	}
 	if s.cfg.OIDC != nil {
-		mux.HandleFunc("GET /auth/login", s.cfg.OIDC.LoginHandler)
+		mux.HandleFunc("GET /auth/oidc", s.cfg.OIDC.LoginHandler)
 		mux.HandleFunc("GET /auth/callback", s.cfg.OIDC.CallbackHandler)
-		mux.HandleFunc("GET /auth/logout", s.cfg.OIDC.LogoutHandler)
+		if s.cfg.Auth == nil {
+			mux.HandleFunc("GET /auth/login", s.cfg.OIDC.LoginHandler)
+			mux.HandleFunc("GET /auth/logout", s.cfg.OIDC.LogoutHandler)
+		}
 	}
 
 	mux.Handle("GET /static/", http.StripPrefix("/static/", s.static))
@@ -146,6 +157,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects", redirectToDeployments)
 	mux.HandleFunc("GET /projects/{rest...}", redirectToDeployments)
 
+	mux.Handle("GET /settings", s.admin(http.HandlerFunc(s.handleSettings)))
+	mux.Handle("POST /settings/security/password", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityPassword))))
+	mux.Handle("POST /settings/security/oidc", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityOIDC))))
+	mux.Handle("POST /settings/security/local", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityLocalLogin))))
+
 	mux.Handle("GET /csrf", s.admin(http.HandlerFunc(s.handleCSRF)))
 
 	mux.Handle("GET /api/v1/fleet", s.adminAPI(http.HandlerFunc(s.handleFleetJSON)))
@@ -164,6 +180,9 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) admin(h http.Handler) http.Handler {
+	if s.cfg.Auth != nil {
+		return s.cfg.Auth.Middleware(h)
+	}
 	if s.cfg.OIDC != nil {
 		return s.cfg.OIDC.Middleware(h)
 	}
@@ -176,6 +195,9 @@ func (s *Server) admin(h http.Handler) http.Handler {
 }
 
 func (s *Server) adminAPI(h http.Handler) http.Handler {
+	if s.cfg.Auth != nil {
+		return s.cfg.Auth.APIMiddleware(h)
+	}
 	if s.cfg.OIDC != nil {
 		return s.cfg.OIDC.APIMiddleware(h)
 	}
@@ -292,9 +314,10 @@ func (s *Server) newBase(w http.ResponseWriter, r *http.Request, title, subtitle
 		Now:      s.now(),
 		DevMode:  s.cfg.DevNoAuth,
 	}
-	if s.cfg.OIDC != nil {
-		if sess, ok := oidcauth.SessionFromContext(r.Context()); ok {
-			b.SessionEmail = sess.Email
+	if sess, ok := oidcauth.SessionFromContext(r.Context()); ok {
+		b.SessionEmail = sess.Email
+		if b.SessionEmail == "" {
+			b.SessionEmail = sess.Subject
 		}
 	}
 	return b

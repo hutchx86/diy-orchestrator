@@ -193,6 +193,12 @@ func (a *Authenticator) reject(w http.ResponseWriter, r *http.Request, api bool)
 	http.Redirect(w, r, "/auth/login", http.StatusFound)
 }
 
+// WithSession attaches an authenticated session for downstream handlers.
+// Local auth uses this so the shared CSRF and account view see the session.
+func WithSession(ctx context.Context, s websession.Session) context.Context {
+	return context.WithValue(ctx, sessionContextKey{}, s)
+}
+
 // SessionFromContext returns the authenticated session.
 func SessionFromContext(ctx context.Context) (websession.Session, bool) {
 	s, ok := ctx.Value(sessionContextKey{}).(websession.Session)

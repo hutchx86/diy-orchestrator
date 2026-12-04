@@ -38,7 +38,11 @@ while true; do
     exit 1
   fi
 
-  "$BIN" -dev-insecure-no-auth -listen "$LISTEN" -state-dir "$STATE" \
+  auth_args=()
+  if [ "${DIY_ORCH_DEV_NO_AUTH:-0}" = "1" ]; then
+    auth_args=(-dev-insecure-no-auth)
+  fi
+  "$BIN" "${auth_args[@]}" -listen "$LISTEN" -state-dir "$STATE" \
     -public-url "$PUBLIC_URL" >>"$LOG" 2>&1 &
   app=$!
 

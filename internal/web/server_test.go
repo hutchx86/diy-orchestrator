@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
+	"github.com/hutchx86/diy-orchestrator/internal/websession"
 )
 
 func testServer(t *testing.T, perMinute int, now time.Time) (*Server, *store.Store) {
@@ -59,6 +61,63 @@ func reportBody(kind string, at time.Time) []byte {
 	}
 	b, _ := json.Marshal(d)
 	return b
+}
+
+func TestFirstRunRedirectsToSetup(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	key := bytes.Repeat([]byte{7}, 32)
+	auth, err := authn.New(t.TempDir()+"/auth.json", key, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.Auth = auth
+	srv.cfg.DevNoAuth = false
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if rr.Code != http.StatusFound || rr.Header().Get("Location") != "/auth/setup" {
+		t.Fatalf("first-run page = %d Location=%q", rr.Code, rr.Header().Get("Location"))
+	}
+	rr = serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/api/v1/fleet", nil))
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("first-run API = %d, want 401", rr.Code)
+	}
+	rr = serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/auth/setup", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("setup page = %d", rr.Code)
+	}
+}
+
+func TestSettingsRendersSecurityForms(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	key := bytes.Repeat([]byte{8}, 32)
+	auth, err := authn.New(t.TempDir()+"/auth.json", key, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.SetPassword("admin", "a-long-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.Auth = auth
+	srv.cfg.DevNoAuth = false
+	session, err := websession.Sign(key, websession.Session{
+		Subject: "admin", Expiry: now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+	req.AddCookie(&http.Cookie{Name: "diyo_session", Value: session})
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("settings = %d: %s", rr.Code, rr.Body.String())
+	}
+	for _, want := range []string{"Administrator access", "Change password", "Single sign-on", "Local login"} {
+		if !strings.Contains(rr.Body.String(), want) {
+			t.Errorf("settings page missing %q", want)
+		}
+	}
 }
 
 func serve(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
