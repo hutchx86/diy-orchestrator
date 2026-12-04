@@ -44,6 +44,7 @@ type hostPage struct {
 	Host        hostView
 	Deployments []store.ProjectView
 	Commands    []commandView
+	Usage       []usageView
 	CanUpdate   bool
 	CanDeploy   bool
 	CanUndeploy bool
@@ -215,6 +216,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		Host:        hostViewFor(p, s.now(), len(deployments)),
 		Deployments: deployments,
 		Commands:    s.commandViews(p.ID, 10),
+		Usage:       s.buildUsage(p),
 		CanUpdate:   hasCapability(p, "host.update"),
 		CanDeploy:   hasCapability(p, "host.deploy"),
 		CanUndeploy: hasCapability(p, "host.undeploy"),

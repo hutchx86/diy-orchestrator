@@ -31,17 +31,29 @@
             <a class="btn ghost" href="/hosts" data-nav>Back to hosts</a>
           </div>
         </div>
-        <div class="inference-grid">
-          <div class="inference-metric"><span>CPU</span><b>{{if .Host.CPU}}{{.Host.CPU}}{{else}}—{{end}}</b></div>
-          <div class="inference-metric"><span>Memory</span><b>{{if .Host.Memory}}{{.Host.Memory}}{{else}}—{{end}}</b></div>
-          <div class="inference-metric"><span>Disk</span><b>{{if .Host.Disk}}{{.Host.Disk}}{{else}}—{{end}}</b></div>
-          <div class="inference-metric"><span>Temperature</span><b>{{if .Host.Temperature}}{{.Host.Temperature}}{{else}}—{{end}}</b></div>
+        <div class="usage-grid">
+          {{range .Usage}}
+          <div class="usage {{.Class}}">
+            <div class="usage-head"><span>{{.Label}}</span><b>{{.Current}}</b></div>
+            {{if .Available}}
+            <svg class="usage-spark" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true">
+              {{range .Gaps}}<rect class="spark-gap" x="{{.X}}" y="0" width="{{.Width}}" height="42"/>{{end}}
+              <path class="spark-area" d="{{.Area}}"/>
+              <path class="spark-line" d="{{.Line}}"/>
+            </svg>
+            {{if .GapLabel}}<div class="spark-gap-label">gap {{.GapLabel}}</div>{{end}}
+            {{else}}
+            <div class="usage-empty">no history yet</div>
+            {{end}}
+          </div>
+          {{end}}
         </div>
         <div class="meta-row">
           <span>OS <b>{{if .Host.OS}}{{.Host.OS}}{{else}}—{{end}}</b></span>
           <span>Kernel <b>{{if .Host.Kernel}}{{.Host.Kernel}}{{else}}—{{end}}</b></span>
           <span>Arch <b>{{if .Host.Arch}}{{.Host.Arch}}{{else}}—{{end}}</b></span>
           <span>Agent <b>{{if .Host.Agent}}{{.Host.Agent}}{{else}}—{{end}}</b></span>
+          <span>Temperature <b>{{if .Host.Temperature}}{{.Host.Temperature}}{{else}}—{{end}}</b></span>
           <span>Last report <b>{{.Host.LastReport}}</b></span>
         </div>
       </div>

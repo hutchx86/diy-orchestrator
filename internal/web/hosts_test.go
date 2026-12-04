@@ -51,12 +51,16 @@ func TestHostUpdateButtonQueuesCommand(t *testing.T) {
 		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
 		Instance:     info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
 		Capabilities: []string{"host.update"},
+		Metrics:      []info.Metric{{Key: "cpu.percent", Label: "CPU", Unit: "percent", Value: 12.0}},
 	}, now); err != nil {
 		t.Fatal(err)
 	}
 	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/hosts/"+p.ID, nil))
 	if !strings.Contains(page.Body.String(), "Update host agent") {
 		t.Fatal("host page has no update button")
+	}
+	if !strings.Contains(page.Body.String(), "usage-spark") {
+		t.Fatal("host page has no usage history")
 	}
 	csrf, cookie := csrfPair(t, srv.Handler())
 	req := httptest.NewRequest(http.MethodPost, "/hosts/"+p.ID+"/update", nil)
