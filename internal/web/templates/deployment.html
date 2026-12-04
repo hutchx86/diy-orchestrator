@@ -122,8 +122,6 @@
       {{if .Groups}}
       <section class="panel management">
         {{range .Groups}}
-        <div class="manage-group">
-          <div class="manage-head"><h3>{{.Name}}</h3><span>{{.Summary}}</span></div>
           {{range .Actions}}
           <div class="manage-action">
             <div class="manage-copy">
@@ -161,7 +159,6 @@
             </form>
           </div>
           {{end}}
-        </div>
         {{end}}
       </section>
       {{else if not .SiteFirst}}

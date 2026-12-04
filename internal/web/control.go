@@ -362,6 +362,16 @@ func submitLabel(action string) string {
 		return "Reboot host"
 	case "hub.apply":
 		return "Apply hub config"
+	case "settings.set_interval":
+		return "Set interval"
+	case "endpoint.set":
+		return "Save endpoint"
+	case "cert.pin":
+		return "Pin certificate"
+	case "site.sync":
+		return "Sync now"
+	case "site.config":
+		return "Get config"
 	}
 	return "Queue action"
 }

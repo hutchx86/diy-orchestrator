@@ -389,10 +389,6 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .site-foot { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 8px; font-size: 10.5px; color: var(--muted); }
 .site-foot .link { color: var(--accent); font-weight: 600; }
 .management { padding: 4px 18px 14px; }
-.manage-group + .manage-group { border-top: 1px solid var(--line); margin-top: 8px; }
-.manage-head { padding: 14px 0 4px; }
-.manage-head h3 { font-size: 13px; margin: 0 0 2px; }
-.manage-head span { color: var(--muted); font-size: 11px; }
 .manage-action { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 1fr); gap: 18px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line-2); }
 .manage-copy h4 { margin: 0; font-size: 12.5px; }
 .manage-copy p { margin: 2px 0 0; color: var(--muted); font-size: 11px; }
