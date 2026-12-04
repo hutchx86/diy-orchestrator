@@ -656,16 +656,16 @@ func TestProtectSettingsForm(t *testing.T) {
 		return serve(h, req)
 	}
 
-	rr := post(url.Values{"csrf": {csrf}, "api_key": {"test-key"}, "insecure": {"1"}})
+	rr := post(url.Values{"csrf": {csrf}, "console_host": {"192.0.2.10"}, "api_key": {"test-key"}, "insecure": {"1"}})
 	if rr.Code != http.StatusSeeOther {
 		t.Fatalf("save status = %d", rr.Code)
 	}
 	settings, ok, err := st.Protect(p.ID)
-	if err != nil || !ok || settings.APIKey != "test-key" || !settings.Insecure {
+	if err != nil || !ok || settings.APIKey != "test-key" || !settings.Insecure || settings.Host != "192.0.2.10" {
 		t.Fatalf("settings = %+v, %v, %v", settings, ok, err)
 	}
 
-	rr = post(url.Values{"csrf": {csrf}, "insecure": {"1"}})
+	rr = post(url.Values{"csrf": {csrf}, "console_host": {"192.0.2.10"}, "insecure": {"1"}})
 	if rr.Code != http.StatusSeeOther {
 		t.Fatalf("blank-key status = %d", rr.Code)
 	}

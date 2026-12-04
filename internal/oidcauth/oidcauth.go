@@ -29,13 +29,15 @@ import (
 
 // Config configures one Authentik application.
 type Config struct {
-	IssuerURL    string
-	ClientID     string
-	ClientSecret string
-	RedirectURL  string
-	SessionKey   []byte
-	CookieName   string
-	CookieSecure bool
+	IssuerURL      string
+	ClientID       string
+	ClientSecret   string
+	RedirectURL    string
+	SessionKey     []byte
+	CookieName     string
+	CookieSecure   bool
+	AllowedEmails  []string
+	AllowedDomains []string
 }
 
 const stateCookieName = "diyo_oauth_state"
@@ -67,6 +69,8 @@ func New(ctx context.Context, cfg Config) (*Authenticator, error) {
 	if cfg.CookieName == "" {
 		cfg.CookieName = "diyo_session"
 	}
+	cfg.AllowedEmails = cleanList(cfg.AllowedEmails)
+	cfg.AllowedDomains = cleanList(cfg.AllowedDomains)
 	provider, err := oidc.NewProvider(ctx, cfg.IssuerURL)
 	if err != nil {
 		return nil, fmt.Errorf("oidcauth: discover %s: %w", cfg.IssuerURL, err)
@@ -166,6 +170,11 @@ func (a *Authenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) 
 		Email string `json:"email"`
 	}
 	_ = idToken.Claims(&claims)
+	if !a.emailAllowed(claims.Email) {
+		log.Printf("oidcauth: account %q is not allowed", claims.Email)
+		http.Error(w, "account is not allowed", http.StatusForbidden)
+		return
+	}
 
 	session := websession.Session{
 		Subject: idToken.Subject,
@@ -247,6 +256,42 @@ func WithSession(ctx context.Context, s websession.Session) context.Context {
 func SessionFromContext(ctx context.Context) (websession.Session, bool) {
 	s, ok := ctx.Value(sessionContextKey{}).(websession.Session)
 	return s, ok
+}
+
+func (a *Authenticator) emailAllowed(email string) bool {
+	if len(a.cfg.AllowedEmails) == 0 && len(a.cfg.AllowedDomains) == 0 {
+		return true
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return false
+	}
+	for _, allowed := range a.cfg.AllowedEmails {
+		if strings.EqualFold(email, allowed) {
+			return true
+		}
+	}
+	_, domain, ok := strings.Cut(email, "@")
+	if !ok {
+		return false
+	}
+	for _, allowed := range a.cfg.AllowedDomains {
+		if strings.EqualFold(domain, strings.TrimPrefix(strings.ToLower(allowed), "@")) {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanList(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func randomToken() (string, error) {

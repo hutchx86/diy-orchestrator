@@ -52,6 +52,40 @@ func TestPortProtectNames(t *testing.T) {
 	}
 }
 
+func TestProtectHostPinAndValidation(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "garage-port", "diy-port")
+	d := infoFrom(reportBody("diy-port", now))
+	d.States = []info.State{{Key: "console", Label: "Console", Value: "192.0.2.10", Severity: "ok"}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProtect(p.ID, store.ProtectSettings{APIKey: "key", Host: "192.0.2.20"}); err != nil {
+		t.Fatal(err)
+	}
+	var gotHost string
+	srv.cfg.ProtectCameraNames = func(host, key string, insecure bool) (map[string]string, error) {
+		gotHost = host
+		return nil, nil
+	}
+	p, _ = st.Get(p.ID)
+	srv.protectNames(p)
+	if gotHost != "192.0.2.20" {
+		t.Fatalf("fetch host = %q, want pinned host", gotHost)
+	}
+	for _, bad := range []string{"", "https://console", "169.254.169.254", "0.0.0.0", "[fe80::1]:443"} { // leak-allow: test addresses
+		if err := validateProtectHost(bad); err == nil {
+			t.Errorf("validateProtectHost(%q) accepted", bad)
+		}
+	}
+	for _, good := range []string{"192.0.2.10", "console.lan:443", "console.lan", "[::1]:443"} { // leak-allow: test hostnames
+		if err := validateProtectHost(good); err != nil {
+			t.Errorf("validateProtectHost(%q): %v", good, err)
+		}
+	}
+}
+
 func TestReportResponseCarriesCameraNames(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)

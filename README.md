@@ -103,20 +103,24 @@ report is written to an audit log without the key itself.
 - **Category cards for deployment settings**: the remaining actions are grouped
   as cards with a side submenu and a specific verb, not a generic Configure.
 - **Host usage strip**: CPU, RAM and disk current values plus a sparkline from
-  the last reports, derived from the report metrics.
+  the last reports, derived from the report metrics. The host page also shows
+  temperature and 1/5/15-minute load average when the agent reports them.
 - **Host-managed deployment**: a host agent can install a diy-port deployment
   from the host page. The orchestrator creates the project, assigns it to the
   host, issues a one-time token and queues `host.deploy`; the agent runs the
   existing installer and records the deployment for idempotent retries. The
   host page can queue `host.undeploy` to stop and remove a deployment the host
   installed; the inventory record remains until it is deleted. Host records can
-  be renamed, and deletion is blocked while deployments are assigned.
+  be renamed, and deletion is blocked while deployments are assigned. A failed
+  install can be retried with fresh keys, and manual/import deployments can be
+  reassigned between hosts.
 - **Protect camera names**: a diy-port deployment can take an optional Protect
   API key. The orchestrator reads camera names from the console's integration
   API, matches them to reported cameras by MAC, and caches them for five
   minutes. The map is also returned in the report response so the daemon can
-  show the names in its own web UI. Without a key the card falls back to a short
-  MAC label.
+  show the names in its own web UI. The console host is pinned with the key, so
+  a later report cannot redirect the key. Without a key the card falls back to a
+  short MAC label.
 - **JSON admin API**: create projects, list them, add, rotate and revoke keys.
 - **Typed control channel**: the agent polls for catalogued actions, executes
   one, and posts the result. No inbound connection, no shell strings.
@@ -282,6 +286,8 @@ The systemd unit is in `packaging/systemd/`. It reads
 | `-oidc-client-id` | empty | Authentik client ID |
 | `-oidc-client-secret` | empty | Authentik client secret, or the environment variable |
 | `-oidc-redirect-url` | empty | OIDC callback URL |
+| `-oidc-allowed-emails` | empty | Comma-separated OIDC email allowlist |
+| `-oidc-allowed-domains` | empty | Comma-separated OIDC email domain allowlist |
 | `-mock` | false | Seed synthetic projects in a temporary state directory |
 
 Environment variables:
@@ -293,6 +299,8 @@ Environment variables:
 | `DIY_ORCHESTRATOR_OIDC_CLIENT_ID` | Authentik client ID |
 | `DIY_ORCHESTRATOR_OIDC_REDIRECT_URL` | OIDC callback URL |
 | `DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET` | Authentik client secret |
+| `DIY_ORCHESTRATOR_OIDC_ALLOWED_EMAILS` | Comma-separated OIDC email allowlist |
+| `DIY_ORCHESTRATOR_OIDC_ALLOWED_DOMAINS` | Comma-separated OIDC email domain allowlist |
 | `DIY_ORCHESTRATOR_PEPPER` | HMAC pepper, 32+ bytes hex or base64. Losing it invalidates every key |
 | `DIY_ORCHESTRATOR_SESSION_KEY` | Session cookie signing key, 32+ bytes hex or base64 |
 

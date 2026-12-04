@@ -71,6 +71,28 @@ func TestLoginStateRejectsTamperingAndExpiry(t *testing.T) {
 	}
 }
 
+func TestEmailAllowlist(t *testing.T) {
+	open := &Authenticator{}
+	if !open.emailAllowed("") {
+		t.Fatal("empty allowlist rejected an account")
+	}
+	a := &Authenticator{cfg: Config{
+		AllowedEmails:  []string{"admin@example.com"},
+		AllowedDomains: []string{"@example.net"},
+	}}
+	for email, want := range map[string]bool{
+		"admin@example.com": true,
+		"ADMIN@EXAMPLE.COM": true,
+		"user@example.net":  true,
+		"user@example.org":  false,
+		"":                  false,
+	} {
+		if got := a.emailAllowed(email); got != want {
+			t.Errorf("emailAllowed(%q) = %v, want %v", email, got, want)
+		}
+	}
+}
+
 func TestNewValidatesBeforeDiscovery(t *testing.T) {
 	cases := []Config{
 		{},

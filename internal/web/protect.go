@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -52,7 +53,11 @@ func (s *Server) protectNames(project store.ProjectView) (map[string]string, pro
 	if !ok {
 		return nil, protectView{}
 	}
-	v := protectView{Configured: true, Insecure: settings.Insecure, Console: consoleHost(project)}
+	console := settings.Host
+	if console == "" {
+		console = consoleHost(project)
+	}
+	v := protectView{Configured: true, Insecure: settings.Insecure, Console: console}
 	if v.Console == "" {
 		v.Error = "This deployment has not reported a Protect console yet."
 		return nil, v
@@ -99,7 +104,10 @@ func (s *Server) reportCameraNames(project store.ProjectView) map[string]string 
 	if err != nil || !ok {
 		return nil
 	}
-	console := consoleHost(project)
+	console := settings.Host
+	if console == "" {
+		console = consoleHost(project)
+	}
 	if console == "" {
 		return nil
 	}
@@ -151,7 +159,11 @@ func (s *Server) warmProtect() {
 		if err != nil || !ok {
 			continue
 		}
-		if console := consoleHost(project); console != "" {
+		console := settings.Host
+		if console == "" {
+			console = consoleHost(project)
+		}
+		if console != "" {
 			s.refreshProtectAsync(project, settings, console)
 		}
 	}
@@ -180,6 +192,28 @@ func (s *Server) invalidateProtect(projectID string) {
 	defer s.protectMu.Unlock()
 	delete(s.protectCache, projectID)
 	delete(s.protectBusy, projectID)
+}
+
+func validateProtectHost(value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fmt.Errorf("Protect console host is required.")
+	}
+	if strings.Contains(value, "://") || strings.ContainsAny(value, "/?#@") {
+		return fmt.Errorf("Protect console must be a host or host:port, not a URL.")
+	}
+	host := value
+	if h, _, err := net.SplitHostPort(value); err == nil {
+		host = h
+	} else if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		host = strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+			return fmt.Errorf("Protect console address is not routable.")
+		}
+	}
+	return nil
 }
 
 func consoleHost(project store.ProjectView) string {
@@ -232,8 +266,20 @@ func (s *Server) handleProtectSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		key = existing.APIKey
 	}
+	host := strings.TrimSpace(r.PostFormValue("console_host"))
+	if host == "" {
+		host = existing.Host
+	}
+	if host == "" {
+		host = consoleHost(project)
+	}
+	if err := validateProtectHost(host); err != nil {
+		s.renderDeploymentError(w, r, err.Error())
+		return
+	}
 	settings := store.ProtectSettings{
 		APIKey:   key,
+		Host:     host,
 		Insecure: r.PostFormValue("insecure") != "",
 	}
 	if err := s.cfg.Store.SetProtect(project.ID, settings); err != nil {

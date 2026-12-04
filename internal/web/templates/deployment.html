@@ -287,7 +287,7 @@
       {{if .CameraFirst}}
       <div class="section-head"><h2>Protect integration</h2><span class="hint">Camera names from the Protect console</span></div>
       <section class="panel">
-        <p class="hint">Names are matched to the reported cameras by MAC. Create an API key in the Protect console under Settings, Control Plane, Integrations. The key is stored 0600 and is never shown again.</p>
+        <p class="hint">Names are matched to the reported cameras by MAC. Create an API key in the Protect console under Settings, Control Plane, Integrations. The key is stored 0600 and is never shown again. The console host is pinned when the key is saved, so a later report cannot redirect the key.</p>
         {{if .Protect.Error}}<div class="alert warn">{{.Protect.Error}}</div>{{end}}
         <div class="meta-row">
           <span>Console <b>{{if .Protect.Console}}{{.Protect.Console}}{{else}}not reported{{end}}</b></span>
@@ -295,6 +295,7 @@
         </div>
         <form method="post" action="/deployments/{{.Project.ID}}/protect" class="inline-form">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input name="console_host" maxlength="253" value="{{.Protect.Console}}" placeholder="console IP or host" autocomplete="off">
           <input type="password" name="api_key" maxlength="512" autocomplete="off" placeholder="{{if .Protect.Configured}}Leave blank to keep the current key{{else}}Protect API key{{end}}">
           <label class="check"><input type="checkbox" name="insecure" value="1"{{if .Protect.Insecure}} checked{{end}}> Allow self-signed certificate</label>
           <button class="btn small" type="submit">Save</button>

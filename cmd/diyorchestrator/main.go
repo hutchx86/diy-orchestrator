@@ -59,6 +59,8 @@ func run() error {
 		oidcClientID    = flag.String("oidc-client-id", "", "Authentik client ID")
 		oidcSecret      = flag.String("oidc-client-secret", "", "Authentik client secret (or DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET)")
 		oidcRedirect    = flag.String("oidc-redirect-url", "", "OIDC callback URL")
+		oidcEmails      = flag.String("oidc-allowed-emails", "", "comma-separated OIDC email allowlist")
+		oidcDomains     = flag.String("oidc-allowed-domains", "", "comma-separated OIDC email domain allowlist")
 	)
 	flag.Parse()
 
@@ -79,6 +81,12 @@ func run() error {
 	}
 	if *oidcSecret == "" {
 		*oidcSecret = os.Getenv("DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET")
+	}
+	if *oidcEmails == "" {
+		*oidcEmails = os.Getenv("DIY_ORCHESTRATOR_OIDC_ALLOWED_EMAILS")
+	}
+	if *oidcDomains == "" {
+		*oidcDomains = os.Getenv("DIY_ORCHESTRATOR_OIDC_ALLOWED_DOMAINS")
 	}
 	if !*resetLocal {
 		switch strings.ToLower(strings.TrimSpace(os.Getenv("DIY_ORCHESTRATOR_RESET_LOCAL_PASSWORD"))) {
@@ -176,12 +184,14 @@ func run() error {
 			return errors.New("OIDC requires -oidc-client-id and -oidc-redirect-url")
 		}
 		provider, err = oidcauth.New(context.Background(), oidcauth.Config{
-			IssuerURL:    *oidcIssuer,
-			ClientID:     *oidcClientID,
-			ClientSecret: *oidcSecret,
-			RedirectURL:  *oidcRedirect,
-			SessionKey:   sessionKey,
-			CookieSecure: cookieSecure,
+			IssuerURL:      *oidcIssuer,
+			ClientID:       *oidcClientID,
+			ClientSecret:   *oidcSecret,
+			RedirectURL:    *oidcRedirect,
+			SessionKey:     sessionKey,
+			CookieSecure:   cookieSecure,
+			AllowedEmails:  splitList(*oidcEmails),
+			AllowedDomains: splitList(*oidcDomains),
 		})
 		if err != nil {
 			return err
@@ -291,6 +301,17 @@ func isLoopback(addr string) bool {
 // loadPepper refuses to generate a replacement pepper when the state already
 // contains projects. A new pepper would silently invalidate every issued key;
 // the operator must restore the original or reset the keys deliberately.
+func splitList(value string) []string {
+	parts := strings.Split(value, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
 func loadPepper(stateDir string) ([]byte, error) {
 	path := filepath.Join(stateDir, "pepper")
 	if strings.TrimSpace(os.Getenv(apikey.PepperEnv)) != "" {

@@ -161,7 +161,7 @@ Cancels a pending command. A delivered command is already in flight and returns
 | Action | Destructive | Parameters |
 | --- | --- | --- |
 | `host.update` | no, interruptive | none |
-| `host.deploy` | no, interruptive | `project_id`, `project_name`, `kind`, `token` (secret), `console`, `instance_name`, `parent_iface`, `accel` |
+| `host.deploy` | no, interruptive | `project_id`, `project_name`, `kind`, `token` (secret), `console`, `instance_name`, `parent_iface`, `accel`, `force` |
 | `host.undeploy` | no, interruptive | `project_id` |
 
 `host.update` downloads the orchestrator's current `diy-host` binary, verifies
@@ -174,6 +174,10 @@ command. The agent downloads the integration installer from the orchestrator,
 runs it with the token in `DIY_ORCHESTRATOR_TOKEN` rather than argv, and records
 a deployment marker so a redelivered command does not reinstall. Only
 `diy-port` has an installer today.
+
+The host page's Reinstall action rotates the deployment's active report and
+control keys, issues a fresh token and queues `host.deploy` with `force:true`,
+so the agent runs the installer even when a success marker already exists.
 
 `host.undeploy` reads that marker, stops and disables the systemd unit, removes
 the unit, its orchestrator drop-in and the per-instance env file, reloads

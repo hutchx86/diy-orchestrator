@@ -14,6 +14,7 @@ import (
 // it is never returned by the admin API or rendered back into a form.
 type ProtectSettings struct {
 	APIKey   string `json:"api_key"`
+	Host     string `json:"host,omitempty"`
 	Insecure bool   `json:"insecure"`
 }
 
