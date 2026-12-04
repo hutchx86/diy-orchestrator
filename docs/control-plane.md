@@ -176,6 +176,8 @@ Exposure fields: `exposure` (`open`, `restricted`, or `unchanged` on update),
 `exposure_ingress_limited` (false exposes all subnets), and
 `exposure_egress_subnets` / `exposure_ingress_subnets` (lists of CIDRs).
 `open` exposes every site; `restricted` uses the peer and subnet lists.
+`exposure_json` takes a full `site.Exposure` object for per-peer or asymmetric
+rules and overrides the simple fields.
 
 `site.create` adds a UniFi console site to the inventory and generates its
 WireGuard config. It does not deploy or configure hardware. The result includes

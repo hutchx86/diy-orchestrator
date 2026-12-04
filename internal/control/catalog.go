@@ -59,6 +59,7 @@ var catalogs = map[string][]Action{
 				{Name: "exposure_ingress_limited", Label: "Limit ingress to listed subnets", Type: "bool", Help: "Unchecked exposes all of this site's subnets."},
 				{Name: "exposure_egress_subnets", Label: "Egress subnets", Type: "list", Help: "Peer subnets, one CIDR per line, when egress is limited."},
 				{Name: "exposure_ingress_subnets", Label: "Ingress subnets", Type: "list", Help: "This site's subnets, one CIDR per line, when ingress is limited."},
+				{Name: "exposure_json", Label: "Advanced exposure JSON", Type: "text", Help: "Full Exposure JSON for per-peer or asymmetric rules. Overrides the exposure fields above."},
 			},
 		},
 		{
@@ -79,6 +80,7 @@ var catalogs = map[string][]Action{
 				{Name: "exposure_ingress_limited", Label: "Limit ingress to listed subnets", Type: "bool", Help: "Unchecked exposes all of this site's subnets."},
 				{Name: "exposure_egress_subnets", Label: "Egress subnets", Type: "list", Help: "Peer subnets, one CIDR per line, when egress is limited."},
 				{Name: "exposure_ingress_subnets", Label: "Ingress subnets", Type: "list", Help: "This site's subnets, one CIDR per line, when ingress is limited."},
+				{Name: "exposure_json", Label: "Advanced exposure JSON", Type: "text", Help: "Full Exposure JSON for per-peer or asymmetric rules. Overrides the exposure fields above."},
 			},
 		},
 		{
