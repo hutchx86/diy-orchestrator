@@ -102,7 +102,7 @@ func readActivity(path string, names map[string]string, limit int) ([]activityVi
 	if err != nil {
 		return nil, err
 	}
-	const tail = 512 << 10
+	const tail = 8 << 20
 	start := info.Size() - tail
 	if start < 0 {
 		start = 0
