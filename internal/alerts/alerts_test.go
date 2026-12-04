@@ -6,6 +6,34 @@ import (
 	"time"
 )
 
+func TestNotifierSeesLifecycleEvents(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "alerts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	s.SetNotifier(func(ev Event) { got = append(got, ev.Status) })
+	input := Input{ID: "p-1", ProjectID: "p", ProjectName: "Project", Key: "health", Severity: "warn", Title: "Health"}
+	if err := s.Sync([]Input{input}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Dismiss("p-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"opened", "dismissed", "resolved"}
+	if len(got) != len(want) {
+		t.Fatalf("events = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("events = %v, want %v", got, want)
+		}
+	}
+}
+
 func TestSyncDismissResolveReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "alerts.json")
 	s, err := Open(path)

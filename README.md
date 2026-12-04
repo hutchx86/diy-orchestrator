@@ -131,6 +131,10 @@ report is written to an audit log without the key itself.
   an explicit confirmation.
 - **Command hygiene**: commands are in memory only, secret parameters are
   redacted in admin responses, and the audit log records metadata only.
+- **Alert webhook**: `-alert-webhook` posts opened, resolved and dismissed
+  events as `diy.orchestrator.alert/v1` JSON to an operator-controlled URL.
+  Delivery is asynchronous, retries twice, and never blocks alert
+  reconciliation.
 - **One-time secret results**: generated WireGuard configs are redacted in the
   command history and revealed once on a dedicated page. Re-run the action to
   generate a new key. Site role and kind are fixed at creation.
@@ -288,6 +292,7 @@ The systemd unit is in `packaging/systemd/`. It reads
 | `-oidc-redirect-url` | empty | OIDC callback URL |
 | `-oidc-allowed-emails` | empty | Comma-separated OIDC email allowlist |
 | `-oidc-allowed-domains` | empty | Comma-separated OIDC email domain allowlist |
+| `-alert-webhook` | empty | URL for alert lifecycle webhook events |
 | `-mock` | false | Seed synthetic projects in a temporary state directory |
 
 Environment variables:
@@ -301,6 +306,7 @@ Environment variables:
 | `DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET` | Authentik client secret |
 | `DIY_ORCHESTRATOR_OIDC_ALLOWED_EMAILS` | Comma-separated OIDC email allowlist |
 | `DIY_ORCHESTRATOR_OIDC_ALLOWED_DOMAINS` | Comma-separated OIDC email domain allowlist |
+| `DIY_ORCHESTRATOR_ALERT_WEBHOOK` | URL for alert lifecycle webhook events |
 | `DIY_ORCHESTRATOR_PEPPER` | HMAC pepper, 32+ bytes hex or base64. Losing it invalidates every key |
 | `DIY_ORCHESTRATOR_SESSION_KEY` | Session cookie signing key, 32+ bytes hex or base64 |
 

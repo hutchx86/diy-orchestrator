@@ -25,6 +25,7 @@ import (
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/demo"
+	"github.com/hutchx86/diy-orchestrator/internal/notify"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 	"github.com/hutchx86/diy-orchestrator/internal/web"
@@ -61,6 +62,7 @@ func run() error {
 		oidcRedirect    = flag.String("oidc-redirect-url", "", "OIDC callback URL")
 		oidcEmails      = flag.String("oidc-allowed-emails", "", "comma-separated OIDC email allowlist")
 		oidcDomains     = flag.String("oidc-allowed-domains", "", "comma-separated OIDC email domain allowlist")
+		alertWebhook    = flag.String("alert-webhook", "", "URL for alert lifecycle webhook events")
 	)
 	flag.Parse()
 
@@ -87,6 +89,9 @@ func run() error {
 	}
 	if *oidcDomains == "" {
 		*oidcDomains = os.Getenv("DIY_ORCHESTRATOR_OIDC_ALLOWED_DOMAINS")
+	}
+	if *alertWebhook == "" {
+		*alertWebhook = os.Getenv("DIY_ORCHESTRATOR_ALERT_WEBHOOK")
 	}
 	if !*resetLocal {
 		switch strings.ToLower(strings.TrimSpace(os.Getenv("DIY_ORCHESTRATOR_RESET_LOCAL_PASSWORD"))) {
@@ -134,6 +139,14 @@ func run() error {
 		return err
 	}
 	alertsStore.SetLogger(st.Audit)
+	if *alertWebhook != "" {
+		hook, err := notify.NewWebhook(*alertWebhook, nil, log.Default())
+		if err != nil {
+			return err
+		}
+		defer hook.Close()
+		alertsStore.SetNotifier(hook.Notify)
+	}
 
 	if *mockMode {
 		if err := demo.Seed(st); err != nil {

@@ -52,15 +52,33 @@ var ErrNotFound = errors.New("alerts: alert not found")
 
 type Logger func(event string, fields map[string]any)
 
+// Event is one alert lifecycle change for an outbound notifier.
+type Event struct {
+	Status string    `json:"status"`
+	Alert  Alert     `json:"alert"`
+	At     time.Time `json:"at"`
+}
+
+type Notifier func(Event)
+
 type Store struct {
-	path   string
-	mu     sync.RWMutex
-	byID   map[string]*Alert
-	now    func() time.Time
-	logger Logger
+	path     string
+	mu       sync.RWMutex
+	byID     map[string]*Alert
+	now      func() time.Time
+	logger   Logger
+	notifier Notifier
 }
 
 func (s *Store) SetLogger(logger Logger) { s.logger = logger }
+
+func (s *Store) SetNotifier(notifier Notifier) { s.notifier = notifier }
+
+func (s *Store) notify(ev Event) {
+	if s.notifier != nil {
+		s.notifier(ev)
+	}
+}
 
 func (s *Store) log(event string, a *Alert, actor string) {
 	if s.logger == nil || a == nil {
@@ -106,10 +124,10 @@ func Open(path string) (*Store, error) {
 // marked resolved rather than deleted.
 func (s *Store) Sync(current []Input) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := s.now().UTC()
 	seen := make(map[string]bool, len(current))
 	dirty := false
+	var events []Event
 	for _, in := range current {
 		if in.ID == "" {
 			continue
@@ -142,6 +160,7 @@ func (s *Store) Sync(current []Input) error {
 		}
 		if opened {
 			s.log("alert_opened", a, "")
+			events = append(events, Event{Status: "opened", Alert: *a, At: now})
 		}
 	}
 	for id, a := range s.byID {
@@ -150,12 +169,18 @@ func (s *Store) Sync(current []Input) error {
 			a.ResolvedAt = &t
 			dirty = true
 			s.log("alert_resolved", a, "")
+			events = append(events, Event{Status: "resolved", Alert: *a, At: now})
 		}
 	}
+	var err error
 	if dirty {
-		return s.saveLocked()
+		err = s.saveLocked()
 	}
-	return nil
+	s.mu.Unlock()
+	for _, ev := range events {
+		s.notify(ev)
+	}
+	return err
 }
 
 func (s *Store) Dismiss(id string) error {
@@ -164,20 +189,25 @@ func (s *Store) Dismiss(id string) error {
 
 func (s *Store) DismissBy(id, actor string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	a := s.byID[id]
 	if a == nil {
+		s.mu.Unlock()
 		return ErrNotFound
 	}
 	if a.DismissedAt != nil || a.ResolvedAt != nil {
+		s.mu.Unlock()
 		return nil
 	}
 	t := s.now().UTC()
 	a.DismissedAt = &t
 	if err := s.saveLocked(); err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	s.log("alert_dismissed", a, actor)
+	ev := Event{Status: "dismissed", Alert: *a, At: t}
+	s.mu.Unlock()
+	s.notify(ev)
 	return nil
 }
 
