@@ -25,6 +25,9 @@ type Stats struct {
 	DiskUsed    uint64
 	DiskTotal   uint64
 	TempCelsius *float64
+	Load1       *float64
+	Load5       *float64
+	Load15      *float64
 	OS          string
 	Kernel      string
 	Arch        string
@@ -37,6 +40,7 @@ type Collector struct {
 	ProcStat      string
 	ProcMeminfo   string
 	ProcUptime    string
+	ProcLoadavg   string
 	OSRelease     string
 	KernelRelease string
 	DiskPath      string
@@ -58,6 +62,7 @@ func NewCollector() *Collector {
 		ProcStat:      "/proc/stat",
 		ProcMeminfo:   "/proc/meminfo",
 		ProcUptime:    "/proc/uptime",
+		ProcLoadavg:   "/proc/loadavg",
 		OSRelease:     "/etc/os-release",
 		KernelRelease: "/proc/sys/kernel/osrelease",
 		DiskPath:      "/",
@@ -110,6 +115,9 @@ func (c *Collector) Collect() (Stats, error) {
 		st.TempCelsius = temp
 	}
 
+	if load1, load5, load15, ok := c.loadAverage(); ok {
+		st.Load1, st.Load5, st.Load15 = &load1, &load5, &load15
+	}
 	st.OS = c.osDistribution()
 	st.Kernel = c.kernel()
 	st.Uptime = c.uptime()
@@ -334,6 +342,26 @@ func (c *Collector) kernel() string {
 		return ""
 	}
 	return strings.TrimSpace(string(data))
+}
+
+func (c *Collector) loadAverage() (load1, load5, load15 float64, ok bool) {
+	data, err := os.ReadFile(c.ProcLoadavg)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) < 3 {
+		return 0, 0, 0, false
+	}
+	values := make([]float64, 3)
+	for i := range values {
+		v, err := strconv.ParseFloat(fields[i], 64)
+		if err != nil || v < 0 {
+			return 0, 0, 0, false
+		}
+		values[i] = v
+	}
+	return values[0], values[1], values[2], true
 }
 
 func (c *Collector) uptime() int64 {

@@ -32,6 +32,23 @@
           <span>Capabilities <b>{{len .Capabilities}}</b></span>
         </div>
 
+        {{if .Hosts}}
+          {{if .CanReassign}}
+          <form method="post" action="/deployments/{{.Project.ID}}/host" class="inline-form">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <label>Host
+              <select name="host_id">
+                <option value="">No host</option>
+                {{range .Hosts}}<option value="{{.ID}}" {{if eq .ID $.HostID}}selected{{end}}>{{.Name}}</option>{{end}}
+              </select>
+            </label>
+            <button class="btn small" type="submit">Save host</button>
+          </form>
+          {{else if .HostID}}
+          <p class="hint">Installed by a host. Uninstall it from the host page before reassigning.</p>
+          {{end}}
+        {{end}}
+
         {{if .IsHub}}<p class="hint">Hub resources from <b>{{.HubName}}</b></p>{{end}}
         <div class="usage-grid">
           {{range .Usage}}

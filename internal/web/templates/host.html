@@ -54,6 +54,7 @@
           <span>Arch <b>{{if .Host.Arch}}{{.Host.Arch}}{{else}}—{{end}}</b></span>
           <span>Agent <b>{{if .Host.Agent}}{{.Host.Agent}}{{else}}—{{end}}</b></span>
           <span>Temperature <b>{{if .Host.Temperature}}{{.Host.Temperature}}{{else}}—{{end}}</b></span>
+          {{if or .Host.Load1 .Host.Load5 .Host.Load15}}<span>Load <b>{{.Host.Load1}} / {{.Host.Load5}} / {{.Host.Load15}}</b></span>{{end}}
           <span>Last report <b>{{.Host.LastReport}}</b></span>
         </div>
       </div>
@@ -62,7 +63,7 @@
       {{if .Deployments}}
       <div class="panel flush"><table class="projects-table">
         <thead><tr><th>Name</th><th>Kind</th><th>Status</th><th></th></tr></thead>
-        <tbody>{{range .Deployments}}<tr><td><a class="link" href="/deployments/{{.ID}}" data-nav>{{.Name}}</a></td><td>{{.Kind}}</td><td>{{if .Report}}{{.Report.Instance.Health}}{{else}}never reported{{end}}</td><td>{{if $.CanUndeploy}}<form class="key-action-form" method="post" action="/hosts/{{$.Host.ID}}/deployments/{{.ID}}/uninstall" onsubmit="return confirm('Stop and remove this deployment from the host? The orchestrator project stays until you delete it.');"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="confirm" value="yes"><button class="btn danger small" type="submit">Uninstall</button></form>{{end}}</td></tr>{{end}}</tbody>
+        <tbody>{{range .Deployments}}<tr><td><a class="link" href="/deployments/{{.ID}}" data-nav>{{.Name}}</a>{{if .HostInstall}}<div class="sub">instance {{.HostInstall.Instance}}</div>{{end}}</td><td>{{.Kind}}</td><td>{{if .Report}}{{.Report.Instance.Health}}{{else}}never reported{{end}}</td><td>{{if and $.CanDeploy .HostInstall}}<form class="key-action-form" method="post" action="/hosts/{{$.Host.ID}}/deployments/{{.ID}}/retry" onsubmit="return confirm('Reinstall this deployment with fresh keys? The host agent will rerun the installer.');"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="confirm" value="yes"><button class="btn warn small" type="submit">Reinstall</button></form>{{end}}{{if $.CanUndeploy}}<form class="key-action-form" method="post" action="/hosts/{{$.Host.ID}}/deployments/{{.ID}}/uninstall" onsubmit="return confirm('Stop and remove this deployment from the host? The orchestrator project stays until you delete it.');"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="confirm" value="yes"><button class="btn danger small" type="submit">Uninstall</button></form>{{end}}</td></tr>{{end}}</tbody>
       </table></div>
       {{else}}
       <div class="panel"><p class="muted">No deployments assigned to this host yet.</p>{{if .CanDeploy}}<p><a class="btn small primary" href="/hosts/{{.Host.ID}}/deploy" data-nav>Add deployment</a></p>{{end}}</div>

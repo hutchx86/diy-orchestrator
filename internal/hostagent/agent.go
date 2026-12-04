@@ -335,6 +335,13 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 			Key: "temp.celsius", Label: "Temperature", Unit: "celsius", Value: *stats.TempCelsius,
 		})
 	}
+	if stats.Load1 != nil {
+		metrics = append(metrics,
+			info.Metric{Key: "load.1", Label: "Load 1m", Unit: "count", Value: *stats.Load1},
+			info.Metric{Key: "load.5", Label: "Load 5m", Unit: "count", Value: *stats.Load5},
+			info.Metric{Key: "load.15", Label: "Load 15m", Unit: "count", Value: *stats.Load15},
+		)
+	}
 
 	if stats.OS != "" {
 		states = append(states, info.State{Key: "os.distribution", Label: "OS", Value: stats.OS, Severity: "ok"})
@@ -523,6 +530,7 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	instance := paramText(raw, "instance_name")
 	parent := paramText(raw, "parent_iface")
 	accel := paramText(raw, "accel")
+	force := paramBool(raw, "force")
 
 	if projectID == "" {
 		return commandResult{Status: "failed", Error: "project_id is required"}
@@ -542,7 +550,7 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	if accel == "" {
 		accel = "auto"
 	}
-	if a.deploymentExists(projectID) {
+	if !force && a.deploymentExists(projectID) {
 		return commandResult{
 			Status: "succeeded",
 			Result: map[string]any{
@@ -706,6 +714,22 @@ func paramText(raw map[string]any, key string) string {
 		return strings.TrimSpace(v)
 	}
 	return ""
+}
+
+func paramBool(raw map[string]any, key string) bool {
+	if raw == nil {
+		return false
+	}
+	switch v := raw[key].(type) {
+	case bool:
+		return v
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "true", "1", "on", "yes":
+			return true
+		}
+	}
+	return false
 }
 
 func deployEnv(token string) []string {

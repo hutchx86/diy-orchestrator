@@ -148,6 +148,8 @@ type deploymentPage struct {
 	KindClass        string
 	HostID           string
 	HostName         string
+	Hosts            []hostOption
+	CanReassign      bool
 	Endpoint         string
 	LastReport       string
 	Capabilities     []string
@@ -270,6 +272,38 @@ func (s *Server) handleDeployment(w http.ResponseWriter, r *http.Request) {
 		notice = "Command queued: " + q
 	}
 	s.render(w, "deployment", s.deploymentPageData(w, r, project, notice, ""))
+}
+
+func (s *Server) handleAssignDeploymentHost(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok || isHostProject(project) {
+		http.NotFound(w, r)
+		return
+	}
+	if project.HostInstall != nil {
+		http.Error(w, "uninstall the host deployment before reassigning it", http.StatusConflict)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	hostID := strings.TrimSpace(r.PostFormValue("host_id"))
+	if hostID != "" {
+		host, ok := s.cfg.Store.Get(hostID)
+		if !ok || !isHostProject(host) {
+			http.Error(w, "host not found", http.StatusBadRequest)
+			return
+		}
+	}
+	if err := s.cfg.Store.SetHost(project.ID, hostID); err != nil {
+		http.Error(w, formError(err), http.StatusBadRequest)
+		return
+	}
+	s.cfg.Store.Audit("host_assignment_changed", map[string]any{
+		"project_id": project.ID, "host_id": hostID, "actor": requestActor(r),
+	})
+	http.Redirect(w, r, "/deployments/"+project.ID, http.StatusSeeOther)
 }
 
 func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
@@ -574,6 +608,8 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		KindClass:        kindClass(kind),
 		HostID:           project.HostID,
 		HostName:         hostName,
+		Hosts:            hostOptions(snapshot),
+		CanReassign:      project.HostInstall == nil,
 		Endpoint:         s.reportEndpoint(r),
 		LastReport:       last,
 		Capabilities:     caps,

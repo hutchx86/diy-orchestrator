@@ -51,12 +51,24 @@ type Options struct {
 	AuditMaxBytes int64
 }
 
+// HostInstall records how a deployment was installed by a host agent. The
+// fields are enough to retry the installer without storing its token or keys.
+type HostInstall struct {
+	Kind     string    `json:"kind"`
+	Console  string    `json:"console,omitempty"`
+	Instance string    `json:"instance,omitempty"`
+	Parent   string    `json:"parent_iface,omitempty"`
+	Accel    string    `json:"accel,omitempty"`
+	QueuedAt time.Time `json:"queued_at"`
+}
+
 // Project is the persisted enrollment record.
 type Project struct {
 	ID           string       `json:"id"`
 	Name         string       `json:"name"`
 	Kind         string       `json:"kind,omitempty"`
 	HostID       string       `json:"host_id,omitempty"`
+	HostInstall  *HostInstall `json:"host_install,omitempty"`
 	CreatedAt    time.Time    `json:"created_at"`
 	Keys         []apikey.Key `json:"keys"`
 	LastReportAt *time.Time   `json:"last_report_at,omitempty"`
@@ -77,6 +89,7 @@ type ProjectView struct {
 	Name         string               `json:"name"`
 	Kind         string               `json:"kind,omitempty"`
 	HostID       string               `json:"host_id,omitempty"`
+	HostInstall  *HostInstall         `json:"host_install,omitempty"`
 	CreatedAt    time.Time            `json:"created_at"`
 	Keys         []apikey.PublicKey   `json:"keys"`
 	LastReportAt *time.Time           `json:"last_report_at,omitempty"`
@@ -701,6 +714,31 @@ func (s *Store) RenameProject(projectID, name string) error {
 	return nil
 }
 
+func copyHostInstall(in *HostInstall) *HostInstall {
+	if in == nil {
+		return nil
+	}
+	cp := *in
+	return &cp
+}
+
+// SetHostInstall records or clears the host-install metadata for a project.
+func (s *Store) SetHostInstall(projectID string, install *HostInstall) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	proj, ok := s.projects[projectID]
+	if !ok {
+		return ErrNotFound
+	}
+	old := proj.HostInstall
+	proj.HostInstall = copyHostInstall(install)
+	if err := s.saveLocked(); err != nil {
+		proj.HostInstall = old
+		return err
+	}
+	return nil
+}
+
 // SetHost assigns or clears the host of a deployment. An empty host is valid
 // for manually imported deployments.
 func (s *Store) SetHost(projectID, hostID string) error {
@@ -1003,6 +1041,7 @@ func (p *Project) view() ProjectView {
 		Name:         p.Name,
 		Kind:         kind,
 		HostID:       p.HostID,
+		HostInstall:  copyHostInstall(p.HostInstall),
 		CreatedAt:    p.CreatedAt,
 		Keys:         keys,
 		LastReportAt: p.LastReportAt,

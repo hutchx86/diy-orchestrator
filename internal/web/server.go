@@ -151,6 +151,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /hosts/{id}/deploy", s.admin(http.HandlerFunc(s.handleHostDeployForm)))
 	mux.Handle("POST /hosts/{id}/deploy", s.admin(s.csrfHTML(http.HandlerFunc(s.handleHostDeploy))))
 	mux.Handle("POST /hosts/{id}/deployments/{projectID}/uninstall", s.admin(s.csrfHTML(http.HandlerFunc(s.handleUndeployHost))))
+	mux.Handle("POST /hosts/{id}/deployments/{projectID}/retry", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRetryHostDeploy))))
 
 	mux.Handle("GET /activity", s.admin(http.HandlerFunc(s.handleActivity)))
 	mux.Handle("GET /alerts", s.admin(http.HandlerFunc(s.handleAlerts)))
@@ -165,6 +166,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /deployments/{id}/sites/{siteID}/routes", s.admin(http.HandlerFunc(s.handleSiteRoutes)))
 	mux.Handle("POST /deployments/{id}/sites/{siteID}/exposure", s.admin(s.csrfHTML(http.HandlerFunc(s.handleExposureForm))))
 	mux.Handle("GET /deployments/{id}/actions/{action}", s.admin(http.HandlerFunc(s.handleActionPage)))
+	mux.Handle("POST /deployments/{id}/host", s.admin(s.csrfHTML(http.HandlerFunc(s.handleAssignDeploymentHost))))
 	mux.Handle("POST /deployments/{id}/delete", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeleteDeployment))))
 	mux.Handle("POST /deployments/{id}/protect", s.admin(s.csrfHTML(http.HandlerFunc(s.handleProtectSettings))))
 	mux.Handle("POST /deployments/{id}/keys", s.admin(s.csrfHTML(http.HandlerFunc(s.handleAddKeyForm))))

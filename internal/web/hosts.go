@@ -28,6 +28,9 @@ type hostView struct {
 	Memory      string
 	Disk        string
 	Temperature string
+	Load1       string
+	Load5       string
+	Load15      string
 	LastReport  string
 	Health      string
 	HealthClass string
@@ -143,6 +146,9 @@ func hostViewFor(p store.ProjectView, now time.Time, deployments int) hostView {
 	}
 	v.CPU = metrics["cpu.percent"]
 	v.Temperature = metrics["temp.celsius"]
+	v.Load1 = metrics["load.1"]
+	v.Load5 = metrics["load.5"]
+	v.Load15 = metrics["load.15"]
 	memUsed, memTotal := metrics["mem.used.bytes"], metrics["mem.total.bytes"]
 	if memUsed != "" && memTotal != "" {
 		v.Memory = memUsed + " / " + memTotal
@@ -311,6 +317,55 @@ func (s *Server) handleDeleteHost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/hosts", http.StatusSeeOther)
 }
 
+func (s *Server) handleRetryHostDeploy(w http.ResponseWriter, r *http.Request) {
+	host, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok || !isHostProject(host) {
+		http.NotFound(w, r)
+		return
+	}
+	if !hasCapability(host, "host.deploy") {
+		http.Error(w, "this host has not advertised host.deploy", http.StatusConflict)
+		return
+	}
+	project, ok := s.cfg.Store.Get(r.PathValue("projectID"))
+	if !ok || project.HostID != host.ID || project.HostInstall == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !hostDeployKind(project.HostInstall.Kind) {
+		http.Error(w, "this deployment's integration has no host installer", http.StatusConflict)
+		return
+	}
+	if r.PostFormValue("confirm") != "yes" {
+		http.Error(w, "confirmation is required", http.StatusBadRequest)
+		return
+	}
+	install := *project.HostInstall
+	install.QueuedAt = s.now().UTC()
+	if err := s.cfg.Store.SetHostInstall(project.ID, &install); err != nil {
+		http.Error(w, "could not update the install settings", http.StatusInternalServerError)
+		return
+	}
+	reportKey, err := s.retryKey(project, apikey.ScopeReport, "retry-report")
+	if err != nil {
+		http.Error(w, "could not issue a report key for the retry", http.StatusInternalServerError)
+		return
+	}
+	controlKey, err := s.retryKey(project, apikey.ScopeControl, "retry-control")
+	if err != nil {
+		http.Error(w, "could not issue a control key for the retry", http.StatusInternalServerError)
+		return
+	}
+	if err := s.queueHostInstall(host, project, &install, reportKey, controlKey, true, requestActor(r)); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.cfg.Store.Audit("host_deploy_retried", map[string]any{
+		"project_id": project.ID, "host_id": host.ID, "actor": requestActor(r),
+	})
+	http.Redirect(w, r, "/hosts/"+host.ID+"?queued=host.deploy", http.StatusSeeOther)
+}
+
 func (s *Server) handleUndeployHost(w http.ResponseWriter, r *http.Request) {
 	host, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok || !isHostProject(host) {
@@ -419,6 +474,11 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) queueHostDeploy(host store.ProjectView, data hostDeployData, actor string) (store.ProjectView, error) {
+	for _, p := range s.cfg.Store.Snapshot() {
+		if p.HostID == host.ID && p.HostInstall != nil && p.HostInstall.Instance == data.Instance {
+			return store.ProjectView{}, fmt.Errorf("instance %q is already assigned to this host", data.Instance)
+		}
+	}
 	project, reportKey, err := s.cfg.Store.CreateProject(data.Name, data.Kind, 0)
 	if err != nil {
 		return store.ProjectView{}, fmt.Errorf("%s", formError(err))
@@ -438,6 +498,44 @@ func (s *Server) queueHostDeploy(host store.ProjectView, data hostDeployData, ac
 		cleanup()
 		return store.ProjectView{}, fmt.Errorf("the deployment was created, but it could not be assigned to this host")
 	}
+	install := &store.HostInstall{
+		Kind: data.Kind, Console: data.Console, Instance: data.Instance,
+		Parent: data.Parent, Accel: data.Accel, QueuedAt: s.now().UTC(),
+	}
+	if err := s.cfg.Store.SetHostInstall(project.ID, install); err != nil {
+		cleanup()
+		return store.ProjectView{}, fmt.Errorf("the deployment was created, but its install settings could not be saved")
+	}
+	if err := s.queueHostInstall(host, project, install, reportKey, controlKey, false, actor); err != nil {
+		cleanup()
+		return store.ProjectView{}, err
+	}
+	return project, nil
+}
+
+func (s *Server) retryKey(project store.ProjectView, scope, name string) (string, error) {
+	for _, key := range project.Keys {
+		if key.RevokedAt != nil {
+			continue
+		}
+		hasScope := false
+		for _, candidate := range key.Scopes {
+			if candidate == scope {
+				hasScope = true
+				break
+			}
+		}
+		if !hasScope {
+			continue
+		}
+		_, token, err := s.cfg.Store.RotateKey(project.ID, key.ID, 0)
+		return token, err
+	}
+	_, token, err := s.cfg.Store.AddKey(project.ID, name, []string{scope}, 0)
+	return token, err
+}
+
+func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectView, install *store.HostInstall, reportKey, controlKey string, force bool, actor string) error {
 	token, err := s.cfg.Enroll.Issue(enroll.Record{
 		ProjectID:      project.ID,
 		ProjectName:    project.Name,
@@ -447,28 +545,27 @@ func (s *Server) queueHostDeploy(host store.ProjectView, data hostDeployData, ac
 		ReportInterval: defaultReportInterval,
 	})
 	if err != nil {
-		cleanup()
-		return store.ProjectView{}, fmt.Errorf("the deployment was created, but its install token could not be issued")
+		return fmt.Errorf("the deployment was created, but its install token could not be issued")
 	}
 	params := map[string]any{
 		"project_id":    project.ID,
 		"project_name":  project.Name,
-		"kind":          data.Kind,
+		"kind":          install.Kind,
 		"token":         token,
-		"console":       data.Console,
-		"instance_name": data.Instance,
-		"parent_iface":  data.Parent,
-		"accel":         data.Accel,
+		"console":       install.Console,
+		"instance_name": install.Instance,
+		"parent_iface":  install.Parent,
+		"accel":         install.Accel,
+		"force":         force,
 	}
 	if _, err := s.cfg.Control.Submit(host.ID, "diy-host", "host.deploy", params, true, actor); err != nil {
 		s.cfg.Enroll.Revoke(token)
-		cleanup()
-		return store.ProjectView{}, fmt.Errorf("%s", controlFormError(err))
+		return fmt.Errorf("%s", controlFormError(err))
 	}
 	s.cfg.Store.Audit("host_deploy_queued", map[string]any{
-		"project_id": project.ID, "host_id": host.ID, "kind": data.Kind, "actor": actor,
+		"project_id": project.ID, "host_id": host.ID, "kind": install.Kind, "actor": actor,
 	})
-	return project, nil
+	return nil
 }
 
 func (s *Server) renderHostDeployPage(w http.ResponseWriter, r *http.Request, p store.ProjectView, data hostDeployData) {

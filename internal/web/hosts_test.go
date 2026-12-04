@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -347,6 +348,112 @@ func TestHostRenameAndDeleteGuard(t *testing.T) {
 	}
 	if _, ok := st.Get(host.ID); ok {
 		t.Fatal("host still exists after delete")
+	}
+}
+
+func TestHostRetryReissuesInstall(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	host, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, _, err := st.CreateProject("port-1", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.AddKey(dep.ID, "control", []string{apikey.ScopeControl}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetHost(dep.ID, host.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetHostInstall(dep.ID, &store.HostInstall{
+		Kind: "diy-port", Console: "192.0.2.10", Instance: "main",
+		Accel: "auto", QueuedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordReport(host.ID, host.Keys[0].ID, info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
+		Instance:     info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
+		Capabilities: []string{"host.deploy"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/hosts/"+host.ID, nil))
+	if !strings.Contains(page.Body.String(), "Reinstall") {
+		t.Fatal("host page has no reinstall button")
+	}
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{"csrf": {csrf}, "confirm": {"yes"}}
+	req := httptest.NewRequest(http.MethodPost, "/hosts/"+host.ID+"/deployments/"+dep.ID+"/retry", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/hosts/"+host.ID+"?queued=host.deploy" {
+		t.Fatalf("retry = %d location=%q body=%s", rr.Code, rr.Header().Get("Location"), rr.Body.String())
+	}
+	commands := srv.cfg.Control.List(host.ID, 10)
+	if len(commands) != 1 || commands[0].Action != "host.deploy" {
+		t.Fatalf("commands = %+v", commands)
+	}
+	got, _ := st.Get(dep.ID)
+	active := map[string]int{}
+	for _, key := range got.Keys {
+		if key.RevokedAt != nil {
+			continue
+		}
+		for _, scope := range key.Scopes {
+			active[scope]++
+		}
+	}
+	if active[apikey.ScopeReport] != 1 || active[apikey.ScopeControl] != 1 {
+		t.Fatalf("active scopes = %+v, want one report and one control", active)
+	}
+}
+
+func TestDeploymentHostReassignment(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	hostA, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostB, _, err := st.CreateProject("host-b", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, _, err := st.CreateProject("port-1", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetHost(dep.ID, hostA.ID); err != nil {
+		t.Fatal(err)
+	}
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{"csrf": {csrf}, "host_id": {hostB.ID}}
+	req := httptest.NewRequest(http.MethodPost, "/deployments/"+dep.ID+"/host", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("reassign = %d: %s", rr.Code, rr.Body.String())
+	}
+	got, _ := st.Get(dep.ID)
+	if got.HostID != hostB.ID {
+		t.Fatalf("host = %q, want %q", got.HostID, hostB.ID)
+	}
+
+	if err := st.SetHostInstall(dep.ID, &store.HostInstall{Kind: "diy-port", Instance: "main", QueuedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/deployments/"+dep.ID+"/host", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr = serve(srv.Handler(), req)
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("host-installed reassign = %d, want 409", rr.Code)
 	}
 }
 

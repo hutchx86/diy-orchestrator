@@ -206,6 +206,43 @@ func TestAuditRotatesAtSizeLimit(t *testing.T) {
 	}
 }
 
+func TestHostInstallPersistsWithoutSecrets(t *testing.T) {
+	s, dir := openTest(t, time.Hour)
+	host, _, err := s.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, _, err := s.CreateProject("port-1", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetHost(dep.ID, host.ID); err != nil {
+		t.Fatal(err)
+	}
+	install := &HostInstall{
+		Kind: "diy-port", Console: "192.0.2.1", Instance: "main",
+		Parent: "eth0", Accel: "auto", QueuedAt: time.Now().UTC(),
+	}
+	if err := s.SetHostInstall(dep.ID, install); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s.Get(dep.ID)
+	if !ok || got.HostInstall == nil || got.HostInstall.Instance != "main" {
+		t.Fatalf("host install = %+v", got.HostInstall)
+	}
+	s.Close()
+
+	s, err = Open(dir, testPepper, Options{KeyTTL: time.Hour, KeyRenewWindow: time.Hour / 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, ok = s.Get(dep.ID)
+	if !ok || got.HostInstall == nil || got.HostInstall.Console != "192.0.2.1" {
+		t.Fatalf("reloaded host install = %+v", got.HostInstall)
+	}
+}
+
 func TestRenameProject(t *testing.T) {
 	s, dir := openTest(t, time.Hour)
 	host, _, err := s.CreateProject("host-a", "diy-host", 0)

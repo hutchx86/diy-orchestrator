@@ -28,6 +28,7 @@ func testCollector(t *testing.T) *Collector {
 		ProcStat:      filepath.Join(dir, "stat"),
 		ProcMeminfo:   filepath.Join(dir, "meminfo"),
 		ProcUptime:    filepath.Join(dir, "uptime"),
+		ProcLoadavg:   filepath.Join(dir, "loadavg"),
 		OSRelease:     filepath.Join(dir, "os-release"),
 		KernelRelease: filepath.Join(dir, "osrelease"),
 		DiskPath:      "/",
@@ -37,6 +38,7 @@ func testCollector(t *testing.T) *Collector {
 	writeFixture(t, c.ProcStat, "cpu  100 0 100 800 0 0 0 0 0 0\n")
 	writeFixture(t, c.ProcMeminfo, "MemTotal:       1000 kB\nMemAvailable:    400 kB\n")
 	writeFixture(t, c.ProcUptime, "12345.67 2000.00\n")
+	writeFixture(t, c.ProcLoadavg, "0.50 0.75 1.25 1/100 1234\n")
 	writeFixture(t, c.OSRelease, "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nNAME=\"Debian GNU/Linux\"\nVERSION_ID=\"13\"\n")
 	writeFixture(t, c.KernelRelease, "6.12.0-test\n")
 	writeFixture(t, c.ThermalGlobs[0], "45000\n")
@@ -55,6 +57,9 @@ func TestCollectStats(t *testing.T) {
 	}
 	if first.MemTotal != 1000*1024 || first.MemUsed != 600*1024 {
 		t.Fatalf("memory = %d/%d, want %d/%d", first.MemUsed, first.MemTotal, 600*1024, 1000*1024)
+	}
+	if first.Load1 == nil || *first.Load1 != 0.5 || first.Load5 == nil || *first.Load5 != 0.75 || first.Load15 == nil || *first.Load15 != 1.25 {
+		t.Fatalf("load = %v/%v/%v", first.Load1, first.Load5, first.Load15)
 	}
 	if first.DiskTotal != 1000*4096 || first.DiskUsed != 750*4096 {
 		t.Fatalf("disk = %d/%d, want %d/%d", first.DiskUsed, first.DiskTotal, 750*4096, 1000*4096)

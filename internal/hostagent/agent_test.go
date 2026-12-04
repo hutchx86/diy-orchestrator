@@ -241,6 +241,10 @@ func TestReportOnceShape(t *testing.T) {
 	if v, ok := info.Number(temp.Value); !ok || v != 45 {
 		t.Fatalf("temp = %v", temp.Value)
 	}
+	load := metric(t, d, "load.1")
+	if v, ok := info.Number(load.Value); !ok || v != 0.5 {
+		t.Fatalf("load = %v", load.Value)
+	}
 
 	for key, want := range map[string]string{
 		"os.distribution": "Debian GNU/Linux 13 (trixie)",
@@ -390,6 +394,15 @@ printf '%s' "${DIY_ORCHESTRATOR_TOKEN:-}" > "$DEPLOY_TOKEN_OUT"
 	}
 	if hits != 1 {
 		t.Fatalf("installer re-ran on redelivery: downloads = %d", hits)
+	}
+
+	params["force"] = true
+	res = a.execute(context.Background(), command{Action: "host.deploy", Params: params})
+	if res.Status != "succeeded" || res.Result["already"] == true {
+		t.Fatalf("forced deploy = %+v", res)
+	}
+	if hits != 2 {
+		t.Fatalf("forced deploy downloads = %d, want 2", hits)
 	}
 }
 

@@ -65,6 +65,7 @@ var catalogs = map[string][]Action{
 				{Name: "instance_name", Label: "Instance name", Type: "text", Help: "1 to 12 letters, digits, '-' or '_'."},
 				{Name: "parent_iface", Label: "Parent interface", Type: "text"},
 				{Name: "accel", Label: "Detector backend", Type: "select", Options: []string{"auto", "rknn", "edgetpu", "openvino", "cpu", "none"}},
+				{Name: "force", Label: "Reinstall even if already deployed", Type: "bool"},
 			},
 		},
 		{
