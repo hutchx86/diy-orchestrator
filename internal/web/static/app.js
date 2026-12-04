@@ -17,6 +17,28 @@
     label();
   }
 
+  function initAccent() {
+    var dots = document.querySelectorAll('.accent-dot');
+    if (!dots.length) return;
+    var colors = ['indigo', 'turquoise', 'green', 'yellow', 'pink'];
+
+    function apply(name) {
+      if (colors.indexOf(name) < 0) name = 'indigo';
+      root.dataset.accent = name;
+      dots.forEach(function (dot) {
+        dot.setAttribute('aria-pressed', dot.dataset.accent === name ? 'true' : 'false');
+      });
+      try { localStorage.setItem('diy-accent', name); } catch (e) {}
+    }
+
+    dots.forEach(function (dot) {
+      if (dot.dataset.bound) return;
+      dot.dataset.bound = '1';
+      dot.addEventListener('click', function () { apply(dot.dataset.accent); });
+    });
+    apply(root.dataset.accent || 'indigo');
+  }
+
   function initConfirm() {
     document.querySelectorAll('[data-confirm-source], [data-confirm-name]').forEach(function (input) {
       if (input.dataset.bound) return;
@@ -118,6 +140,7 @@
 
   function initPage() {
     initTheme();
+    initAccent();
     initConfirm();
     initCopy();
   }
