@@ -273,6 +273,7 @@ The systemd unit is in `packaging/systemd/`. It reads
 | `-key-ttl` | `2160h` | Default API key lifetime |
 | `-key-renew-window` | `720h` | Extend a key when it is within this window before expiry. Must be shorter than `-key-ttl` |
 | `-sample-retention` | `168h` | How long raw metric samples stay in `orchestrator.db` |
+| `-audit-max-bytes` | `16777216` | Rotate `audit.jsonl` at this size; one previous file is kept |
 | `-tls-cert`, `-tls-key` | empty | Serve TLS directly |
 | `-behind-tls-proxy` | false | TLS is terminated by a trusted proxy |
 | `-allow-plaintext` | false | Explicitly allow plaintext on a non-loopback address |
@@ -305,7 +306,8 @@ State files, all `0600` inside a `0700` directory:
   for camera names. Never returned by the API or logged.
 - `pepper`: the HMAC pepper.
 - `session.key`: the session signing key.
-- `audit.jsonl`: append-only security events.
+- `audit.jsonl`: append-only security events. It rotates to `audit.jsonl.1` at
+  `-audit-max-bytes`; one previous file is kept.
 
 ## Verification
 
@@ -365,7 +367,9 @@ is loopback only.
 base URL. Without it the endpoint is derived from the request Host header.
 
 **Every key stopped working after a restart.** The pepper changed. Keep
-`pepper` stable, or set `DIY_ORCHESTRATOR_PEPPER` to a stable value.
+`pepper` stable, or set `DIY_ORCHESTRATOR_PEPPER` to a stable value. The service
+refuses to start when `projects.json` exists without a pepper, instead of
+silently generating a replacement.
 
 </details>
 

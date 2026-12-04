@@ -47,6 +47,7 @@ func run() error {
 		keyTTL          = flag.Duration("key-ttl", 90*24*time.Hour, "default API key lifetime")
 		keyRenewWindow  = flag.Duration("key-renew-window", 30*24*time.Hour, "renew a key's expiry when it is within this window before expiry")
 		sampleRetention = flag.Duration("sample-retention", 7*24*time.Hour, "how long raw metric samples stay in SQLite")
+		auditMaxBytes   = flag.Int64("audit-max-bytes", 16<<20, "rotate audit.jsonl at this size (one previous file is kept)")
 		tlsCert         = flag.String("tls-cert", "", "TLS certificate path")
 		tlsKey          = flag.String("tls-key", "", "TLS key path")
 		behindTLSProxy  = flag.Bool("behind-tls-proxy", false, "TLS is terminated by a trusted reverse proxy")
@@ -106,7 +107,7 @@ func run() error {
 		return err
 	}
 
-	pepper, err := apikey.LoadOrCreatePepper(filepath.Join(stateDir, "pepper"))
+	pepper, err := loadPepper(stateDir)
 	if err != nil {
 		return err
 	}
@@ -114,6 +115,7 @@ func run() error {
 		KeyTTL:          *keyTTL,
 		KeyRenewWindow:  *keyRenewWindow,
 		SampleRetention: *sampleRetention,
+		AuditMaxBytes:   *auditMaxBytes,
 	})
 	if err != nil {
 		return err
@@ -284,6 +286,24 @@ func isLoopback(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// loadPepper refuses to generate a replacement pepper when the state already
+// contains projects. A new pepper would silently invalidate every issued key;
+// the operator must restore the original or reset the keys deliberately.
+func loadPepper(stateDir string) ([]byte, error) {
+	path := filepath.Join(stateDir, "pepper")
+	if strings.TrimSpace(os.Getenv(apikey.PepperEnv)) != "" {
+		return apikey.LoadOrCreatePepper(path)
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(stateDir, "projects.json")); err == nil {
+			return nil, fmt.Errorf("state %s has projects but no pepper; restore the pepper file or reset all keys deliberately", stateDir)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("inspect state %s: %w", stateDir, err)
+		}
+	}
+	return apikey.LoadOrCreatePepper(path)
 }
 
 func defaultStateDir() string {

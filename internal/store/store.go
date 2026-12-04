@@ -47,6 +47,8 @@ type Options struct {
 	MaxHistory int
 	// SampleRetention is how long raw samples stay in SQLite.
 	SampleRetention time.Duration
+	// AuditMaxBytes bounds audit.jsonl before it rotates to audit.jsonl.1.
+	AuditMaxBytes int64
 }
 
 // Project is the persisted enrollment record.
@@ -129,7 +131,7 @@ func Open(dir string, pepper []byte, opts Options) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "reports"), 0o700); err != nil {
 		return nil, fmt.Errorf("store: create state dir: %w", err)
 	}
-	audit, err := openAudit(filepath.Join(dir, "audit.jsonl"))
+	audit, err := openAudit(filepath.Join(dir, "audit.jsonl"), opts.AuditMaxBytes)
 	if err != nil {
 		return nil, err
 	}

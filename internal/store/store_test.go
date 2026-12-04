@@ -182,6 +182,30 @@ func TestDeleteKeyRequiresRevoked(t *testing.T) {
 	}
 }
 
+func TestAuditRotatesAtSizeLimit(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	a, err := openAudit(path, 180)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		a.Log("test_event", map[string]any{"n": i})
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{path, path + ".1"} {
+		info, err := os.Stat(want)
+		if err != nil {
+			t.Fatalf("%s: %v", want, err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("%s mode = %o", want, info.Mode().Perm())
+		}
+	}
+}
+
 func TestRenameProject(t *testing.T) {
 	s, dir := openTest(t, time.Hour)
 	host, _, err := s.CreateProject("host-a", "diy-host", 0)
