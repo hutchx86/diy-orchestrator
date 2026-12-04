@@ -96,10 +96,10 @@
       {{if .CanEditExposure}}
       <div class="section-head"><h2>Exposure</h2><span class="hint">Which sites and subnets can reach each other</span></div>
       <section class="panel">
-        <p class="hint">This is the symmetric exposure policy from the sdwand UI. LAN subnets are added or removed with <b>Update site</b>; this form selects which of them each peer can reach, and which of the peer's subnets this site can reach.</p>
+        <p class="hint">This is the symmetric exposure policy from the sdwand UI. LAN subnets are added or removed with <b>Update site</b>; this form selects which of them each peer can reach, and which of the peer's subnets this site can reach. The hub is transit only and is not an exposure peer.</p>
         <form method="post" action="/deployments/{{.Project.ID}}/sites/{{.Site.ID}}/exposure">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <label class="check"><input id="exposure-all" type="checkbox" name="all_sites" value="1"{{if .Exposure.Open}} checked{{end}}> All sites and all subnets</label>
+          <label class="check"><input id="exposure-all" type="checkbox" name="all_sites" value="1"{{if .Exposure.Open}} checked{{end}}> All spoke sites and all subnets</label>
           <div id="exposure-detail"{{if .Exposure.Open}} style="display:none"{{end}}>
             {{if .Exposure.Peers}}
             <table class="projects-table">

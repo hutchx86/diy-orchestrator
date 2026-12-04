@@ -209,7 +209,7 @@ func exposureEditor(project store.ProjectView, site siteView) exposureView {
 			(site.ExposurePolicy.EgressAll && site.ExposurePolicy.IngressAll),
 	}
 	for _, peer := range siteViews(project) {
-		if peer.ID == site.ID {
+		if peer.ID == site.ID || strings.EqualFold(peer.Role, "hub") {
 			continue
 		}
 		v := exposurePeerView{
@@ -358,7 +358,7 @@ func (s *Server) handleExposureForm(w http.ResponseWriter, r *http.Request) {
 			selected[id] = true
 		}
 		for _, peer := range siteViews(project) {
-			if peer.ID == site.ID || !selected[peer.ID] {
+			if peer.ID == site.ID || strings.EqualFold(peer.Role, "hub") || !selected[peer.ID] {
 				continue
 			}
 			policy.Egress = append(policy.Egress, peerExposure{

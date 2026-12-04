@@ -493,6 +493,10 @@ func TestSiteExposureEditor(t *testing.T) {
 	d.Capabilities = []string{"site.update", "site.sync"}
 	d.Entities = []info.Entity{
 		{
+			ID: "hub", Kind: "site", Name: "Hub", Health: "ok",
+			States: []info.State{{Key: "role", Label: "Role", Value: "hub", Severity: "info"}},
+		},
+		{
 			ID: "site-a", Kind: "site", Name: "Site A", Health: "ok",
 			States: []info.State{
 				{Key: "role", Label: "Role", Value: "spoke", Severity: "info"},
@@ -522,13 +526,16 @@ func TestSiteExposureEditor(t *testing.T) {
 	}
 	body := page.Body.String()
 	for _, want := range []string{
-		"Exposure", "All sites and all subnets", "Save exposure", "Site B",
+		"Exposure", "All spoke sites and all subnets", "Save exposure", "Site B",
 		`name="ingress_site-b" value="192.0.2.0/24"`,
 		`name="egress_site-b" value="198.51.100.0/24"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("site page is missing %q", want)
 		}
+	}
+	if strings.Contains(body, `name="peer" value="hub"`) {
+		t.Error("the hub must not be an exposure peer")
 	}
 
 	csrf, cookie := csrfPair(t, h)
