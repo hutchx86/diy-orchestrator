@@ -170,12 +170,17 @@ type deploymentGroup struct {
 
 type deploymentRow struct {
 	ID         string
+	DisplayID  string
 	Name       string
 	Kind       string
 	LastReport string
 	Stale      bool
 	Keys       []keyRow
 }
+
+// displayProjectID is the human-facing form of a project ID: the prj_ prefix
+// is noise in the UI, while URLs and the API keep the full identifier.
+func displayProjectID(id string) string { return strings.TrimPrefix(id, "prj_") }
 
 type keyRow struct {
 	ID       string
@@ -214,7 +219,7 @@ func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, project
 	now := s.now()
 	window := s.cfg.Store.KeyRenewWindow()
 	for _, p := range projects {
-		row := deploymentRow{ID: p.ID, Name: p.Name, Kind: p.Kind, LastReport: "never"}
+		row := deploymentRow{ID: p.ID, DisplayID: displayProjectID(p.ID), Name: p.Name, Kind: p.Kind, LastReport: "never"}
 		if p.Kind == "" && p.Report != nil {
 			row.Kind = p.Report.Kind
 		}

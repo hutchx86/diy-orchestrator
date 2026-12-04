@@ -315,7 +315,8 @@ func TestDeploymentKeysOnDetailPage(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"Access keys", "Add key", "TTL days", "auto-renews", p.Keys[0].ID} {
+	for _, want := range []string{"Access keys", "Add key", "TTL days", "auto-renews", p.Keys[0].ID,
+		"ID: " + strings.TrimPrefix(p.ID, "prj_")} {
 		if !strings.Contains(body, want) {
 			t.Errorf("deployment page is missing %q", want)
 		}
