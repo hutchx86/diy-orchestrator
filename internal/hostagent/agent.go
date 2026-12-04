@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 )
 
@@ -60,6 +62,7 @@ type Agent struct {
 	hostname    string
 	version     string
 	address     string
+	stateDir    string
 	interval    time.Duration
 	control     time.Duration
 	maxBackoff  time.Duration
@@ -76,8 +79,9 @@ type Agent struct {
 }
 
 type command struct {
-	ID     string `json:"id"`
-	Action string `json:"action"`
+	ID     string         `json:"id"`
+	Action string         `json:"action"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
 type commandResult struct {
@@ -160,6 +164,7 @@ func New(cfg Config) (*Agent, error) {
 		hostname:    strings.TrimSpace(cfg.Hostname),
 		version:     version,
 		address:     cfg.Address,
+		stateDir:    cfg.StateDir,
 		interval:    interval,
 		control:     controlInterval,
 		maxBackoff:  maxBackoff,
@@ -353,7 +358,7 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 		Metrics:      metrics,
 		States:       states,
 		Entities:     []info.Entity{},
-		Capabilities: []string{"host.update"},
+		Capabilities: []string{"host.update", "host.deploy"},
 		Outage:       a.outage.pending(now),
 	}
 }
@@ -395,7 +400,7 @@ func (a *Agent) pollOnce(ctx context.Context) error {
 	if result, ok := a.done[payload.Command.ID]; ok {
 		return a.postAndMaybeRestart(ctx, payload.Command.ID, result)
 	}
-	result := a.execute(payload.Command)
+	result := a.execute(ctx, payload.Command)
 	a.remember(payload.Command.ID, result)
 	return a.postAndMaybeRestart(ctx, payload.Command.ID, result)
 }
@@ -417,12 +422,13 @@ func (a *Agent) postAndMaybeRestart(ctx context.Context, id string, result comma
 	return nil
 }
 
-// execute handles only the fixed actions this agent implements. There is no
-// shell execution.
-func (a *Agent) execute(cmd command) commandResult {
+// execute handles only the fixed actions this agent implements.
+func (a *Agent) execute(ctx context.Context, cmd command) commandResult {
 	switch cmd.Action {
 	case "host.update":
 		return a.update()
+	case "host.deploy":
+		return a.deploy(ctx, cmd.Params)
 	default:
 		return commandResult{
 			Status: "failed",
@@ -487,6 +493,229 @@ func (a *Agent) update() commandResult {
 	}
 	a.updatedPath = exe
 	return commandResult{Status: "succeeded", Result: map[string]any{"updated": true, "asset": asset}}
+}
+
+// deploy installs one integration on this host. The installer is downloaded
+// from the orchestrator, and the one-time enrollment token is passed in the
+// environment rather than argv so it does not appear in process listings.
+func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
+	projectID := paramText(raw, "project_id")
+	projectName := paramText(raw, "project_name")
+	kind := paramText(raw, "kind")
+	token := paramText(raw, "token")
+	console := paramText(raw, "console")
+	instance := paramText(raw, "instance_name")
+	parent := paramText(raw, "parent_iface")
+	accel := paramText(raw, "accel")
+
+	if projectID == "" {
+		return commandResult{Status: "failed", Error: "project_id is required"}
+	}
+	if token == "" {
+		return commandResult{Status: "failed", Error: "enrollment token is required"}
+	}
+	if !deployKindSupported(kind) {
+		return commandResult{Status: "failed", Error: fmt.Sprintf("unsupported integration %q", kind)}
+	}
+	if console == "" {
+		return commandResult{Status: "failed", Error: "console is required"}
+	}
+	if instance == "" {
+		instance = "main"
+	}
+	if accel == "" {
+		accel = "auto"
+	}
+	if a.deploymentExists(projectID) {
+		return commandResult{
+			Status: "succeeded",
+			Result: map[string]any{
+				"already":      true,
+				"project_id":   projectID,
+				"project_name": projectName,
+				"kind":         kind,
+				"instance":     instance,
+			},
+		}
+	}
+
+	installer := ""
+	switch kind {
+	case "diy-port":
+		installer = "/install/diy-port.sh"
+	default:
+		return commandResult{Status: "failed", Error: fmt.Sprintf("no installer for integration %q", kind)}
+	}
+	body, err := a.download(a.endpoint+installer, 1<<20)
+	if err != nil {
+		return commandResult{Status: "failed", Error: "download installer: " + err.Error()}
+	}
+	dir, err := os.MkdirTemp("", "diy-host-deploy-*")
+	if err != nil {
+		return commandResult{Status: "failed", Error: "create installer directory: " + err.Error()}
+	}
+	defer os.RemoveAll(dir)
+	script := filepath.Join(dir, "install.sh")
+	if err := os.WriteFile(script, body, 0o700); err != nil {
+		return commandResult{Status: "failed", Error: "write installer: " + err.Error()}
+	}
+
+	args := []string{script, "--orchestrator", a.endpoint, "--console", console, "--name", instance, "--accel", accel}
+	if parent != "" {
+		args = append(args, "--parent-iface", parent)
+	}
+	run := exec.CommandContext(ctx, "/bin/sh", args...)
+	run.Env = deployEnv(token)
+	var output tailBuffer
+	run.Stdout = &output
+	run.Stderr = &output
+	if err := run.Run(); err != nil {
+		detail := strings.TrimSpace(output.String())
+		if detail != "" {
+			detail = ": " + tailText(detail, 500)
+		}
+		return commandResult{Status: "failed", Error: "installer failed" + detail}
+	}
+
+	marker := deploymentMarker{
+		ProjectID:   projectID,
+		ProjectName: projectName,
+		Kind:        kind,
+		Instance:    instance,
+		DeployedAt:  a.now().UTC(),
+	}
+	if err := a.saveDeployment(marker); err != nil {
+		return commandResult{Status: "failed", Error: "record deployment: " + err.Error()}
+	}
+	return commandResult{
+		Status: "succeeded",
+		Result: map[string]any{
+			"deployed":     true,
+			"project_id":   projectID,
+			"project_name": projectName,
+			"kind":         kind,
+			"instance":     instance,
+			"unit":         "aiport-instance-" + instance + ".service",
+		},
+	}
+}
+
+func deployKindSupported(kind string) bool {
+	for _, k := range control.HostDeployKinds {
+		if k == kind {
+			return true
+		}
+	}
+	return false
+}
+
+func paramText(raw map[string]any, key string) string {
+	if raw == nil {
+		return ""
+	}
+	if v, ok := raw[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+func deployEnv(token string) []string {
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, item := range os.Environ() {
+		if strings.HasPrefix(item, "DIY_ORCHESTRATOR_") {
+			continue
+		}
+		env = append(env, item)
+	}
+	return append(env, "DIY_ORCHESTRATOR_TOKEN="+token)
+}
+
+type deploymentMarker struct {
+	ProjectID   string    `json:"project_id"`
+	ProjectName string    `json:"project_name"`
+	Kind        string    `json:"kind"`
+	Instance    string    `json:"instance"`
+	DeployedAt  time.Time `json:"deployed_at"`
+}
+
+func (a *Agent) deploymentPath(projectID string) string {
+	if a.stateDir == "" {
+		return ""
+	}
+	return filepath.Join(a.stateDir, "deployments", projectID+".json")
+}
+
+func (a *Agent) deploymentExists(projectID string) bool {
+	path := a.deploymentPath(projectID)
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func (a *Agent) saveDeployment(m deploymentMarker) error {
+	path := a.deploymentPath(m.ProjectID)
+	if path == "" {
+		return nil
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".deploy-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+type tailBuffer struct {
+	buf bytes.Buffer
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	n, err := b.buf.Write(p)
+	if b.buf.Len() > 8192 {
+		data := b.buf.Bytes()
+		keep := append([]byte(nil), data[len(data)-8192:]...)
+		b.buf.Reset()
+		b.buf.Write(keep)
+	}
+	return n, err
+}
+
+func (b *tailBuffer) String() string { return b.buf.String() }
+
+func tailText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return "..." + s[len(s)-max:]
 }
 
 func (a *Agent) download(target string, limit int64) ([]byte, error) {

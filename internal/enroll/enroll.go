@@ -101,6 +101,15 @@ func (m *Manager) Redeem(token string) (Record, bool) {
 	return item.rec, true
 }
 
+// Revoke discards a pending token. It is used when the deployment that the
+// token was issued for could not be queued.
+func (m *Manager) Revoke(token string) {
+	sum := sha256.Sum256([]byte(token))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.entries, hex.EncodeToString(sum[:]))
+}
+
 // ExpiresAt reports when a token was minted and when it dies, for the UI.
 func (m *Manager) ExpiresAt(issued time.Time) time.Time {
 	return issued.Add(m.ttl)

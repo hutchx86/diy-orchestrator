@@ -156,6 +156,24 @@ Cancels a pending command. A delivered command is already in flight and returns
 
 ## Action catalog
 
+### diy-host
+
+| Action | Destructive | Parameters |
+| --- | --- | --- |
+| `host.update` | no, interruptive | none |
+| `host.deploy` | no, interruptive | `project_id`, `project_name`, `kind`, `token` (secret), `console`, `instance_name`, `parent_iface`, `accel` |
+
+`host.update` downloads the orchestrator's current `diy-host` binary, verifies
+its SHA-256 checksum, replaces the running executable and re-execs it with the
+same arguments.
+
+`host.deploy` installs an integration on the host. The orchestrator creates the
+deployment, assigns `HostID`, issues a one-time enrollment token and queues the
+command. The agent downloads the integration installer from the orchestrator,
+runs it with the token in `DIY_ORCHESTRATOR_TOKEN` rather than argv, and records
+a deployment marker so a redelivered command does not reinstall. Only
+`diy-port` has an installer today.
+
 ### diy-sdwan
 
 | Action | Destructive | Parameters |
@@ -230,7 +248,9 @@ report.
 - Separate `control:execute` scope; the report key cannot fetch or complete
   commands.
 - Capability check before queueing and before the agent executes.
-- Fixed catalog, typed parameters, unknown fields rejected. No shell strings.
+- Fixed catalog, typed parameters, unknown fields rejected. `host.deploy` runs
+  the orchestrator-served installer for a supported integration; callers cannot
+  supply a command or script.
 - Destructive actions require `confirm:true` in the API and a checkbox in the
   UI.
 - Secret fields are redacted in admin list, get and create responses, and never
@@ -311,3 +331,6 @@ orchestrator host.
 - No orchestrator-side retry after the lease is exhausted. The admin must queue
   the action again.
 - The agent is trusted to honour its capability list and preconditions.
+- `host.deploy` is Linux/systemd only and currently supports diy-port. It runs
+  the installer as root, so the orchestrator and its TLS path are part of the
+  host's trusted computing base.

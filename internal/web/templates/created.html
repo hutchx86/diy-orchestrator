@@ -11,7 +11,7 @@
         <h2>{{.Action}}</h2>
 
         {{if eq .Mode "quick"}}
-        <p>Run this one line on the target host as root. It redeems a single-use token, installs the project, writes the orchestrator keys to <code>/etc/diy-port/orchestrator.env</code> and restarts the instance. The keys are never printed.</p>
+        <p>Run this one line on the target host as root. It redeems a single-use token, installs the project, writes the orchestrator keys to a per-instance file under <code>/etc/diy-port/</code> and restarts the instance. The keys are never printed.</p>
 
         <label class="field-label">Install command</label>
         <div class="copy-row"><code class="key cmd">{{.Command}}</code><button class="btn small" type="button" data-copy="{{.Command}}">Copy</button></div>

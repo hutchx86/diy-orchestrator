@@ -232,10 +232,35 @@ type commandView struct {
 	ResultRevealed  bool
 }
 
+func (s *Server) commandViews(projectID string, limit int) []commandView {
+	commands := make([]commandView, 0)
+	for _, c := range s.cfg.Control.List(projectID, limit) {
+		commands = append(commands, commandView{
+			ID:              c.ID,
+			Action:          c.Action,
+			Status:          string(c.Status),
+			StatusClass:     commandStatusClass(c.Status),
+			Created:         c.CreatedAt.Format("2006-01-02 15:04:05"),
+			Completed:       formatOptionalTime(c.CompletedAt),
+			Error:           c.Error,
+			Params:          jsonText(c.Params),
+			Result:          jsonText(c.Result),
+			CanCancel:       c.Status == control.StatusPending,
+			HasSecretResult: c.HasSecretResult,
+			ResultRevealed:  c.ResultRevealed,
+		})
+	}
+	return commands
+}
+
 func (s *Server) handleDeployment(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if isHostProject(project) {
+		http.Redirect(w, r, "/hosts/"+project.ID, http.StatusSeeOther)
 		return
 	}
 	notice := ""
@@ -249,6 +274,10 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if isHostProject(project) {
+		http.Redirect(w, r, "/hosts/"+project.ID, http.StatusSeeOther)
 		return
 	}
 	action, ok := control.Find(projectKind(project), r.PathValue("action"))
@@ -375,6 +404,8 @@ func submitLabel(action string) string {
 		return "Sync now"
 	case "site.config":
 		return "Get config"
+	case "host.deploy":
+		return "Deploy"
 	}
 	return "Queue action"
 }
@@ -413,6 +444,8 @@ func actionVerb(action string) string {
 		return "View"
 	case "host.reboot":
 		return "Reboot"
+	case "host.deploy":
+		return "Deploy"
 	}
 	return "Open"
 }
@@ -430,7 +463,7 @@ func groupSummary(name string) string {
 	case "Instances":
 		return "Create, restart, rename, destroy, list."
 	case "Host":
-		return "Reboot the host."
+		return "Update the agent and deploy integrations."
 	}
 	return "Deployment actions."
 }
@@ -510,23 +543,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		groups = append(groups, actionGroup{Name: name, Summary: groupSummary(name), Count: len(grouped[name]), Actions: grouped[name]})
 	}
 
-	commands := make([]commandView, 0)
-	for _, c := range s.cfg.Control.List(project.ID, 50) {
-		commands = append(commands, commandView{
-			ID:              c.ID,
-			Action:          c.Action,
-			Status:          string(c.Status),
-			StatusClass:     commandStatusClass(c.Status),
-			Created:         c.CreatedAt.Format("2006-01-02 15:04:05"),
-			Completed:       formatOptionalTime(c.CompletedAt),
-			Error:           c.Error,
-			Params:          jsonText(c.Params),
-			Result:          jsonText(c.Result),
-			CanCancel:       c.Status == control.StatusPending,
-			HasSecretResult: c.HasSecretResult,
-			ResultRevealed:  c.ResultRevealed,
-		})
-	}
+	commands := s.commandViews(project.ID, 50)
 
 	last := "never"
 	if project.LastReportAt != nil {
@@ -576,6 +593,10 @@ func (s *Server) handleCreateCommandForm(w http.ResponseWriter, r *http.Request)
 	project, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if isHostProject(project) {
+		http.Redirect(w, r, "/hosts/"+project.ID, http.StatusSeeOther)
 		return
 	}
 	kind := projectKind(project)

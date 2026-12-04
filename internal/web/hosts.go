@@ -2,12 +2,14 @@ package web
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -40,13 +42,28 @@ type hostPage struct {
 	baseData
 	Host        hostView
 	Deployments []store.ProjectView
+	Commands    []commandView
 	CanUpdate   bool
+	CanDeploy   bool
 	Notice      string
 }
 
 type newHostData struct {
 	baseData
 	Error string
+}
+
+type hostDeployData struct {
+	baseData
+	Host     hostView
+	Kinds    []string
+	Error    string
+	Kind     string
+	Name     string
+	Console  string
+	Instance string
+	Parent   string
+	Accel    string
 }
 
 func isHostProject(p store.ProjectView) bool { return p.Kind == "diy-host" }
@@ -70,6 +87,15 @@ func hostProjects(projects []store.ProjectView) []store.ProjectView {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+func hasCapability(p store.ProjectView, name string) bool {
+	for _, c := range capabilities(p) {
+		if c == name {
+			return true
+		}
+	}
+	return false
 }
 
 func hostViewFor(p store.ProjectView, now time.Time, deployments int) hostView {
@@ -156,22 +182,20 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	base := s.newBase(w, r, "Host", p.Name, "hosts")
 	base.BackURL = "/hosts"
 	base.DevicesCount = len(integrationProjects(snapshot))
-	canUpdate := false
-	for _, c := range capabilities(p) {
-		if c == "host.update" {
-			canUpdate = true
-			break
-		}
-	}
 	notice := ""
-	if r.URL.Query().Get("queued") == "host.update" {
+	switch r.URL.Query().Get("queued") {
+	case "host.update":
 		notice = "Host update queued. The agent will download, verify and restart with the new binary."
+	case "host.deploy":
+		notice = "Deployment queued. The host agent will install it on its next poll."
 	}
 	s.render(w, "host", hostPage{
 		baseData:    base,
 		Host:        hostViewFor(p, s.now(), len(deployments)),
 		Deployments: deployments,
-		CanUpdate:   canUpdate,
+		Commands:    s.commandViews(p.ID, 10),
+		CanUpdate:   hasCapability(p, "host.update"),
+		CanDeploy:   hasCapability(p, "host.deploy"),
 		Notice:      notice,
 	})
 }
@@ -182,14 +206,7 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	found := false
-	for _, c := range capabilities(p) {
-		if c == "host.update" {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if !hasCapability(p, "host.update") {
 		http.Error(w, "this host has not advertised host.update", http.StatusConflict)
 		return
 	}
@@ -199,6 +216,155 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg.Store.Audit("host_update_queued", map[string]any{"project_id": p.ID, "actor": requestActor(r)})
 	http.Redirect(w, r, "/hosts/"+p.ID+"?queued=host.update", http.StatusSeeOther)
+}
+
+func (s *Server) handleHostDeployForm(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok || !isHostProject(p) {
+		http.NotFound(w, r)
+		return
+	}
+	if !hasCapability(p, "host.deploy") {
+		http.Error(w, "this host has not advertised host.deploy", http.StatusConflict)
+		return
+	}
+	kind := ""
+	if len(control.HostDeployKinds) > 0 {
+		kind = control.HostDeployKinds[0]
+	}
+	s.renderHostDeployPage(w, r, p, hostDeployData{
+		Host:     hostViewFor(p, s.now(), 0),
+		Kinds:    control.HostDeployKinds,
+		Kind:     kind,
+		Instance: "main",
+		Accel:    "auto",
+	})
+}
+
+func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok || !isHostProject(p) {
+		http.NotFound(w, r)
+		return
+	}
+	if !hasCapability(p, "host.deploy") {
+		http.Error(w, "this host has not advertised host.deploy", http.StatusConflict)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	data := hostDeployData{
+		Host:     hostViewFor(p, s.now(), 0),
+		Kinds:    control.HostDeployKinds,
+		Kind:     strings.TrimSpace(r.PostFormValue("kind")),
+		Name:     strings.TrimSpace(r.PostFormValue("name")),
+		Console:  strings.TrimSpace(r.PostFormValue("console")),
+		Instance: strings.TrimSpace(r.PostFormValue("instance_name")),
+		Parent:   strings.TrimSpace(r.PostFormValue("parent_iface")),
+		Accel:    r.PostFormValue("accel"),
+	}
+	if data.Instance == "" {
+		data.Instance = "main"
+	}
+	if data.Accel == "" {
+		data.Accel = "auto"
+	}
+	if r.PostFormValue("confirm") != "yes" {
+		data.Error = "Confirm that the host agent may install and start the deployment."
+		s.renderHostDeployPage(w, r, p, data)
+		return
+	}
+	if !hostDeployKind(data.Kind) {
+		data.Error = "This host agent cannot install that integration yet."
+		s.renderHostDeployPage(w, r, p, data)
+		return
+	}
+	if err := validateQuickForm(data.Console, data.Instance, data.Parent, data.Accel); err != nil {
+		data.Error = err.Error()
+		s.renderHostDeployPage(w, r, p, data)
+		return
+	}
+
+	project, reportKey, err := s.cfg.Store.CreateProject(data.Name, data.Kind, 0)
+	if err != nil {
+		data.Error = formError(err)
+		s.renderHostDeployPage(w, r, p, data)
+		return
+	}
+	cleanup := func() {
+		s.cfg.Control.DeleteProject(project.ID)
+		if err := s.cfg.Store.DeleteProject(project.ID); err != nil {
+			log.Printf("web: clean up host deploy project %s: %v", project.ID, err)
+		}
+	}
+	_, controlKey, err := s.cfg.Store.AddKey(project.ID, "control", []string{apikey.ScopeControl}, 0)
+	if err != nil {
+		cleanup()
+		data.Error = "The deployment was created, but its control key could not be issued."
+		s.renderHostDeployPage(w, r, p, data)
+		return
+	}
+	if err := s.cfg.Store.SetHost(project.ID, p.ID); err != nil {
+		cleanup()
+		data.Error = "The deployment was created, but it could not be assigned to this host."
+		s.renderHostDeployPage(w, r, p, data)
+		return
+	}
+	token, err := s.cfg.Enroll.Issue(enroll.Record{
+		ProjectID:      project.ID,
+		ProjectName:    project.Name,
+		Kind:           project.Kind,
+		ReportKey:      reportKey,
+		ControlKey:     controlKey,
+		ReportInterval: defaultReportInterval,
+	})
+	if err != nil {
+		cleanup()
+		data.Error = "The deployment was created, but its install token could not be issued."
+		s.renderHostDeployPage(w, r, p, data)
+		return
+	}
+	params := map[string]any{
+		"project_id":    project.ID,
+		"project_name":  project.Name,
+		"kind":          data.Kind,
+		"token":         token,
+		"console":       data.Console,
+		"instance_name": data.Instance,
+		"parent_iface":  data.Parent,
+		"accel":         data.Accel,
+	}
+	if _, err := s.cfg.Control.Submit(p.ID, "diy-host", "host.deploy", params, true, requestActor(r)); err != nil {
+		s.cfg.Enroll.Revoke(token)
+		cleanup()
+		data.Error = controlFormError(err)
+		s.renderHostDeployPage(w, r, p, data)
+		return
+	}
+	s.cfg.Store.Audit("host_deploy_queued", map[string]any{
+		"project_id": project.ID, "host_id": p.ID, "kind": data.Kind, "actor": requestActor(r),
+	})
+	http.Redirect(w, r, "/hosts/"+p.ID+"?queued=host.deploy", http.StatusSeeOther)
+}
+
+func (s *Server) renderHostDeployPage(w http.ResponseWriter, r *http.Request, p store.ProjectView, data hostDeployData) {
+	snapshot := s.cfg.Store.Snapshot()
+	base := s.newBase(w, r, "Add deployment", "Install an integration on "+p.Name, "hosts")
+	base.BackURL = "/hosts/" + p.ID
+	base.DevicesCount = len(integrationProjects(snapshot))
+	data.baseData = base
+	s.render(w, "host_deploy", data)
+}
+
+func hostDeployKind(kind string) bool {
+	for _, k := range control.HostDeployKinds {
+		if k == kind {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleNewHostForm(w http.ResponseWriter, r *http.Request) {

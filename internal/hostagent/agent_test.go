@@ -211,6 +211,18 @@ func TestReportOnceShape(t *testing.T) {
 	if d.Outage != nil {
 		t.Fatalf("outage = %+v, want nil", d.Outage)
 	}
+	for _, want := range []string{"host.update", "host.deploy"} {
+		found := false
+		for _, cap := range d.Capabilities {
+			if cap == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("capabilities = %v, missing %s", d.Capabilities, want)
+		}
+	}
 
 	cpu := metric(t, d, "cpu.percent")
 	if v, ok := info.Number(cpu.Value); !ok || v != 25 {
@@ -291,6 +303,145 @@ func TestUnsupportedActionResult(t *testing.T) {
 	}
 	if f.results[1].Status != "failed" || !strings.Contains(f.results[1].Error, "host.reboot") {
 		t.Fatalf("redelivered result = %+v", f.results[1])
+	}
+}
+
+func TestDeployRunsInstallerWithTokenInEnvironment(t *testing.T) {
+	script := `#!/bin/sh
+printf '%s\n' "$@" > "$DEPLOY_OUT"
+printf '%s' "${DIY_ORCHESTRATOR_TOKEN:-}" > "$DEPLOY_TOKEN_OUT"
+`
+	var hits int
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /install/diy-port.sh", func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "text/x-shellscript")
+		io.WriteString(w, script)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	a, err := New(Config{
+		Endpoint:   srv.URL,
+		ReportKey:  "report-key",
+		ControlKey: "control-key",
+		Hostname:   "host-a",
+		StateDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsFile := filepath.Join(t.TempDir(), "args")
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	t.Setenv("DEPLOY_OUT", argsFile)
+	t.Setenv("DEPLOY_TOKEN_OUT", tokenFile)
+
+	token := "diyoe_secret_token"
+	params := map[string]any{
+		"project_id":    "proj-1",
+		"project_name":  "Port One",
+		"kind":          "diy-port",
+		"token":         token,
+		"console":       "192.0.2.10",
+		"instance_name": "main",
+		"parent_iface":  "eth0",
+		"accel":         "rknn",
+	}
+	res := a.execute(context.Background(), command{Action: "host.deploy", Params: params})
+	if res.Status != "succeeded" {
+		t.Fatalf("deploy = %+v", res)
+	}
+	if got := res.Result["project_id"]; got != "proj-1" {
+		t.Fatalf("project_id = %v", got)
+	}
+	if hits != 1 {
+		t.Fatalf("installer downloads = %d, want 1", hits)
+	}
+
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--orchestrator", srv.URL, "--console", "192.0.2.10", "--name", "main", "--parent-iface", "eth0", "--accel", "rknn"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("installer args missing %q: %s", want, args)
+		}
+	}
+	if strings.Contains(string(args), token) {
+		t.Fatal("enrollment token was passed in argv")
+	}
+	gotToken, err := os.ReadFile(tokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotToken) != token {
+		t.Fatalf("token from environment = %q", gotToken)
+	}
+
+	marker := filepath.Join(a.stateDir, "deployments", "proj-1.json")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("deployment marker: %v", err)
+	}
+
+	res = a.execute(context.Background(), command{Action: "host.deploy", Params: params})
+	if res.Status != "succeeded" || res.Result["already"] != true {
+		t.Fatalf("replayed deploy = %+v", res)
+	}
+	if hits != 1 {
+		t.Fatalf("installer re-ran on redelivery: downloads = %d", hits)
+	}
+}
+
+func TestDeployFailureDoesNotLeakToken(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /install/diy-port.sh", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "#!/bin/sh\nexit 7\n")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	a, err := New(Config{
+		Endpoint:   srv.URL,
+		ReportKey:  "report-key",
+		ControlKey: "control-key",
+		Hostname:   "host-a",
+		StateDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := "diyoe_should_not_leak"
+	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
+		"project_id": "proj-1", "project_name": "Port One", "kind": "diy-port",
+		"token": token, "console": "192.0.2.10", "instance_name": "main", "accel": "auto",
+	}})
+	if res.Status != "failed" {
+		t.Fatalf("deploy = %+v", res)
+	}
+	if strings.Contains(res.Error, token) {
+		t.Fatalf("error leaked token: %q", res.Error)
+	}
+	if strings.Contains(fmt.Sprint(res.Result), token) {
+		t.Fatalf("result leaked token: %+v", res.Result)
+	}
+}
+
+func TestDeployRejectsUnsupportedKind(t *testing.T) {
+	a, err := New(Config{
+		Endpoint:   "https://orchestrator.example",
+		ReportKey:  "report-key",
+		ControlKey: "control-key",
+		Hostname:   "host-a",
+		StateDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
+		"project_id": "proj-1", "kind": "diy-switch", "token": "diyoe_x",
+	}})
+	if res.Status != "failed" || !strings.Contains(res.Error, "unsupported integration") {
+		t.Fatalf("deploy = %+v", res)
 	}
 }
 

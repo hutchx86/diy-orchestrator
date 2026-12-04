@@ -37,6 +37,10 @@ type Action struct {
 	SecretResults []string
 }
 
+// HostDeployKinds lists the integrations the host agent can install today.
+// The host deploy form and the agent validator both use this list.
+var HostDeployKinds = []string{"diy-port"}
+
 var catalogs = map[string][]Action{
 	"diy-host": {
 		{
@@ -45,6 +49,23 @@ var catalogs = map[string][]Action{
 			Label:        "Update host agent",
 			Description:  "Download the orchestrator's current diy-host binary, verify it and restart the agent.",
 			Interruptive: true,
+		},
+		{
+			Name:         "host.deploy",
+			Group:        "Host",
+			Label:        "Deploy integration",
+			Description:  "Install and enroll an integration on this host.",
+			Interruptive: true,
+			Fields: []Field{
+				{Name: "project_id", Label: "Deployment ID", Type: "text", Required: true},
+				{Name: "project_name", Label: "Deployment name", Type: "text", Required: true},
+				{Name: "kind", Label: "Integration", Type: "select", Required: true, Options: HostDeployKinds},
+				{Name: "token", Label: "Enrollment token", Type: "secret", Required: true},
+				{Name: "console", Label: "Protect console", Type: "text", Help: "Console IP or hostname, optionally with a port."},
+				{Name: "instance_name", Label: "Instance name", Type: "text", Help: "1 to 12 letters, digits, '-' or '_'."},
+				{Name: "parent_iface", Label: "Parent interface", Type: "text"},
+				{Name: "accel", Label: "Detector backend", Type: "select", Options: []string{"auto", "rknn", "edgetpu", "openvino", "cpu", "none"}},
+			},
 		},
 	},
 	"diy-sdwan": {

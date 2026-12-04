@@ -125,7 +125,7 @@ orchestrator never shows them again.
 The command fetched from `GET /install/diy-port.sh` does the exchange, clones
 `https://github.com/hutchx86/diy-port`, runs its `scripts/install.sh`, writes:
 
-    /etc/diy-port/orchestrator.env   0600
+    /etc/diy-port/orchestrator-<name>.env   0600
 
 with `DIY_ORCHESTRATOR_ENDPOINT`, `DIY_ORCHESTRATOR_COMMANDS_ENDPOINT`,
 `DIY_ORCHESTRATOR_KEY`, `DIY_ORCHESTRATOR_CONTROL_KEY`,

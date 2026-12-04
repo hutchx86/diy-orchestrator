@@ -1,0 +1,83 @@
+{{define "host_deploy"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="page-head">
+        <span class="detail-label">Host</span>
+        <h1>Add deployment</h1>
+        <p class="hint">Install an integration on {{.Host.Name}}. The host agent creates the service, writes its orchestrator keys, and starts it.</p>
+      </div>
+
+      {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
+      <div class="alert warn"><strong>Install on the host.</strong> The deployment is created now and the install command is queued for the host agent. The host must be online and running an agent that advertises <code>host.deploy</code>.</div>
+
+      <section class="panel narrow">
+        <form method="post" action="/hosts/{{.Host.ID}}/deploy">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+
+          <div class="field">
+            <label for="kind">Integration</label>
+            <select id="kind" name="kind">
+              {{range .Kinds}}<option value="{{.}}" {{if eq . $.Kind}}selected{{end}}>{{.}}</option>{{end}}
+            </select>
+            <p class="hint">Only integrations with a host installer are listed.</p>
+          </div>
+
+          <div class="field">
+            <label for="name">Deployment name</label>
+            <input id="name" name="name" required maxlength="64" value="{{.Name}}" placeholder="lab-port-2" autocomplete="off">
+            <p class="hint">A unique name for this deployment. It is shown on the deployments list.</p>
+          </div>
+
+          <div class="field">
+            <label for="console">Protect console</label>
+            <input id="console" name="console" required maxlength="253" value="{{.Console}}" placeholder="192.0.2.1" autocomplete="off">
+            <p class="hint">Console IP or hostname, optionally with a port. diy-port writes it to aiport.cfg.</p>
+          </div>
+
+          <div class="field">
+            <label for="instance_name">Instance name</label>
+            <input id="instance_name" name="instance_name" required maxlength="12" value="{{.Instance}}" pattern="[A-Za-z0-9_-]{1,12}" autocomplete="off">
+            <p class="hint">1 to 12 letters, digits, '-' or '_'. It becomes the systemd unit suffix and the macvlan interface name.</p>
+          </div>
+
+          <div class="field">
+            <label for="parent_iface">Parent interface</label>
+            <input id="parent_iface" name="parent_iface" maxlength="64" value="{{.Parent}}" placeholder="eth0" autocomplete="off">
+            <p class="hint">Optional. The NIC the macvlan instance is built on.</p>
+          </div>
+
+          <div class="field">
+            <label for="accel">Detector backend</label>
+            <select id="accel" name="accel">
+              <option value="auto" {{if eq .Accel "auto"}}selected{{end}}>auto</option>
+              <option value="rknn" {{if eq .Accel "rknn"}}selected{{end}}>rknn (RK3588 NPU)</option>
+              <option value="edgetpu" {{if eq .Accel "edgetpu"}}selected{{end}}>edgetpu (Coral)</option>
+              <option value="openvino" {{if eq .Accel "openvino"}}selected{{end}}>openvino (Intel GPU/NPU)</option>
+              <option value="cpu" {{if eq .Accel "cpu"}}selected{{end}}>cpu</option>
+              <option value="none" {{if eq .Accel "none"}}selected{{end}}>none</option>
+            </select>
+            <p class="hint">auto detects the backend on the target host.</p>
+          </div>
+
+          <div class="field check-field">
+            <label class="check"><input type="checkbox" name="confirm" value="yes" required> I understand this installs software and starts a service on this host.</label>
+          </div>
+
+          <div class="actions">
+            <button class="btn primary" type="submit">Create and queue install</button>
+            <a class="btn ghost" href="/hosts/{{.Host.ID}}" data-nav>Cancel</a>
+          </div>
+        </form>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

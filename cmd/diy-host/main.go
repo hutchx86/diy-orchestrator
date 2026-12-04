@@ -1,5 +1,5 @@
 // Command diy-host reports one Linux host to the orchestrator and polls the
-// control channel. It implements no control actions yet.
+// control channel for agent updates and integration deployments.
 package main
 
 import (

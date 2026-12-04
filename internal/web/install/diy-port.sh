@@ -7,7 +7,7 @@
 set -eu
 
 ORCH=""
-TOKEN=""
+TOKEN="${DIY_ORCHESTRATOR_TOKEN:-}"
 CONSOLE=""
 NAME="main"
 PARENT=""
@@ -26,7 +26,7 @@ usage() {
 Usage: diy-port-quick-install.sh --orchestrator URL --token TOKEN --console HOST [options]
 
   --orchestrator URL   base URL of the orchestrator (https, or http on loopback)
-  --token TOKEN        one-time enrollment token from the orchestrator
+  --token TOKEN        one-time enrollment token (or DIY_ORCHESTRATOR_TOKEN)
   --console HOST[:PORT] UniFi Protect console address
   --name NAME          instance name, 1 to 12 letters/digits/-/_ (default: main)
   --parent-iface IFACE macvlan parent interface
@@ -58,7 +58,7 @@ done
 
 [ "$(id -u)" -eq 0 ] || die "run as root: sudo sh -s -- ..."
 [ -n "$ORCH" ] || die "--orchestrator is required"
-[ -n "$TOKEN" ] || die "--token is required"
+[ -n "$TOKEN" ] || die "--token or DIY_ORCHESTRATOR_TOKEN is required"
 [ -n "$CONSOLE" ] || die "--console is required"
 case "$CONSOLE" in *[!A-Za-z0-9.:-]*) die "--console contains unsupported characters" ;; esac
 case "$PARENT" in *[!A-Za-z0-9_.:-]*) die "--parent-iface contains unsupported characters" ;; esac
@@ -96,7 +96,7 @@ INTERVAL="$(jsonstr interval_seconds)"
 [ -n "$INTERVAL" ] || INTERVAL=30
 
 ENV_DIR=/etc/diy-port
-ENV_FILE="$ENV_DIR/orchestrator.env"
+ENV_FILE="$ENV_DIR/orchestrator-$NAME.env"
 umask 077
 install -d -m 0700 "$ENV_DIR"
 {

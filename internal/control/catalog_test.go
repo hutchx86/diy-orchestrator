@@ -81,3 +81,29 @@ func TestSecretFields(t *testing.T) {
 		t.Fatalf("secrets = %#v", secrets)
 	}
 }
+
+func TestHostDeployCatalog(t *testing.T) {
+	a, ok := Find("diy-host", "host.deploy")
+	if !ok {
+		t.Fatal("host.deploy action missing")
+	}
+	if !a.Interruptive || a.Destructive {
+		t.Fatalf("host.deploy = %+v, want interruptive but not destructive", a)
+	}
+	secrets := SecretFields(a)
+	if len(secrets) != 1 || secrets[0] != "token" {
+		t.Fatalf("secrets = %#v", secrets)
+	}
+	if _, err := Normalize(a, map[string]any{
+		"project_id": "p1", "project_name": "Port One", "kind": "diy-port",
+		"token": "diyoe_test", "console": "192.0.2.1",
+	}); err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	if _, err := Normalize(a, map[string]any{
+		"project_id": "p1", "project_name": "Port One", "kind": "diy-switch",
+		"token": "diyoe_test", "console": "192.0.2.1",
+	}); err == nil {
+		t.Fatal("unsupported integration was accepted")
+	}
+}

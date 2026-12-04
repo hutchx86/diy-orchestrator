@@ -17,6 +17,9 @@
           </div>
           <div class="actions">
             <span class="pill {{.Host.HealthClass}}">{{.Host.Health}}</span>
+            {{if .CanDeploy}}
+            <a class="btn primary" href="/hosts/{{.Host.ID}}/deploy" data-nav>Add deployment</a>
+            {{end}}
             {{if .CanUpdate}}
             <form class="inline" method="post" action="/hosts/{{.Host.ID}}/update" onsubmit="return confirm('Update the host agent? The agent will download the current binary and restart.');">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -48,7 +51,32 @@
         <tbody>{{range .Deployments}}<tr><td><a class="link" href="/deployments/{{.ID}}" data-nav>{{.Name}}</a></td><td>{{.Kind}}</td><td>{{if .Report}}{{.Report.Instance.Health}}{{else}}never reported{{end}}</td></tr>{{end}}</tbody>
       </table></div>
       {{else}}
-      <div class="panel"><p class="muted">No deployments assigned to this host yet.</p></div>
+      <div class="panel"><p class="muted">No deployments assigned to this host yet.</p>{{if .CanDeploy}}<p><a class="btn small primary" href="/hosts/{{.Host.ID}}/deploy" data-nav>Add deployment</a></p>{{end}}</div>
+      {{end}}
+
+      <div class="section-head"><h2>Host commands</h2><span class="hint">Updates and deployment installs queued for this host.</span></div>
+      {{if .Commands}}
+      <div class="panel flush">
+        <table class="projects-table">
+          <thead><tr><th>When</th><th>Action</th><th>Status</th><th>Detail</th></tr></thead>
+          <tbody>
+          {{range .Commands}}
+            <tr>
+              <td class="nowrap">{{.Created}}</td>
+              <td>{{.Action}}</td>
+              <td><span class="status {{.StatusClass}}">{{.Status}}</span></td>
+              <td>
+                {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
+                {{if .Params}}<details><summary>params</summary><pre>{{.Params}}</pre></details>{{end}}
+                {{if .Result}}<details><summary>result</summary><pre>{{.Result}}</pre></details>{{end}}
+              </td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <div class="panel"><p class="muted">No commands yet.</p></div>
       {{end}}
     </div>
   </main>

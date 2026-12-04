@@ -44,7 +44,7 @@ is in [docs/api.md](docs/api.md).
 | **Hardware** | Any Linux host; the reporting devices run on their own boards |
 | **Interface** | HTTPS JSON. `POST /api/v1/report` for projects, a small admin API for humans, OIDC via Authentik |
 | **Language** | Go |
-| **Status** | Push monitoring plus a typed control channel. No reporting daemon implements the reporter or control client yet |
+| **Status** | Push monitoring plus a typed control channel. diy-port, diy-key and diy-sdwan report and accept commands; host-managed install is diy-port only |
 | **License** | AGPL-3.0-or-later |
 
 ## How it works
@@ -104,6 +104,10 @@ report is written to an audit log without the key itself.
   as cards with a side submenu and a specific verb, not a generic Configure.
 - **Host usage strip**: CPU, RAM and disk current values plus a sparkline from
   the last reports, derived from the report metrics.
+- **Host-managed deployment**: a host agent can install a diy-port deployment
+  from the host page. The orchestrator creates the project, assigns it to the
+  host, issues a one-time token and queues `host.deploy`; the agent runs the
+  existing installer and records the deployment for idempotent retries.
 - **Protect camera names**: a diy-port deployment can take an optional Protect
   API key. The orchestrator reads camera names from the console's integration
   API, matches them to reported cameras by MAC, and caches them for five
@@ -221,9 +225,9 @@ Choose **New deployment** in the UI. The flow is project first, then method:
 - **Quick install** is available where a one-command bootstrap exists. diy-port
   is the first: enter the console address and instance name and the next page
   gives you one command. It redeems a single-use `diyoe_` token for both keys,
-  clones diy-port, installs it, writes `/etc/diy-port/orchestrator.env` at
-  `0600` and restarts the unit. The keys never appear in the command. Cards
-  without a bootstrap show a muted **Quick soon**.
+  clones diy-port, installs it, writes a per-instance env file under
+  `/etc/diy-port/` at `0600` and restarts the unit. The keys never appear in the
+  command. Cards without a bootstrap show a muted **Quick soon**.
 - **Manual install** creates the deployment and issues both keys. It does not
   install the daemon; the next page gives you the values and the project's setup
   guide.
@@ -323,13 +327,15 @@ redaction and destructive confirmation.
 
 ## Roadmap / known limitations
 
-- No reporting daemon implements the client side yet. The per-project change is
-  tracked in the parent workspace, not in this repository.
-- Only the latest report is stored. History is a short in-memory numeric series
-  for sparklines and is lost on restart.
+- diy-port, diy-key and diy-sdwan implement the reporter and control client.
+  diy-switch and diy-phone do not.
+- The latest report is kept per project. Numeric sparkline samples are stored in
+  SQLite for seven days and the newest 120 per project are loaded after a
+  restart; entity and state history is not stored.
 - No multi-tenant admin roles. Every authenticated admin sees every project.
-- No automatic provisioning yet. The design and the secret-injection rules are
-  in [docs/api.md](docs/api.md#automatic-provisioning).
+- Host-managed provisioning installs diy-port through `host.deploy`. Other
+  integrations still use manual or import setup. The design and secret-injection
+  rules are in [docs/api.md](docs/api.md#automatic-provisioning).
 - No command approval workflow. Any authenticated admin can queue any action the
   agent advertises, with a confirmation for destructive ones.
 - Commands and their history are in memory only. A restart drops the queue.

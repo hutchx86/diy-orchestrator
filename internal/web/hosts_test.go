@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/info"
+	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
 func TestHostInstallCommand(t *testing.T) {
@@ -70,6 +71,134 @@ func TestHostUpdateButtonQueuesCommand(t *testing.T) {
 	}
 }
 
+func TestHostDeployQueuesCommandAndAssignsHost(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	host, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordReport(host.ID, host.Keys[0].ID, info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
+		Instance:     info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
+		Capabilities: []string{"host.deploy", "host.update"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/hosts/"+host.ID+"/deploy", nil))
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Add deployment") {
+		t.Fatalf("deploy form = %d: %s", page.Code, page.Body.String())
+	}
+
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{
+		"csrf":          {csrf},
+		"kind":          {"diy-port"},
+		"name":          {"port-2"},
+		"console":       {"192.0.2.10"},
+		"instance_name": {"main"},
+		"accel":         {"auto"},
+		"confirm":       {"yes"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/hosts/"+host.ID+"/deploy", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/hosts/"+host.ID+"?queued=host.deploy" {
+		t.Fatalf("deploy = %d location=%q body=%s", rr.Code, rr.Header().Get("Location"), rr.Body.String())
+	}
+
+	var deployment store.ProjectView
+	ok := false
+	for _, p := range st.Snapshot() {
+		if p.Name == "port-2" {
+			deployment, ok = p, true
+			break
+		}
+	}
+	if !ok {
+		t.Fatal("deployment was not created")
+	}
+	if deployment.Kind != "diy-port" || deployment.HostID != host.ID {
+		t.Fatalf("deployment = %+v", deployment)
+	}
+	if deployment.Report != nil {
+		t.Fatal("new deployment should not have a report yet")
+	}
+	controlKeys := 0
+	for _, k := range deployment.Keys {
+		for _, scope := range k.Scopes {
+			if scope == "control:execute" {
+				controlKeys++
+			}
+		}
+	}
+	if controlKeys != 1 {
+		t.Fatalf("control keys = %d, want 1", controlKeys)
+	}
+
+	commands := srv.cfg.Control.List(host.ID, 10)
+	if len(commands) != 1 || commands[0].Action != "host.deploy" {
+		t.Fatalf("commands = %+v", commands)
+	}
+	if got := commands[0].Params["token"]; got != "[redacted]" {
+		t.Fatalf("token param = %v, want redacted", got)
+	}
+	if got := commands[0].Params["project_id"]; got != deployment.ID {
+		t.Fatalf("project_id param = %v, want %s", got, deployment.ID)
+	}
+
+	hostPage := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/hosts/"+host.ID+"?queued=host.deploy", nil))
+	if !strings.Contains(hostPage.Body.String(), "Deployment queued") {
+		t.Fatal("host page has no deploy notice")
+	}
+	if !strings.Contains(hostPage.Body.String(), "host.deploy") {
+		t.Fatal("host page has no command history")
+	}
+}
+
+func TestHostDeployRejectsMissingConfirmation(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	host, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordReport(host.ID, host.Keys[0].ID, info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
+		Instance:     info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
+		Capabilities: []string{"host.deploy"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{
+		"csrf":          {csrf},
+		"kind":          {"diy-port"},
+		"name":          {"port-2"},
+		"console":       {"192.0.2.10"},
+		"instance_name": {"main"},
+		"accel":         {"auto"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/hosts/"+host.ID+"/deploy", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "Confirm") {
+		t.Fatalf("unconfirmed deploy = %d: %s", rr.Code, rr.Body.String())
+	}
+	for _, p := range st.Snapshot() {
+		if p.Name == "port-2" {
+			t.Fatal("deployment was created without confirmation")
+		}
+	}
+	if len(srv.cfg.Control.List(host.ID, 10)) != 0 {
+		t.Fatal("command was queued without confirmation")
+	}
+}
+
 func TestHostsPageAndCreate(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
@@ -108,5 +237,9 @@ func TestHostsPageAndCreate(t *testing.T) {
 	}
 	if strings.Contains(serve(h, httptest.NewRequest(http.MethodGet, "/", nil)).Body.String(), "lab-host") {
 		t.Error("host appeared as a deployment in the fleet")
+	}
+	rr = serve(h, httptest.NewRequest(http.MethodGet, "/deployments/"+host.ID, nil))
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/hosts/"+host.ID {
+		t.Fatalf("host deployment page = %d location=%q", rr.Code, rr.Header().Get("Location"))
 	}
 }
