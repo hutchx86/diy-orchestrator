@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1008,6 +1009,34 @@ func TestOtherDeploymentUsesCustomKind(t *testing.T) {
 	projects := st.Snapshot()
 	if len(projects) != 1 || projects[0].Kind != "diy-custom" {
 		t.Fatalf("projects = %+v", projects)
+	}
+}
+
+func TestTrustedProxyClientIP(t *testing.T) {
+	_, network, err := net.ParseCIDR("127.0.0.1/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{trustedProxies: []*net.IPNet{network}}
+	var got string
+	handler := srv.proxyHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.RemoteAddr
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("X-Forwarded-For", "203.0.113.9, 127.0.0.1")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	if got != "203.0.113.9:0" {
+		t.Fatalf("trusted proxy address = %q", got)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "198.51.100.5:1234"
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	if got != "198.51.100.5:1234" {
+		t.Fatalf("untrusted peer address = %q", got)
 	}
 }
 

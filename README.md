@@ -310,6 +310,7 @@ diyorchestrator \
   -state-dir /var/lib/diy-orchestrator \
   -listen 127.0.0.1:8097 \
   -behind-tls-proxy \
+  -trusted-proxy 127.0.0.1/32 \
   -public-url https://orchestrator.example.com
 ```
 
@@ -337,6 +338,7 @@ changing the certificate or proxy.
 | `-audit-max-bytes` | `16777216` | Rotate `audit.jsonl` at this size; one previous file is kept |
 | `-tls-cert`, `-tls-key` | empty | Serve TLS directly |
 | `-behind-tls-proxy` | false | TLS is terminated by a trusted proxy |
+| `-trusted-proxy` | empty | Comma-separated CIDRs allowed to supply `X-Forwarded-For` / `X-Real-IP` |
 | `-allow-plaintext` | false | Explicitly allow plaintext on a non-loopback address |
 | `-dev-insecure-no-auth` | false | Disable admin auth, loopback only |
 | `-oidc-issuer` | empty | Authentik issuer URL |
@@ -353,6 +355,7 @@ Environment variables:
 | Variable | Use |
 | --- | --- |
 | `DIY_ORCHESTRATOR_PUBLIC_URL` | External base URL, same as `-public-url` |
+| `DIY_ORCHESTRATOR_TRUSTED_PROXIES` | Comma-separated proxy CIDRs, same as `-trusted-proxy` |
 | `DIY_ORCHESTRATOR_OIDC_ISSUER` | Authentik issuer URL |
 | `DIY_ORCHESTRATOR_OIDC_CLIENT_ID` | Authentik client ID |
 | `DIY_ORCHESTRATOR_OIDC_REDIRECT_URL` | OIDC callback URL |

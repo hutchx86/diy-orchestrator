@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -45,6 +46,7 @@ type Config struct {
 	DevNoAuth        bool
 	CookieSecure     bool
 	BehindTLSProxy   bool
+	TrustedProxies   []string
 	Now              func() time.Time
 	// ProtectCameraNames fetches MAC -> name from a console. Tests replace it.
 	ProtectCameraNames func(host, apiKey string, insecure bool) (map[string]string, error)
@@ -59,9 +61,10 @@ type Server struct {
 	oneTime *oneTime
 	now     func() time.Time
 
-	protectMu    sync.Mutex
-	protectCache map[string]protectCacheEntry
-	protectBusy  map[string]bool
+	protectMu      sync.Mutex
+	protectCache   map[string]protectCacheEntry
+	protectBusy    map[string]bool
+	trustedProxies []*net.IPNet
 }
 
 // New parses the embedded assets.
@@ -104,6 +107,17 @@ func New(cfg Config) (*Server, error) {
 		now:          cfg.Now,
 		protectCache: make(map[string]protectCacheEntry),
 		protectBusy:  make(map[string]bool),
+	}
+	for _, raw := range cfg.TrustedProxies {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		_, network, err := net.ParseCIDR(raw)
+		if err != nil {
+			return nil, fmt.Errorf("web: trusted proxy %q: %w", raw, err)
+		}
+		srv.trustedProxies = append(srv.trustedProxies, network)
 	}
 	if cfg.Auth != nil {
 		cfg.Auth.SetOIDCActive(cfg.OIDC != nil)
@@ -202,7 +216,50 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/admin/projects/{id}/commands", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleCreateCommand))))
 	mux.Handle("POST /api/v1/admin/projects/{id}/commands/{cmdID}/cancel", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleCancelCommand))))
 
-	return s.securityHeaders(mux)
+	return s.securityHeaders(s.proxyHeaders(mux))
+}
+
+// proxyHeaders replaces RemoteAddr with the client address from a forwarding
+// header only when the direct peer is a configured trusted proxy. Without that
+// check any client could spoof its address in the audit log and rate limiter.
+func (s *Server) proxyHeaders(next http.Handler) http.Handler {
+	if len(s.trustedProxies) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			peer = r.RemoteAddr
+		}
+		ip := net.ParseIP(peer)
+		trusted := false
+		for _, network := range s.trustedProxies {
+			if ip != nil && network.Contains(ip) {
+				trusted = true
+				break
+			}
+		}
+		if !trusted {
+			next.ServeHTTP(w, r)
+			return
+		}
+		client := ""
+		for _, part := range strings.Split(r.Header.Get("X-Forwarded-For"), ",") {
+			if candidate := net.ParseIP(strings.TrimSpace(part)); candidate != nil {
+				client = candidate.String()
+				break
+			}
+		}
+		if client == "" {
+			if candidate := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); candidate != nil {
+				client = candidate.String()
+			}
+		}
+		if client != "" {
+			r.RemoteAddr = net.JoinHostPort(client, "0")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) admin(h http.Handler) http.Handler {

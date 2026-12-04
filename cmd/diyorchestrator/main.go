@@ -52,6 +52,7 @@ func run() error {
 		tlsCert         = flag.String("tls-cert", "", "TLS certificate path")
 		tlsKey          = flag.String("tls-key", "", "TLS key path")
 		behindTLSProxy  = flag.Bool("behind-tls-proxy", false, "TLS is terminated by a trusted reverse proxy")
+		trustedProxies  = flag.String("trusted-proxy", "", "comma-separated CIDRs allowed to supply X-Forwarded-For / X-Real-IP")
 		allowPlaintext  = flag.Bool("allow-plaintext", false, "allow plaintext HTTP on a non-loopback address")
 		devNoAuth       = flag.Bool("dev-insecure-no-auth", false, "disable admin authentication, loopback only")
 		resetLocal      = flag.Bool("reset-local-password", false, "clear the local admin password and show first-run setup")
@@ -68,6 +69,9 @@ func run() error {
 
 	if *publicURL == "" {
 		*publicURL = os.Getenv("DIY_ORCHESTRATOR_PUBLIC_URL")
+	}
+	if *trustedProxies == "" {
+		*trustedProxies = os.Getenv("DIY_ORCHESTRATOR_TRUSTED_PROXIES")
 	}
 	if *hostBinDir == "" {
 		*hostBinDir = os.Getenv("DIY_HOST_BIN_DIR")
@@ -225,6 +229,7 @@ func run() error {
 		DevNoAuth:        *devNoAuth,
 		CookieSecure:     cookieSecure,
 		BehindTLSProxy:   *behindTLSProxy,
+		TrustedProxies:   splitList(*trustedProxies),
 	})
 	if err != nil {
 		return err
