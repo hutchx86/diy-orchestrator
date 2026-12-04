@@ -38,6 +38,15 @@ type Action struct {
 }
 
 var catalogs = map[string][]Action{
+	"diy-host": {
+		{
+			Name:         "host.update",
+			Group:        "Host",
+			Label:        "Update host agent",
+			Description:  "Download the orchestrator's current diy-host binary, verify it and restart the agent.",
+			Interruptive: true,
+		},
+	},
 	"diy-sdwan": {
 		{
 			Name:          "site.create",

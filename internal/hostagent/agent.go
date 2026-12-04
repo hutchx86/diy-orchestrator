@@ -5,6 +5,8 @@ package hostagent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,9 +14,13 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/info"
@@ -46,6 +52,7 @@ type Config struct {
 
 // Agent reports host statistics and executes typed control commands.
 type Agent struct {
+	endpoint    string
 	reportURL   string
 	commandsURL string
 	reportKey   string
@@ -63,8 +70,9 @@ type Agent struct {
 	now       func() time.Time
 	outage    *outageTracker
 
-	done  map[string]commandResult
-	order []string
+	done        map[string]commandResult
+	order       []string
+	updatedPath string
 }
 
 type command struct {
@@ -144,6 +152,7 @@ func New(cfg Config) (*Agent, error) {
 	}
 
 	return &Agent{
+		endpoint:    endpoint,
 		reportURL:   endpoint + "/api/v1/report",
 		commandsURL: endpoint + "/api/v1/commands",
 		reportKey:   strings.TrimSpace(cfg.ReportKey),
@@ -341,10 +350,11 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 			UptimeSeconds: stats.Uptime,
 			Health:        health,
 		},
-		Metrics:  metrics,
-		States:   states,
-		Entities: []info.Entity{},
-		Outage:   a.outage.pending(now),
+		Metrics:      metrics,
+		States:       states,
+		Entities:     []info.Entity{},
+		Capabilities: []string{"host.update"},
+		Outage:       a.outage.pending(now),
 	}
 }
 
@@ -383,22 +393,118 @@ func (a *Agent) pollOnce(ctx context.Context) error {
 	}
 
 	if result, ok := a.done[payload.Command.ID]; ok {
-		return a.postResult(ctx, payload.Command.ID, result)
+		return a.postAndMaybeRestart(ctx, payload.Command.ID, result)
 	}
 	result := a.execute(payload.Command)
 	a.remember(payload.Command.ID, result)
-	return a.postResult(ctx, payload.Command.ID, result)
+	return a.postAndMaybeRestart(ctx, payload.Command.ID, result)
 }
 
-// execute handles only the fixed actions this agent implements. There are none
-// yet, so every delivered action fails without running a shell or any local
-// side effect.
-func (a *Agent) execute(cmd command) commandResult {
-	return commandResult{
-		Status: "failed",
-		Result: map[string]any{"action": cmd.Action},
-		Error:  fmt.Sprintf("unsupported action %q", cmd.Action),
+func (a *Agent) postAndMaybeRestart(ctx context.Context, id string, result commandResult) error {
+	if err := a.postResult(ctx, id, result); err != nil {
+		return err
 	}
+	if a.updatedPath == "" {
+		return nil
+	}
+	path := a.updatedPath
+	a.updatedPath = ""
+	a.logf("diy-host: update installed; exec %s", path)
+	args := append([]string{path}, os.Args[1:]...)
+	if err := syscall.Exec(path, args, os.Environ()); err != nil {
+		return fmt.Errorf("exec updated binary: %w", err)
+	}
+	return nil
+}
+
+// execute handles only the fixed actions this agent implements. There is no
+// shell execution.
+func (a *Agent) execute(cmd command) commandResult {
+	switch cmd.Action {
+	case "host.update":
+		return a.update()
+	default:
+		return commandResult{
+			Status: "failed",
+			Result: map[string]any{"action": cmd.Action},
+			Error:  fmt.Sprintf("unsupported action %q", cmd.Action),
+		}
+	}
+}
+
+func (a *Agent) update() commandResult {
+	arch := runtime.GOARCH
+	if arch == "arm" {
+		arch = "armv7"
+	}
+	asset := "diy-host-linux-" + arch
+	base := a.endpoint + "/install/diy-host/" + asset
+	body, err := a.download(base, 32<<20)
+	if err != nil {
+		return commandResult{Status: "failed", Error: "download binary: " + err.Error()}
+	}
+	sumBody, err := a.download(base+".sha256", 1<<20)
+	if err != nil {
+		return commandResult{Status: "failed", Error: "download checksum: " + err.Error()}
+	}
+	fields := strings.Fields(string(sumBody))
+	if len(fields) == 0 {
+		return commandResult{Status: "failed", Error: "checksum file is empty"}
+	}
+	got := sha256.Sum256(body)
+	if !strings.EqualFold(fields[0], hex.EncodeToString(got[:])) {
+		return commandResult{Status: "failed", Error: "checksum does not match"}
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		return commandResult{Status: "failed", Error: "locate executable: " + err.Error()}
+	}
+	dir := filepath.Dir(exe)
+	tmp, err := os.CreateTemp(dir, ".diy-host-update-*")
+	if err != nil {
+		return commandResult{Status: "failed", Error: "create update file: " + err.Error()}
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o755); err != nil {
+		tmp.Close()
+		return commandResult{Status: "failed", Error: "chmod update file: " + err.Error()}
+	}
+	if _, err := tmp.Write(body); err != nil {
+		tmp.Close()
+		return commandResult{Status: "failed", Error: "write update file: " + err.Error()}
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return commandResult{Status: "failed", Error: "sync update file: " + err.Error()}
+	}
+	if err := tmp.Close(); err != nil {
+		return commandResult{Status: "failed", Error: "close update file: " + err.Error()}
+	}
+	if err := os.Rename(name, exe); err != nil {
+		return commandResult{Status: "failed", Error: "install update: " + err.Error()}
+	}
+	a.updatedPath = exe
+	return commandResult{Status: "succeeded", Result: map[string]any{"updated": true, "asset": asset}}
+}
+
+func (a *Agent) download(target string, limit int64) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "diy-host/"+a.version)
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
 func (a *Agent) postResult(ctx context.Context, id string, result commandResult) error {

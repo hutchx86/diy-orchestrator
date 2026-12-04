@@ -40,6 +40,8 @@ type hostPage struct {
 	baseData
 	Host        hostView
 	Deployments []store.ProjectView
+	CanUpdate   bool
+	Notice      string
 }
 
 type newHostData struct {
@@ -154,11 +156,49 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	base := s.newBase(w, r, "Host", p.Name, "hosts")
 	base.BackURL = "/hosts"
 	base.DevicesCount = len(integrationProjects(snapshot))
+	canUpdate := false
+	for _, c := range capabilities(p) {
+		if c == "host.update" {
+			canUpdate = true
+			break
+		}
+	}
+	notice := ""
+	if r.URL.Query().Get("queued") == "host.update" {
+		notice = "Host update queued. The agent will download, verify and restart with the new binary."
+	}
 	s.render(w, "host", hostPage{
 		baseData:    base,
 		Host:        hostViewFor(p, s.now(), len(deployments)),
 		Deployments: deployments,
+		CanUpdate:   canUpdate,
+		Notice:      notice,
 	})
+}
+
+func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok || !isHostProject(p) {
+		http.NotFound(w, r)
+		return
+	}
+	found := false
+	for _, c := range capabilities(p) {
+		if c == "host.update" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		http.Error(w, "this host has not advertised host.update", http.StatusConflict)
+		return
+	}
+	if _, err := s.cfg.Control.Submit(p.ID, "diy-host", "host.update", nil, true, requestActor(r)); err != nil {
+		http.Error(w, controlFormError(err), http.StatusBadRequest)
+		return
+	}
+	s.cfg.Store.Audit("host_update_queued", map[string]any{"project_id": p.ID, "actor": requestActor(r)})
+	http.Redirect(w, r, "/hosts/"+p.ID+"?queued=host.update", http.StatusSeeOther)
 }
 
 func (s *Server) handleNewHostForm(w http.ResponseWriter, r *http.Request) {

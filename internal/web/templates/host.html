@@ -7,6 +7,7 @@
   <main>
     {{template "topbar" .}}
     <div class="content">
+      {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
       <div class="detail-card">
         <div class="detail-row">
           <div>
@@ -14,7 +15,16 @@
             <h1 class="detail-title">{{.Host.Name}}</h1>
             <div class="sub">{{.Host.Hostname}}{{if .Host.Address}} · {{.Host.Address}}{{end}}</div>
           </div>
-          <div class="actions"><span class="pill {{.Host.HealthClass}}">{{.Host.Health}}</span><a class="btn ghost" href="/hosts" data-nav>Back to hosts</a></div>
+          <div class="actions">
+            <span class="pill {{.Host.HealthClass}}">{{.Host.Health}}</span>
+            {{if .CanUpdate}}
+            <form class="inline" method="post" action="/hosts/{{.Host.ID}}/update" onsubmit="return confirm('Update the host agent? The agent will download the current binary and restart.');">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <button class="btn warn" type="submit">Update host agent</button>
+            </form>
+            {{end}}
+            <a class="btn ghost" href="/hosts" data-nav>Back to hosts</a>
+          </div>
         </div>
         <div class="inference-grid">
           <div class="inference-metric"><span>CPU</span><b>{{if .Host.CPU}}{{.Host.CPU}}{{else}}—{{end}}</b></div>

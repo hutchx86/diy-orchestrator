@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hutchx86/diy-orchestrator/internal/info"
 )
 
 func TestHostInstallCommand(t *testing.T) {
@@ -34,6 +36,37 @@ func TestHostAssetServedFromConfiguredDirectory(t *testing.T) {
 	rr = serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/install/diy-host/../../etc/passwd", nil))
 	if rr.Code == http.StatusOK {
 		t.Fatal("path traversal was served")
+	}
+}
+
+func TestHostUpdateButtonQueuesCommand(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
+		Instance:     info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
+		Capabilities: []string{"host.update"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/hosts/"+p.ID, nil))
+	if !strings.Contains(page.Body.String(), "Update host agent") {
+		t.Fatal("host page has no update button")
+	}
+	csrf, cookie := csrfPair(t, srv.Handler())
+	req := httptest.NewRequest(http.MethodPost, "/hosts/"+p.ID+"/update", nil)
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.AddCookie(cookie)
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusSeeOther {
+		t.Fatalf("update = %d: %s", rr.Code, rr.Body.String())
+	}
+	list := srv.cfg.Control.List(p.ID, 10)
+	if len(list) != 1 || list[0].Action != "host.update" {
+		t.Fatalf("queued = %+v", list)
 	}
 }
 
