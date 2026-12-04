@@ -2,6 +2,7 @@ package store
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
+	_ "modernc.org/sqlite"
 )
 
 const (
@@ -23,7 +25,8 @@ const (
 	defaultTTL         = 90 * 24 * time.Hour
 	defaultRenewWindow = 30 * 24 * time.Hour
 	defaultMaxKeys     = 5
-	defaultHistory     = 40
+	defaultHistory     = 120
+	defaultRetention   = 7 * 24 * time.Hour
 )
 
 var (
@@ -39,7 +42,10 @@ type Options struct {
 	KeyTTL         time.Duration
 	KeyRenewWindow time.Duration
 	MaxActiveKeys  int
-	MaxHistory     int
+	// MaxHistory is how many samples the UI receives and keeps in memory.
+	MaxHistory int
+	// SampleRetention is how long raw samples stay in SQLite.
+	SampleRetention time.Duration
 }
 
 // Project is the persisted enrollment record.
@@ -51,8 +57,8 @@ type Project struct {
 	Keys         []apikey.Key `json:"keys"`
 	LastReportAt *time.Time   `json:"last_report_at,omitempty"`
 
-	// Report and History are kept in memory and in reports/<id>.json, not in
-	// projects.json.
+	// Report is the latest report, also stored in reports/<id>.json. History is
+	// the in-memory tail of the samples table in orchestrator.db.
 	Report  *info.DeviceInfo     `json:"-"`
 	History []map[string]float64 `json:"-"`
 }
@@ -79,6 +85,7 @@ type Store struct {
 	dir    string
 	pepper []byte
 	audit  *Audit
+	db     *sql.DB
 	opts   Options
 	now    func() time.Time
 
@@ -107,6 +114,9 @@ func Open(dir string, pepper []byte, opts Options) (*Store, error) {
 	if opts.MaxHistory <= 0 {
 		opts.MaxHistory = defaultHistory
 	}
+	if opts.SampleRetention <= 0 {
+		opts.SampleRetention = defaultRetention
+	}
 	if err := os.MkdirAll(filepath.Join(dir, "reports"), 0o700); err != nil {
 		return nil, fmt.Errorf("store: create state dir: %w", err)
 	}
@@ -114,24 +124,83 @@ func Open(dir string, pepper []byte, opts Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	db, err := openSamples(dir)
+	if err != nil {
+		audit.Close()
+		return nil, err
+	}
 	s := &Store{
 		dir:      dir,
 		pepper:   pepper,
 		audit:    audit,
+		db:       db,
 		opts:     opts,
 		now:      time.Now,
 		projects: make(map[string]*Project),
 		keyIndex: make(map[string]string),
 	}
 	if err := s.load(); err != nil {
+		db.Close()
+		audit.Close()
+		return nil, err
+	}
+	if err := s.loadSamples(); err != nil {
+		db.Close()
 		audit.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-// Close releases the audit file.
-func (s *Store) Close() error { return s.audit.Close() }
+// Close releases the sample database and the audit file.
+func (s *Store) Close() error {
+	return errors.Join(s.db.Close(), s.audit.Close())
+}
+
+func openSamples(dir string) (*sql.DB, error) {
+	path := filepath.Join(dir, "orchestrator.db")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("store: create sample db: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return nil, fmt.Errorf("store: close sample db handle: %w", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return nil, fmt.Errorf("store: sample db mode: %w", err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("store: open sample db: %w", err)
+	}
+	// One connection keeps writers serialized; the service has a handful of
+	// readers and one report at a time.
+	db.SetMaxOpenConns(1)
+	for _, pragma := range []string{
+		`PRAGMA journal_mode = WAL`,
+		`PRAGMA synchronous = NORMAL`,
+		`PRAGMA busy_timeout = 5000`,
+	} {
+		if _, err := db.Exec(pragma); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("store: %s: %w", pragma, err)
+		}
+	}
+	const schema = `
+CREATE TABLE IF NOT EXISTS samples (
+	project_id   TEXT    NOT NULL,
+	collected_at INTEGER NOT NULL,
+	metric       TEXT    NOT NULL,
+	value        REAL    NOT NULL,
+	PRIMARY KEY (project_id, metric, collected_at)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS samples_time ON samples(collected_at);`
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store: create sample schema: %w", err)
+	}
+	return db, nil
+}
 
 func (s *Store) load() error {
 	raw, err := os.ReadFile(filepath.Join(s.dir, "projects.json"))
@@ -331,6 +400,9 @@ func (s *Store) DeleteProject(id string) error {
 		}
 		return err
 	}
+	if _, err := s.db.Exec(`DELETE FROM samples WHERE project_id = ?`, id); err != nil {
+		return fmt.Errorf("store: delete samples: %w", err)
+	}
 	s.audit.Log("project_deleted", map[string]any{
 		"project_id": id, "name": proj.Name, "kind": proj.Kind,
 	})
@@ -465,24 +537,72 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 	}
 
 	at := now.UTC()
+	prevReport, prevLast, prevUsed := proj.Report, proj.LastReportAt, key.LastUsedAt
 	proj.Report = &d
 	proj.LastReportAt = &at
 	key.LastUsedAt = &at
-	proj.History = append(proj.History, numericMetrics(d))
-	if len(proj.History) > s.opts.MaxHistory {
-		proj.History = proj.History[len(proj.History)-s.opts.MaxHistory:]
+	restore := func() {
+		proj.Report, proj.LastReportAt, key.LastUsedAt = prevReport, prevLast, prevUsed
 	}
 
+	sample := numericMetrics(d)
+	tx, err := s.db.Begin()
+	if err != nil {
+		restore()
+		return fmt.Errorf("store: begin sample write: %w", err)
+	}
+	if err := s.insertSamples(tx, projectID, at, sample); err != nil {
+		tx.Rollback()
+		restore()
+		return err
+	}
 	if err := s.saveReportLocked(proj); err != nil {
+		tx.Rollback()
+		restore()
 		return err
 	}
 	if err := s.saveLocked(); err != nil {
+		tx.Rollback()
+		restore()
 		return err
+	}
+	if err := tx.Commit(); err != nil {
+		restore()
+		return fmt.Errorf("store: commit samples: %w", err)
+	}
+
+	proj.History = append(proj.History, sample)
+	if len(proj.History) > s.opts.MaxHistory {
+		proj.History = proj.History[len(proj.History)-s.opts.MaxHistory:]
 	}
 	s.audit.Log("report_accepted", map[string]any{
 		"project_id": projectID, "key_id": keyID, "kind": d.Kind,
 		"instance_id": d.Instance.ID,
 	})
+	return nil
+}
+
+func (s *Store) insertSamples(tx *sql.Tx, projectID string, at time.Time, metrics map[string]float64) error {
+	stmt, err := tx.Prepare(`INSERT INTO samples (project_id, collected_at, metric, value)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(project_id, metric, collected_at) DO UPDATE SET value = excluded.value`)
+	if err != nil {
+		return fmt.Errorf("store: prepare sample insert: %w", err)
+	}
+	ts := at.UnixNano()
+	for metric, value := range metrics {
+		if _, err := stmt.Exec(projectID, ts, metric, value); err != nil {
+			stmt.Close()
+			return fmt.Errorf("store: insert sample: %w", err)
+		}
+	}
+	if err := stmt.Close(); err != nil {
+		return fmt.Errorf("store: close sample insert: %w", err)
+	}
+	cutoff := at.Add(-s.opts.SampleRetention).UnixNano()
+	if _, err := tx.Exec(`DELETE FROM samples WHERE collected_at < ?`, cutoff); err != nil {
+		return fmt.Errorf("store: prune samples: %w", err)
+	}
 	return nil
 }
 
@@ -582,6 +702,62 @@ func (s *Store) saveReportLocked(proj *Project) error {
 		return fmt.Errorf("store: write report: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) loadSamples() error {
+	for _, proj := range s.projects {
+		history, err := s.queryHistory(proj.ID, s.opts.MaxHistory)
+		if err != nil {
+			return fmt.Errorf("store: load samples for %s: %w", proj.ID, err)
+		}
+		proj.History = history
+	}
+	return nil
+}
+
+// queryHistory returns the newest limit timestamps, oldest first, with every
+// metric recorded at each timestamp. The window function keeps the limit
+// per timestamp rather than per row, so a sample set stays aligned.
+func (s *Store) queryHistory(projectID string, limit int) ([]map[string]float64, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`
+SELECT collected_at, metric, value FROM (
+	SELECT collected_at, metric, value,
+	       dense_rank() OVER (ORDER BY collected_at DESC) AS rn
+	FROM samples WHERE project_id = ?
+) WHERE rn <= ? ORDER BY collected_at ASC`, projectID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var order []int64
+	byTime := make(map[int64]map[string]float64)
+	for rows.Next() {
+		var ts int64
+		var metric string
+		var value float64
+		if err := rows.Scan(&ts, &metric, &value); err != nil {
+			return nil, err
+		}
+		sample := byTime[ts]
+		if sample == nil {
+			sample = make(map[string]float64)
+			byTime[ts] = sample
+			order = append(order, ts)
+		}
+		sample[metric] = value
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]map[string]float64, 0, len(order))
+	for _, ts := range order {
+		out = append(out, byTime[ts])
+	}
+	return out, nil
 }
 
 func (s *Store) reportPath(id string) string {

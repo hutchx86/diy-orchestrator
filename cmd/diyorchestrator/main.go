@@ -36,23 +36,24 @@ func main() {
 
 func run() error {
 	var (
-		stateDirFlag   = flag.String("state-dir", "", "state directory (default: $XDG_STATE_HOME/diy-orchestrator)")
-		listen         = flag.String("listen", "127.0.0.1:8095", "HTTP listen address")
-		publicURL      = flag.String("public-url", "", "external base URL used in issued endpoints")
-		staleAfter     = flag.Duration("stale-after", 5*time.Minute, "age after which a report is stale")
-		reportRate     = flag.Int("report-rate", 60, "reports per minute per key")
-		keyTTL         = flag.Duration("key-ttl", 90*24*time.Hour, "default API key lifetime")
-		keyRenewWindow = flag.Duration("key-renew-window", 30*24*time.Hour, "renew a key's expiry when it is within this window before expiry")
-		tlsCert        = flag.String("tls-cert", "", "TLS certificate path")
-		tlsKey         = flag.String("tls-key", "", "TLS key path")
-		behindTLSProxy = flag.Bool("behind-tls-proxy", false, "TLS is terminated by a trusted reverse proxy")
-		allowPlaintext = flag.Bool("allow-plaintext", false, "allow plaintext HTTP on a non-loopback address")
-		devNoAuth      = flag.Bool("dev-insecure-no-auth", false, "disable admin authentication, loopback only")
-		mockMode       = flag.Bool("mock", false, "seed synthetic projects in a temporary state directory")
-		oidcIssuer     = flag.String("oidc-issuer", "", "Authentik issuer URL")
-		oidcClientID   = flag.String("oidc-client-id", "", "Authentik client ID")
-		oidcSecret     = flag.String("oidc-client-secret", "", "Authentik client secret (or DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET)")
-		oidcRedirect   = flag.String("oidc-redirect-url", "", "OIDC callback URL")
+		stateDirFlag    = flag.String("state-dir", "", "state directory (default: $XDG_STATE_HOME/diy-orchestrator)")
+		listen          = flag.String("listen", "127.0.0.1:8095", "HTTP listen address")
+		publicURL       = flag.String("public-url", "", "external base URL used in issued endpoints")
+		staleAfter      = flag.Duration("stale-after", 5*time.Minute, "age after which a report is stale")
+		reportRate      = flag.Int("report-rate", 60, "reports per minute per key")
+		keyTTL          = flag.Duration("key-ttl", 90*24*time.Hour, "default API key lifetime")
+		keyRenewWindow  = flag.Duration("key-renew-window", 30*24*time.Hour, "renew a key's expiry when it is within this window before expiry")
+		sampleRetention = flag.Duration("sample-retention", 7*24*time.Hour, "how long raw metric samples stay in SQLite")
+		tlsCert         = flag.String("tls-cert", "", "TLS certificate path")
+		tlsKey          = flag.String("tls-key", "", "TLS key path")
+		behindTLSProxy  = flag.Bool("behind-tls-proxy", false, "TLS is terminated by a trusted reverse proxy")
+		allowPlaintext  = flag.Bool("allow-plaintext", false, "allow plaintext HTTP on a non-loopback address")
+		devNoAuth       = flag.Bool("dev-insecure-no-auth", false, "disable admin authentication, loopback only")
+		mockMode        = flag.Bool("mock", false, "seed synthetic projects in a temporary state directory")
+		oidcIssuer      = flag.String("oidc-issuer", "", "Authentik issuer URL")
+		oidcClientID    = flag.String("oidc-client-id", "", "Authentik client ID")
+		oidcSecret      = flag.String("oidc-client-secret", "", "Authentik client secret (or DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET)")
+		oidcRedirect    = flag.String("oidc-redirect-url", "", "OIDC callback URL")
 	)
 	flag.Parse()
 
@@ -93,7 +94,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(stateDir, pepper, store.Options{KeyTTL: *keyTTL, KeyRenewWindow: *keyRenewWindow})
+	st, err := store.Open(stateDir, pepper, store.Options{
+		KeyTTL:          *keyTTL,
+		KeyRenewWindow:  *keyRenewWindow,
+		SampleRetention: *sampleRetention,
+	})
 	if err != nil {
 		return err
 	}

@@ -66,7 +66,7 @@ report is written to an audit log without the key itself.
 | --- | --- | --- |
 | `diyorchestrator` | Go | Ingest, key lifecycle, admin API, Fleet UI |
 | `internal/apikey` | Go | 256-bit key generation, HMAC digest, constant-time verify |
-| `internal/store` | Go | Project registry, reports, key rotation, audit, atomic persistence |
+| `internal/store` | Go | Project registry, report samples, key rotation, audit, atomic persistence |
 | `internal/web` | Go | Ingest, admin API, pages, CSRF, rate limits, security headers |
 | `internal/oidcauth` | Go | OIDC relying party for Authentik |
 | Reporting daemons | any | Post `diy.info/v1` over HTTPS with their report key |
@@ -150,7 +150,7 @@ The full catalog, lease and delivery rules are in
 
 ## Requirements
 
-- Go 1.25 or newer to build. `go.mod` selects a newer toolchain when the host
+- Go 1.26 or newer to build. `go.mod` selects a newer toolchain when the host
   compiler is older.
 - For OIDC: an Authentik application with an explicit signing key selected.
   Leaving the signing key blank can produce tokens the verifier rejects.
@@ -164,7 +164,7 @@ The full catalog, lease and delivery rules are in
 cmd/diyorchestrator/   entry point, flags, posture checks
 internal/apikey/       key generation, HMAC digest, constant-time verify
 internal/control/      typed action catalog and in-memory command queue
-internal/store/        projects, keys, reports, persistence, audit
+internal/store/        projects, keys, reports, samples, persistence, audit
 internal/web/          ingest, admin API, pages, CSRF, rate limits, headers
 internal/oidcauth/     Authentik OIDC relying party
 internal/websession/   signed session cookie
@@ -240,13 +240,14 @@ The systemd unit is in `packaging/systemd/`. It reads
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `-state-dir` | `$XDG_STATE_HOME/diy-orchestrator` | Registry, reports, pepper, session key, audit |
+| `-state-dir` | `$XDG_STATE_HOME/diy-orchestrator` | Registry, reports, samples, pepper, session key, audit |
 | `-listen` | `127.0.0.1:8095` | HTTP listen address |
 | `-public-url` | empty | External base URL used in issued endpoints |
 | `-stale-after` | `5m` | Age after which a report is stale |
 | `-report-rate` | `60` | Reports per minute per key |
 | `-key-ttl` | `2160h` | Default API key lifetime |
 | `-key-renew-window` | `720h` | Extend a key when it is within this window before expiry. Must be shorter than `-key-ttl` |
+| `-sample-retention` | `168h` | How long raw metric samples stay in `orchestrator.db` |
 | `-tls-cert`, `-tls-key` | empty | Serve TLS directly |
 | `-behind-tls-proxy` | false | TLS is terminated by a trusted proxy |
 | `-allow-plaintext` | false | Explicitly allow plaintext on a non-loopback address |
@@ -273,6 +274,8 @@ State files, all `0600` inside a `0700` directory:
 
 - `projects.json`: project registry and key digests.
 - `reports/<project-id>.json`: the latest report.
+- `orchestrator.db`: SQLite sample history (WAL, so `-wal` and `-shm` sidecars
+  are present too). Raw samples are pruned after `-sample-retention`.
 - `pepper`: the HMAC pepper.
 - `session.key`: the session signing key.
 - `audit.jsonl`: append-only security events.

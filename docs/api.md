@@ -559,14 +559,20 @@ What the implementation does:
   rotation, revocation, accepted reports, rejected auth and rate limits. No
   tokens or hashes.
 - **File permissions**: state directory `0700`, `projects.json`, report files,
-  pepper and session key `0600`. Atomic writes with `fsync`.
+  `orchestrator.db` (and its WAL sidecars), pepper and session key `0600`.
+  Atomic writes with `fsync`.
+- **Sample history**: the last 120 report samples per project are kept in
+  memory and restored from SQLite on startup, so the CPU/RAM/DISK curves
+  survive a restart. Raw rows are pruned after `-sample-retention` (7 days by
+  default).
 
 Out of scope for v1:
 
 - Multi-tenant isolation between projects. A key can only affect its own
   project, but every project is visible to every admin.
-- Report history and long-term storage. Only the latest report and a short
-  numeric sparkline history are kept.
+- Querying or exporting the stored sample history through the API. The UI reads
+  a bounded tail per project; the database keeps raw rows for the retention
+  window.
 - A write or command channel. The API is monitoring-only.
 - Key scopes beyond `report:write`.
 - Hardware-backed key storage. The pepper and session key are files.

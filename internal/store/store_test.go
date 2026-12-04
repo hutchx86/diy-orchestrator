@@ -155,6 +155,9 @@ func TestDeleteProject(t *testing.T) {
 	if _, err := os.Stat(reportPath); !os.IsNotExist(err) {
 		t.Fatalf("report file still present: %v", err)
 	}
+	if history, err := s.queryHistory(project.ID, 10); err != nil || len(history) != 0 {
+		t.Fatalf("samples after delete = %v, %v", history, err)
+	}
 	if err := s.DeleteProject(project.ID); err != ErrNotFound {
 		t.Fatalf("second delete = %v, want ErrNotFound", err)
 	}
@@ -168,6 +171,83 @@ func TestDeleteProject(t *testing.T) {
 	}
 	if _, _, err := reopened.Authenticate(token, time.Now(), apikey.ScopeReport); err == nil {
 		t.Fatal("deleted key authenticated after reload")
+	}
+}
+
+func TestHistoryPersistsAcrossReopen(t *testing.T) {
+	s, dir := openTest(t, time.Hour)
+	project, _, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for i := 0; i < 3; i++ {
+		at := now.Add(time.Duration(i) * 30 * time.Second)
+		d := doc("diy-key")
+		d.Metrics = append(d.Metrics, info.Metric{
+			Key: "mem.used_bytes", Label: "Memory used", Unit: "bytes", Value: 1e9,
+		})
+		if err := s.RecordReport(project.ID, project.Keys[0].ID, d, at); err != nil {
+			t.Fatalf("RecordReport %d: %v", i, err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	reopened, err := Open(dir, testPepper, Options{KeyTTL: time.Hour, KeyRenewWindow: time.Hour / 3})
+	if err != nil {
+		t.Fatalf("Open after restart: %v", err)
+	}
+	defer reopened.Close()
+	view, ok := reopened.Get(project.ID)
+	if !ok {
+		t.Fatal("project missing after restart")
+	}
+	if len(view.History) != 3 {
+		t.Fatalf("history = %d samples, want 3", len(view.History))
+	}
+	if _, ok := view.History[2]["cpu.percent"]; !ok {
+		t.Fatal("restored sample is missing cpu.percent")
+	}
+	if _, ok := view.History[2]["mem.used_bytes"]; !ok {
+		t.Fatal("restored sample is missing mem.used_bytes")
+	}
+}
+
+func TestSampleRetention(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, testPepper, Options{
+		KeyTTL: time.Hour, KeyRenewWindow: time.Hour / 3, SampleRetention: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, _, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := s.RecordReport(project.ID, project.Keys[0].ID, doc("diy-key"), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordReport(project.ID, project.Keys[0].ID, doc("diy-key"), now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dir, testPepper, Options{
+		KeyTTL: time.Hour, KeyRenewWindow: time.Hour / 3, SampleRetention: time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("Open after restart: %v", err)
+	}
+	defer reopened.Close()
+	view, _ := reopened.Get(project.ID)
+	if len(view.History) != 1 {
+		t.Fatalf("history = %d samples, want the old one pruned", len(view.History))
 	}
 }
 
