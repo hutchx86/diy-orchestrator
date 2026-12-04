@@ -146,7 +146,8 @@ The hub is not a site card: its host resources are the deployment's top
 CPU/RAM/DISK strip, labelled with the hub name, and its page redirects back to
 the deployment. Open a spoke site and its exposure editor is there: all spoke
 sites and subnets, or a selective policy with per-peer ingress and egress
-subnet checkboxes. The hub is transit only and is not an exposure peer. Manual route overrides follow:
+subnet checkboxes. The hub is transit only, so it is neither an exposure peer
+nor a route override destination. Manual route overrides follow:
 destination, subnets, enabled or disabled state and a per-peer Enable or
 Disable button. Sync now is in the site header. A changed console certificate shows a red banner with a
 one-click re-pin. The site header shows role, sync, exposure, endpoint and

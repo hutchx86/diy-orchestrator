@@ -537,6 +537,9 @@ func TestSiteExposureEditor(t *testing.T) {
 	if strings.Contains(body, `name="peer" value="hub"`) {
 		t.Error("the hub must not be an exposure peer")
 	}
+	if strings.Contains(body, `name="param_peer_id" value="hub"`) {
+		t.Error("the hub must not have a route override")
+	}
 
 	hub := serve(h, httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID+"/sites/hub", nil))
 	if hub.Code != http.StatusSeeOther || hub.Header().Get("Location") != "/deployments/"+p.ID {

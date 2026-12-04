@@ -441,7 +441,7 @@ func siteRoutes(project store.ProjectView, site siteView) []routeView {
 	}
 	out := make([]routeView, 0)
 	for _, peer := range siteViews(project) {
-		if peer.ID == site.ID {
+		if peer.ID == site.ID || peer.Hub {
 			continue
 		}
 		out = append(out, routeView{
