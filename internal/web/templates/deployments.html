@@ -39,7 +39,7 @@
             <tbody>
             {{range .Deployments}}
               <tr>
-                <td><div class="nm"><a href="/deployments/{{.ID}}" data-nav>{{.Name}}</a></div><div class="sub">ID: {{.DisplayID}}</div></td>
+                <td><div class="nm"><a href="/deployments/{{.ID}}" data-nav>{{.Name}}</a></div><div class="sub">ID: {{.ID}}</div></td>
                 <td>{{if .Stale}}<span class="status bad">{{.LastReport}}</span>{{else}}<span class="status ok">{{.LastReport}}</span>{{end}}</td>
               </tr>
             {{end}}

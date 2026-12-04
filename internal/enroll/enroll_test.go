@@ -11,7 +11,7 @@ func TestIssueAndRedeemOnce(t *testing.T) {
 	m := New(time.Minute, func() time.Time { return now })
 
 	token, err := m.Issue(Record{
-		ProjectID: "prj_abc", ProjectName: "demo-port-2", Kind: "diy-port",
+		ProjectID: "9f2c1a44b7d8e310", ProjectName: "demo-port-2", Kind: "diy-port",
 		ReportKey: "diyo_report", ControlKey: "diyo_control", ReportInterval: 30,
 	})
 	if err != nil {
@@ -25,7 +25,7 @@ func TestIssueAndRedeemOnce(t *testing.T) {
 	if !ok {
 		t.Fatal("first redeem failed")
 	}
-	if rec.ProjectID != "prj_abc" || rec.ReportKey != "diyo_report" || rec.ControlKey != "diyo_control" {
+	if rec.ProjectID != "9f2c1a44b7d8e310" || rec.ReportKey != "diyo_report" || rec.ControlKey != "diyo_control" {
 		t.Fatalf("unexpected record: %+v", rec)
 	}
 	if _, ok := m.Redeem(token); ok {
@@ -36,7 +36,7 @@ func TestIssueAndRedeemOnce(t *testing.T) {
 func TestRedeemExpired(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	m := New(time.Minute, func() time.Time { return now })
-	token, err := m.Issue(Record{ProjectID: "prj_abc"})
+	token, err := m.Issue(Record{ProjectID: "9f2c1a44b7d8e310"})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
 	}

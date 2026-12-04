@@ -49,7 +49,7 @@ another command is still in flight.
     {
       "command": {
         "id": "cmd_9f2c1a44b7d8",
-        "project_id": "prj_...",
+        "project_id": "9f2c1a44b7d8e310",
         "action": "routes.set_enabled",
         "params": {"site_id": "site-a", "peer_id": "peer-b", "enabled": false},
         "status": "delivered",

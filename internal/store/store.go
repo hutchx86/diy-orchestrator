@@ -27,6 +27,7 @@ const (
 	defaultMaxKeys     = 5
 	defaultHistory     = 120
 	defaultRetention   = 7 * 24 * time.Hour
+	legacyIDPrefix     = "prj_"
 )
 
 var (
@@ -140,6 +141,11 @@ func Open(dir string, pepper []byte, opts Options) (*Store, error) {
 		keyIndex: make(map[string]string),
 	}
 	if err := s.load(); err != nil {
+		db.Close()
+		audit.Close()
+		return nil, err
+	}
+	if err := s.migrateProjectIDs(); err != nil {
 		db.Close()
 		audit.Close()
 		return nil, err
@@ -704,6 +710,75 @@ func (s *Store) saveReportLocked(proj *Project) error {
 	return nil
 }
 
+// migrateProjectIDs rewrites IDs created before the prj_ prefix was dropped.
+// It runs before samples are loaded and is idempotent: after a successful save
+// no project carries the prefix, so the next start is a no-op.
+func (s *Store) migrateProjectIDs() error {
+	type reportMove struct{ oldPath, newPath string }
+
+	var moves []reportMove
+	migrated := 0
+	for _, proj := range s.projects {
+		oldID := proj.ID
+		newID := strings.TrimPrefix(oldID, legacyIDPrefix)
+		if newID == "" {
+			return fmt.Errorf("store: project with empty id after stripping %q", legacyIDPrefix)
+		}
+		if newID != oldID {
+			if _, exists := s.projects[newID]; exists {
+				return fmt.Errorf("store: cannot migrate project %s: %s already exists", oldID, newID)
+			}
+			oldPath := s.reportPath(oldID)
+			newPath := s.reportPath(newID)
+			if err := copyReportFile(oldPath, newPath); err != nil {
+				return err
+			}
+			if _, err := s.db.Exec(`UPDATE samples SET project_id = ? WHERE project_id = ?`, newID, oldID); err != nil {
+				return fmt.Errorf("store: migrate samples for %s: %w", oldID, err)
+			}
+			delete(s.projects, oldID)
+			proj.ID = newID
+			s.projects[newID] = proj
+			moves = append(moves, reportMove{oldPath: oldPath, newPath: newPath})
+			migrated++
+		}
+		for i := range proj.Keys {
+			if strings.HasPrefix(proj.Keys[i].ProjectID, legacyIDPrefix) {
+				proj.Keys[i].ProjectID = strings.TrimPrefix(proj.Keys[i].ProjectID, legacyIDPrefix)
+				migrated++
+			}
+			s.keyIndex[proj.Keys[i].ID] = proj.ID
+		}
+	}
+	if migrated == 0 {
+		return nil
+	}
+	if err := s.saveLocked(); err != nil {
+		return fmt.Errorf("store: save migrated ids: %w", err)
+	}
+	for _, m := range moves {
+		if err := os.Remove(m.oldPath); err != nil && !os.IsNotExist(err) {
+			log.Printf("store: remove pre-migration report %s: %v", m.oldPath, err)
+		}
+	}
+	s.audit.Log("project_ids_migrated", map[string]any{"count": migrated})
+	return nil
+}
+
+func copyReportFile(src, dst string) error {
+	data, err := os.ReadFile(src)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("store: read report %s: %w", src, err)
+	}
+	if err := writeAtomic(dst, data, 0o600); err != nil {
+		return fmt.Errorf("store: write report %s: %w", dst, err)
+	}
+	return nil
+}
+
 func (s *Store) loadSamples() error {
 	for _, proj := range s.projects {
 		history, err := s.queryHistory(proj.ID, s.opts.MaxHistory)
@@ -825,7 +900,7 @@ func newProjectID() (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("store: generate project id: %w", err)
 	}
-	return "prj_" + hex.EncodeToString(b), nil
+	return hex.EncodeToString(b), nil
 }
 
 func cleanName(s string) (string, error) {

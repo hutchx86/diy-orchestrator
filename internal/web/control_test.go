@@ -631,7 +631,7 @@ func TestCertRepin(t *testing.T) {
 func TestProjectPageUnknown(t *testing.T) {
 	now := time.Now().UTC()
 	srv, _ := testServer(t, 60, now)
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/prj_missing", nil))
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/missing", nil))
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rr.Code)
 	}

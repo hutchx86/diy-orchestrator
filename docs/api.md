@@ -108,7 +108,7 @@ Success is `200`:
 
     {
       "schema": "diy.enroll/v1",
-      "project": {"id":"prj_...","name":"demo-port-2","kind":"diy-port"},
+      "project": {"id":"9f2c1a44b7d8e310","name":"demo-port-2","kind":"diy-port"},
       "orchestrator": "https://orchestrator.example",
       "report_endpoint": "https://orchestrator.example/api/v1/report",
       "commands_endpoint": "https://orchestrator.example/api/v1/commands",
@@ -155,7 +155,7 @@ Response `201`:
 
     {
       "project": {
-        "id": "prj_<id>",
+        "id": "9f2c1a44b7d8e310",
         "name": "demo-key",
         "kind": "diy-key",
         "created_at": "2026-12-02T16:14:03Z",
@@ -199,13 +199,13 @@ Response `202 Accepted`:
 
     {
       "accepted": true,
-      "project_id": "prj_9f2c1a44b7d8e310",
+      "project_id": "9f2c1a44b7d8e310",
       "received_at": "2026-12-02T16:15:10Z"
     }
 
 A report replaces the previous report for the project. There is no history
-endpoint in v1; the orchestrator keeps a short in-memory numeric history for
-sparklines and drops it on restart.
+endpoint in v1; the orchestrator keeps the newest 120 numeric samples per
+project in memory and restores them from `orchestrator.db` on restart.
 
 Status codes:
 

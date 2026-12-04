@@ -316,7 +316,7 @@ func TestDeploymentKeysOnDetailPage(t *testing.T) {
 	}
 	body := rr.Body.String()
 	for _, want := range []string{"Access keys", "Add key", "TTL days", "auto-renews", p.Keys[0].ID,
-		"ID: " + strings.TrimPrefix(p.ID, "prj_")} {
+		"ID: " + p.ID} {
 		if !strings.Contains(body, want) {
 			t.Errorf("deployment page is missing %q", want)
 		}
@@ -606,11 +606,11 @@ func TestOldProjectRoutesRedirect(t *testing.T) {
 	now := time.Now().UTC()
 	srv, _ := testServer(t, 60, now)
 	cases := map[string]string{
-		"/projects":               "/deployments",
-		"/projects/new":           "/deployments/new",
-		"/projects/new/quick":     "/setup/diy-port?mode=quick",
-		"/projects/prj_abc":       "/deployments/prj_abc",
-		"/projects/prj_abc/sites": "/deployments/prj_abc/sites",
+		"/projects":           "/deployments",
+		"/projects/new":       "/deployments/new",
+		"/projects/new/quick": "/setup/diy-port?mode=quick",
+		"/projects/abc":       "/deployments/abc",
+		"/projects/abc/sites": "/deployments/abc/sites",
 	}
 	for path, want := range cases {
 		rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, path, nil))

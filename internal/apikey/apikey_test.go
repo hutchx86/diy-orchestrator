@@ -10,7 +10,7 @@ func pepper() []byte { return bytes.Repeat([]byte{7}, 32) }
 
 func TestGenerateParseVerify(t *testing.T) {
 	now := time.Now()
-	token, key, err := Generate(pepper(), "prj_1", "default", []string{ScopeReport}, 0, now)
+	token, key, err := Generate(pepper(), "9f2c1a44b7d8e310", "default", []string{ScopeReport}, 0, now)
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestParseRejects(t *testing.T) {
 
 func TestExpiry(t *testing.T) {
 	now := time.Now()
-	_, key, err := Generate(pepper(), "prj_1", "default", []string{ScopeReport}, time.Hour, now)
+	_, key, err := Generate(pepper(), "9f2c1a44b7d8e310", "default", []string{ScopeReport}, time.Hour, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestExpiry(t *testing.T) {
 
 func TestRevoked(t *testing.T) {
 	now := time.Now()
-	_, key, _ := Generate(pepper(), "prj_1", "default", []string{ScopeReport}, 0, now)
+	_, key, _ := Generate(pepper(), "9f2c1a44b7d8e310", "default", []string{ScopeReport}, 0, now)
 	key.RevokedAt = &now
 	if err := key.Usable(now); err != ErrRevoked {
 		t.Fatalf("Usable = %v, want ErrRevoked", err)
@@ -67,7 +67,7 @@ func TestRevoked(t *testing.T) {
 }
 
 func TestPublicOmitsHash(t *testing.T) {
-	_, key, _ := Generate(pepper(), "prj_1", "default", []string{ScopeReport}, 0, time.Now())
+	_, key, _ := Generate(pepper(), "9f2c1a44b7d8e310", "default", []string{ScopeReport}, 0, time.Now())
 	pub := key.Public()
 	if pub.ID != key.ID {
 		t.Fatal("public id mismatch")

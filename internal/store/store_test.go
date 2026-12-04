@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -212,6 +213,78 @@ func TestHistoryPersistsAcrossReopen(t *testing.T) {
 	}
 	if _, ok := view.History[2]["mem.used_bytes"]; !ok {
 		t.Fatal("restored sample is missing mem.used_bytes")
+	}
+}
+
+func TestMigrateLegacyProjectIDs(t *testing.T) {
+	s, dir := openTest(t, time.Hour)
+	project, token, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordReport(project.ID, project.Keys[0].ID, doc("diy-key"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	legacyID := legacyIDPrefix + project.ID
+	if _, err := s.db.Exec(`UPDATE samples SET project_id = ? WHERE project_id = ?`, legacyID, project.ID); err != nil {
+		t.Fatalf("move samples to legacy id: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	projectsPath := filepath.Join(dir, "projects.json")
+	raw, err := os.ReadFile(projectsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc persisted
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc.Projects[0].ID = legacyID
+	for i := range doc.Projects[0].Keys {
+		doc.Projects[0].Keys[i].ProjectID = legacyID
+	}
+	raw, err = json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(projectsPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyReport := filepath.Join(dir, "reports", legacyID+".json")
+	if err := os.Rename(filepath.Join(dir, "reports", project.ID+".json"), legacyReport); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dir, testPepper, Options{KeyTTL: time.Hour, KeyRenewWindow: time.Hour / 3})
+	if err != nil {
+		t.Fatalf("Open after migration: %v", err)
+	}
+	defer reopened.Close()
+
+	if _, ok := reopened.Get(legacyID); ok {
+		t.Fatal("legacy project id still present")
+	}
+	view, ok := reopened.Get(project.ID)
+	if !ok {
+		t.Fatal("migrated project missing")
+	}
+	if got := reopened.projects[project.ID].Keys[0].ProjectID; got != project.ID {
+		t.Fatalf("key project id = %q, want %q", got, project.ID)
+	}
+	if _, _, err := reopened.Authenticate(token, time.Now(), apikey.ScopeReport); err != nil {
+		t.Fatalf("key no longer authenticates after migration: %v", err)
+	}
+	if len(view.History) != 1 {
+		t.Fatalf("history = %d samples, want the sample moved with the id", len(view.History))
+	}
+	if _, err := os.Stat(legacyReport); !os.IsNotExist(err) {
+		t.Fatalf("legacy report file still present: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "reports", project.ID+".json")); err != nil {
+		t.Fatalf("migrated report file missing: %v", err)
 	}
 }
 

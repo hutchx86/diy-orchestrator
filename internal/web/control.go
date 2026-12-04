@@ -144,7 +144,6 @@ func (s *Server) handleCancelCommand(w http.ResponseWriter, r *http.Request) {
 type deploymentPage struct {
 	baseData
 	Project          store.ProjectView
-	DisplayID        string
 	Kind             string
 	KindClass        string
 	Endpoint         string
@@ -527,7 +526,6 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	return deploymentPage{
 		baseData:         base,
 		Project:          project,
-		DisplayID:        displayProjectID(project.ID),
 		Kind:             kind,
 		KindClass:        kindClass(kind),
 		Endpoint:         s.reportEndpoint(r),
