@@ -285,6 +285,10 @@ func TestManualDeploymentCanBeAssignedToHost(t *testing.T) {
 	if !ok || deployment.HostID != host.ID {
 		t.Fatalf("deployment = %+v", deployment)
 	}
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+deployment.ID, nil))
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `href="/hosts/`+host.ID+`"`) {
+		t.Fatalf("deployment page has no host link: %d %s", page.Code, page.Body.String())
+	}
 }
 
 func TestHostRenameAndDeleteGuard(t *testing.T) {

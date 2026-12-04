@@ -146,6 +146,8 @@ type deploymentPage struct {
 	Project          store.ProjectView
 	Kind             string
 	KindClass        string
+	HostID           string
+	HostName         string
 	Endpoint         string
 	LastReport       string
 	Capabilities     []string
@@ -488,6 +490,12 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	base.AlertCount = alerts
 
 	kind := projectKind(project)
+	hostName := ""
+	if project.HostID != "" {
+		if host, ok := s.cfg.Store.Get(project.HostID); ok && isHostProject(host) {
+			hostName = host.Name
+		}
+	}
 	siteFirst := kind == "diy-sdwan"
 	sites := siteViews(project)
 	spokes := make([]siteView, 0, len(sites))
@@ -564,6 +572,8 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		Project:          project,
 		Kind:             kind,
 		KindClass:        kindClass(kind),
+		HostID:           project.HostID,
+		HostName:         hostName,
 		Endpoint:         s.reportEndpoint(r),
 		LastReport:       last,
 		Capabilities:     caps,

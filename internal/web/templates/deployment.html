@@ -26,6 +26,7 @@
         </div>
         <div class="meta-row">
           <span>Last report <b>{{.LastReport}}</b></span>
+          {{if .HostID}}<span>Host <b><a class="link" href="/hosts/{{.HostID}}" data-nav>{{if .HostName}}{{.HostName}}{{else}}{{.HostID}}{{end}}</a></b></span>{{end}}
           <span>Control keys <b>{{.ControlKeys}}</b></span>
           <span>{{.EntityLabel}} <b>{{.EntityCount}}</b></span>
           <span>Capabilities <b>{{len .Capabilities}}</b></span>
