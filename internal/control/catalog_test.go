@@ -107,6 +107,12 @@ func TestHostDeployCatalog(t *testing.T) {
 		t.Fatalf("diy-key was rejected: %v", err)
 	}
 	if _, err := Normalize(a, map[string]any{
+		"project_id": "p1", "project_name": "SD-WAN", "kind": "diy-sdwan",
+		"token": "diyoe_test", "console": "192.0.2.1",
+	}); err != nil {
+		t.Fatalf("diy-sdwan was rejected: %v", err)
+	}
+	if _, err := Normalize(a, map[string]any{
 		"project_id": "p1", "project_name": "Port One", "kind": "diy-switch",
 		"token": "diyoe_test", "console": "192.0.2.1",
 	}); err == nil {

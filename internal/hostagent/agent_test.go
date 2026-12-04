@@ -530,6 +530,114 @@ func TestUndeployKeyUsesInstanceManager(t *testing.T) {
 	}
 }
 
+func TestDeploySDWANUsesHubInstaller(t *testing.T) {
+	script := `#!/bin/sh
+printf '%s\n' "$@" > "$DEPLOY_OUT"
+`
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /install/diy-sdwan.sh", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, script)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	a, err := New(Config{
+		Endpoint:   srv.URL,
+		ReportKey:  "report-key",
+		ControlKey: "control-key",
+		Hostname:   "host-a",
+		StateDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsFile := filepath.Join(t.TempDir(), "args")
+	t.Setenv("DEPLOY_OUT", argsFile)
+	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
+		"project_id": "proj-sdwan", "project_name": "SD-WAN Hub", "kind": "diy-sdwan",
+		"token": "diyoe_sdwan_token", "console": "ignored", "instance_name": "main",
+		"parent_iface": "ignored", "accel": "auto",
+	}})
+	if res.Status != "succeeded" {
+		t.Fatalf("deploy = %+v", res)
+	}
+	if res.Result["unit"] != "sdwand.service" || res.Result["hub_firewall"] != "off" {
+		t.Fatalf("result = %+v", res.Result)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--orchestrator", srv.URL, "--name", "main"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("installer args missing %q: %s", want, args)
+		}
+	}
+	for _, unwanted := range []string{"--console", "--parent-iface", "--accel"} {
+		if strings.Contains(string(args), unwanted) {
+			t.Errorf("sdwan installer received %q: %s", unwanted, args)
+		}
+	}
+	marker, err := os.ReadFile(filepath.Join(a.stateDir, "deployments", "proj-sdwan.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(marker), "sdwand.service") || !strings.Contains(string(marker), "/opt/sdwan") {
+		t.Fatalf("marker = %s", marker)
+	}
+}
+
+func TestUndeploySDWANRemovesUnitAndEnv(t *testing.T) {
+	root := t.TempDir()
+	a, err := New(Config{
+		Endpoint:   "https://orchestrator.example",
+		ReportKey:  "report-key",
+		ControlKey: "control-key",
+		Hostname:   "host-a",
+		StateDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.systemRoot = root
+	var calls []string
+	a.runSystemctl = func(_ context.Context, args ...string) error {
+		calls = append(calls, strings.Join(args, " "))
+		return nil
+	}
+	unitPath := filepath.Join(root, "etc/systemd/system/sdwand.service")
+	envPath := filepath.Join(root, "etc/sdwand/env")
+	for path, content := range map[string]string{unitPath: "[Unit]\n", envPath: "DIY_ORCHESTRATOR_KEY=x\n"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.saveDeployment(deploymentMarker{
+		ProjectID: "proj-sdwan", Kind: "diy-sdwan", Instance: "main",
+		Unit: "sdwand.service", Dir: "/opt/sdwan", DeployedAt: fixedNow(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res := a.execute(context.Background(), command{Action: "host.undeploy", Params: map[string]any{
+		"project_id": "proj-sdwan",
+	}})
+	if res.Status != "succeeded" {
+		t.Fatalf("undeploy = %+v", res)
+	}
+	for _, path := range []string{unitPath, envPath, a.deploymentPath("proj-sdwan")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s still exists: %v", path, err)
+		}
+	}
+	want := []string{"disable --now sdwand.service", "daemon-reload"}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("systemctl calls = %v, want %v", calls, want)
+	}
+}
+
 func TestDeployFailureDoesNotLeakToken(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /install/diy-port.sh", func(w http.ResponseWriter, r *http.Request) {

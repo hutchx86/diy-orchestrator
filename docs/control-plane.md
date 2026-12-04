@@ -172,11 +172,13 @@ same arguments.
 deployment, assigns `HostID`, issues a one-time enrollment token and queues the
 command. The agent downloads the integration installer from the orchestrator,
 runs it with the token in `DIY_ORCHESTRATOR_TOKEN` rather than argv, and records
-a deployment marker so a redelivered command does not reinstall. `diy-port` and
-`diy-key` have host installers. The diy-key installer clones the project,
-builds a venv, creates the instance with its own instance manager and writes the
-orchestrator keys into the instance's `diykey.env`; PostgreSQL and optional AI
-models are separate setup.
+a deployment marker so a redelivered command does not reinstall. `diy-port`,
+`diy-key` and `diy-sdwan` have host installers. The diy-key installer clones the
+project, builds a venv, creates the instance with its own instance manager and
+writes the orchestrator keys into the instance's `diykey.env`; PostgreSQL and
+optional AI models are separate setup. The diy-sdwan installer builds the Go
+binary, starts a full WireGuard hub with `-manage-hub-wg`, an empty inventory
+and a loopback password UI, and leaves `-enforce-hub-forwarding` off.
 
 The host page's Reinstall action rotates the deployment's active report and
 control keys, issues a fresh token and queues `host.deploy` with `force:true`,
@@ -347,8 +349,9 @@ orchestrator host.
   the action again.
 - The agent is trusted to honour its capability list and preconditions.
 - `host.deploy` and `host.undeploy` are Linux/systemd only and currently support
-  diy-port and diy-key. They run the installer as root, so the orchestrator and
-  its TLS path are part of the host's trusted computing base. The macOS agent
-  supports monitoring and `host.update` but not integration deploy or uninstall.
+  diy-port, diy-key and diy-sdwan. They run the installer as root, so the
+  orchestrator and its TLS path are part of the host's trusted computing base.
+  The macOS agent supports monitoring and `host.update` but not integration
+  deploy or uninstall.
 - `host.deploy` uses a 30-minute delivery lease because dependency installation
   can exceed the normal 60-second lease.

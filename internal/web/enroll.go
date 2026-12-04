@@ -22,6 +22,9 @@ var diyHostInstall []byte
 //go:embed install/diy-key.sh
 var diyKeyInstall []byte
 
+//go:embed install/diy-sdwan.sh
+var diySDWANInstall []byte
+
 const defaultReportInterval = 30
 
 var (
@@ -95,6 +98,13 @@ func (s *Server) handleKeyInstall(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", `inline; filename="diy-key-host-install.sh"`)
 	_, _ = w.Write(diyKeyInstall)
+}
+
+func (s *Server) handleSDWANInstall(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", `inline; filename="diy-sdwan-host-install.sh"`)
+	_, _ = w.Write(diySDWANInstall)
 }
 
 func (s *Server) handleHostInstall(w http.ResponseWriter, _ *http.Request) {

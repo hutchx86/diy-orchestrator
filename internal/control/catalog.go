@@ -42,7 +42,7 @@ type Action struct {
 
 // HostDeployKinds lists the integrations the host agent can install today.
 // The host deploy form and the agent validator both use this list.
-var HostDeployKinds = []string{"diy-port", "diy-key"}
+var HostDeployKinds = []string{"diy-port", "diy-key", "diy-sdwan"}
 
 var catalogs = map[string][]Action{
 	"diy-host": {

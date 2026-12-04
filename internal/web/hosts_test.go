@@ -24,12 +24,17 @@ func TestHostInstallCommand(t *testing.T) {
 	}
 }
 
-func TestDiyKeyInstallerServed(t *testing.T) {
+func TestIntegrationInstallersServed(t *testing.T) {
 	now := time.Now().UTC()
 	srv, _ := testServer(t, 60, now)
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/install/diy-key.sh", nil))
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "diy-key instance") {
-		t.Fatalf("installer = %d: %s", rr.Code, rr.Body.String())
+	for path, want := range map[string]string{
+		"/install/diy-key.sh":   "diy-key instance",
+		"/install/diy-sdwan.sh": "-manage-hub-wg",
+	} {
+		rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, path, nil))
+		if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), want) {
+			t.Fatalf("%s = %d: %s", path, rr.Code, rr.Body.String())
+		}
 	}
 }
 
@@ -104,8 +109,10 @@ func TestHostDeployQueuesCommandAndAssignsHost(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Add deployment") {
 		t.Fatalf("deploy form = %d: %s", page.Code, page.Body.String())
 	}
-	if !strings.Contains(page.Body.String(), `value="diy-key"`) {
-		t.Fatal("deploy form does not offer diy-key")
+	for _, kind := range []string{"diy-key", "diy-sdwan"} {
+		if !strings.Contains(page.Body.String(), `value="`+kind+`"`) {
+			t.Fatalf("deploy form does not offer %s", kind)
+		}
 	}
 
 	csrf, cookie := csrfPair(t, srv.Handler())

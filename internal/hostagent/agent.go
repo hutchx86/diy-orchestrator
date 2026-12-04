@@ -569,6 +569,8 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		installer = "/install/diy-port.sh"
 	case "diy-key":
 		installer = "/install/diy-key.sh"
+	case "diy-sdwan":
+		installer = "/install/diy-sdwan.sh"
 	default:
 		return commandResult{Status: "failed", Error: fmt.Sprintf("no installer for integration %q", kind)}
 	}
@@ -594,8 +596,10 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		if console != "" {
 			args = append(args, "--console", console)
 		}
+	case "diy-sdwan":
+		// The hub is named by the deployment; no per-site console is needed here.
 	}
-	if parent != "" {
+	if parent != "" && kind != "diy-sdwan" {
 		args = append(args, "--parent-iface", parent)
 	}
 	run := exec.CommandContext(ctx, "/bin/sh", args...)
@@ -620,6 +624,9 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	case "diy-key":
 		unit = "diy-key-instance-" + instance + ".service"
 		sourceDir = "/opt/diy-key"
+	case "diy-sdwan":
+		unit = "sdwand.service"
+		sourceDir = "/opt/sdwan"
 	}
 	marker := deploymentMarker{
 		ProjectID:   projectID,
@@ -633,17 +640,21 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	if err := a.saveDeployment(marker); err != nil {
 		return commandResult{Status: "failed", Error: "record deployment: " + err.Error()}
 	}
-	return commandResult{
-		Status: "succeeded",
-		Result: map[string]any{
-			"deployed":     true,
-			"project_id":   projectID,
-			"project_name": projectName,
-			"kind":         kind,
-			"instance":     instance,
-			"unit":         unit,
-		},
+	result := map[string]any{
+		"deployed":     true,
+		"project_id":   projectID,
+		"project_name": projectName,
+		"kind":         kind,
+		"instance":     instance,
+		"unit":         unit,
 	}
+	if kind == "diy-sdwan" {
+		result["web_ui"] = "http://127.0.0.1:8080"
+		result["web_user"] = "admin"
+		result["password_file"] = "/etc/sdwand/web-password"
+		result["hub_firewall"] = "off"
+	}
+	return commandResult{Status: "succeeded", Result: result}
 }
 
 func (a *Agent) undeploy(ctx context.Context, raw map[string]any) commandResult {
@@ -671,6 +682,8 @@ func (a *Agent) undeploy(ctx context.Context, raw map[string]any) commandResult 
 		return a.undeployPort(ctx, markerPath, projectID, marker)
 	case "diy-key":
 		return a.undeployKey(ctx, markerPath, projectID, marker)
+	case "diy-sdwan":
+		return a.undeploySDWAN(ctx, markerPath, projectID, marker)
 	default:
 		return commandResult{Status: "failed", Error: fmt.Sprintf("unsupported integration %q", marker.Kind)}
 	}
@@ -753,6 +766,38 @@ func (a *Agent) undeployKey(ctx context.Context, markerPath, projectID string, m
 		return commandResult{Status: "failed", Error: "remove deployment marker: " + err.Error()}
 	}
 	return undeployResult(projectID, marker.Kind, instance, unit)
+}
+
+func (a *Agent) undeploySDWAN(ctx context.Context, markerPath, projectID string, marker deploymentMarker) commandResult {
+	unit := marker.Unit
+	if unit == "" {
+		unit = "sdwand.service"
+	}
+	if unit != "sdwand.service" {
+		return commandResult{Status: "failed", Error: "deployment marker has an invalid unit name"}
+	}
+	unitPath := filepath.Join(a.systemRoot, "etc/systemd/system", unit)
+	if _, err := os.Stat(unitPath); err == nil {
+		if err := a.runSystemctl(ctx, "disable", "--now", unit); err != nil {
+			return commandResult{Status: "failed", Error: "stop unit: " + err.Error()}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return commandResult{Status: "failed", Error: "inspect unit: " + err.Error()}
+	}
+	if err := os.Remove(unitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return commandResult{Status: "failed", Error: "remove unit: " + err.Error()}
+	}
+	envPath := filepath.Join(a.systemRoot, "etc/sdwand/env")
+	if err := os.Remove(envPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return commandResult{Status: "failed", Error: "remove orchestrator env: " + err.Error()}
+	}
+	if err := a.runSystemctl(ctx, "daemon-reload"); err != nil {
+		return commandResult{Status: "failed", Error: "reload systemd: " + err.Error()}
+	}
+	if err := os.Remove(markerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return commandResult{Status: "failed", Error: "remove deployment marker: " + err.Error()}
+	}
+	return undeployResult(projectID, marker.Kind, marker.Instance, unit)
 }
 
 func undeployResult(projectID, kind, instance, unit string) commandResult {
