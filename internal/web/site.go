@@ -441,17 +441,78 @@ func siteRoutes(project store.ProjectView, site siteView) []routeView {
 	}
 	out := make([]routeView, 0)
 	for _, peer := range siteViews(project) {
-		if peer.ID == site.ID || peer.Hub {
+		if peer.ID == site.ID || peer.Hub || !site.exposureSelects(peer.ID) {
+			continue
+		}
+		allowed := make([]string, 0, len(peer.SubnetsList))
+		for _, subnet := range peer.SubnetsList {
+			if site.egressAllows(peer.ID, subnet) && peer.ingressAllows(site.ID, subnet) {
+				allowed = append(allowed, subnet)
+			}
+		}
+		subnets := "not reported"
+		if len(allowed) > 0 {
+			subnets = strings.Join(allowed, ", ")
+		} else if len(peer.SubnetsList) > 0 {
 			continue
 		}
 		out = append(out, routeView{
 			PeerID:   peer.ID,
 			PeerName: peer.Name,
-			Subnets:  peer.Subnets,
+			Subnets:  subnets,
 			Disabled: disabled[peer.ID],
 		})
 	}
 	return out
+}
+
+func (v siteView) exposureSelects(remoteID string) bool {
+	if v.ExposurePolicy == nil || (v.ExposurePolicy.EgressAll && v.ExposurePolicy.IngressAll) {
+		return true
+	}
+	egress := v.ExposurePolicy.EgressAll || hasPeerExposure(v.ExposurePolicy.Egress, remoteID)
+	ingress := v.ExposurePolicy.IngressAll || hasPeerExposure(v.ExposurePolicy.Ingress, remoteID)
+	return egress && ingress
+}
+
+func hasPeerExposure(entries []peerExposure, remoteID string) bool {
+	for _, entry := range entries {
+		if entry.SiteID == remoteID {
+			return true
+		}
+	}
+	return false
+}
+
+func (v siteView) egressAllows(remoteID, subnet string) bool {
+	if v.ExposurePolicy == nil || v.ExposurePolicy.EgressAll {
+		return true
+	}
+	return peerAllowsSubnet(v.ExposurePolicy.Egress, remoteID, subnet)
+}
+
+func (v siteView) ingressAllows(remoteID, subnet string) bool {
+	if v.ExposurePolicy == nil || v.ExposurePolicy.IngressAll {
+		return true
+	}
+	return peerAllowsSubnet(v.ExposurePolicy.Ingress, remoteID, subnet)
+}
+
+func peerAllowsSubnet(entries []peerExposure, remoteID, subnet string) bool {
+	for _, entry := range entries {
+		if entry.SiteID != remoteID {
+			continue
+		}
+		if entry.AllSubnets {
+			return true
+		}
+		for _, allowed := range entry.Subnets {
+			if allowed == subnet {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Server) handleSiteRoutes(w http.ResponseWriter, r *http.Request) {

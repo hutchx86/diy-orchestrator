@@ -422,7 +422,7 @@ func TestSiteFirst(t *testing.T) {
 		t.Fatalf("site status = %d", site.Code)
 	}
 	sbody := site.Body.String()
-	for _, want := range []string{"Manage this site", "site-stats", "Throughput", "RX", "TX", "Handshake", "Sync now", "Delete", "Route overrides", "No other sites", `href="` + base + `" data-nav`,
+	for _, want := range []string{"Manage this site", "site-stats", "Throughput", "RX", "TX", "Handshake", "Sync now", "Delete", "Route overrides", "No routes allowed", `href="` + base + `" data-nav`,
 		"Exposure", "restricted", "Subnets", "192.0.2.0/24", "Endpoint", "site-a.example:51820", "Cert URL", "console.example/cert.pem"} {
 		if !strings.Contains(sbody, want) {
 			t.Errorf("site page is missing %q", want)
@@ -513,6 +513,14 @@ func TestSiteExposureEditor(t *testing.T) {
 				{Key: "exposure", Label: "Exposure", Value: "open", Severity: "info"},
 			},
 		},
+		{
+			ID: "site-c", Kind: "site", Name: "Site C", Health: "ok",
+			States: []info.State{
+				{Key: "role", Label: "Role", Value: "spoke", Severity: "info"},
+				{Key: "lan_subnets", Label: "LAN subnets", Value: "203.0.113.0/24", Severity: "info"},
+				{Key: "exposure", Label: "Exposure", Value: "open", Severity: "info"},
+			},
+		},
 	}
 	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
 		t.Fatal(err)
@@ -539,6 +547,9 @@ func TestSiteExposureEditor(t *testing.T) {
 	}
 	if strings.Contains(body, `name="param_peer_id" value="hub"`) {
 		t.Error("the hub must not have a route override")
+	}
+	if strings.Contains(body, `name="param_peer_id" value="site-c"`) {
+		t.Error("a peer blocked by exposure must not have a route override")
 	}
 
 	hub := serve(h, httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID+"/sites/hub", nil))
