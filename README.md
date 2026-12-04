@@ -294,6 +294,27 @@ uninstall its unit and show its command history. Integration deploy and
 uninstall are Linux/systemd only; the macOS agent supports monitoring and
 self-update.
 
+## Production TLS
+
+Run the orchestrator on loopback and let a reverse proxy terminate TLS:
+
+```
+diyorchestrator \
+  -state-dir /var/lib/diy-orchestrator \
+  -listen 127.0.0.1:8097 \
+  -behind-tls-proxy \
+  -public-url https://orchestrator.example.com
+```
+
+`packaging/caddy/Caddyfile.example` is a minimal Caddy front end. Set the OIDC
+redirect URL to the HTTPS callback, add the host agents with the HTTPS endpoint,
+and do not expose the plaintext relay on a public interface. The relay's private
+source filter is a development aid, not a substitute for TLS.
+
+The built-in `-tls-cert` and `-tls-key` flags are an alternative when no proxy is
+used. Keep the state directory on persistent storage and back it up before
+changing the certificate or proxy.
+
 ## Configuration
 
 | Flag | Default | Meaning |

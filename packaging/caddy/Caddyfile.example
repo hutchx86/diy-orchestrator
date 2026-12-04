@@ -1,0 +1,9 @@
+# Caddy terminates TLS and forwards to the loopback orchestrator.
+# Run the orchestrator with:
+#   -listen 127.0.0.1:8097 -behind-tls-proxy -public-url https://orchestrator.example.com
+# Do not expose the plaintext relay (8099) on a public interface.
+
+orchestrator.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8097
+}
