@@ -170,6 +170,7 @@ type deploymentPage struct {
 	Usage            []usageView
 	Keys             []keyRow
 	Commands         []commandView
+	Outage           *outageView
 	Notice           string
 	Error            string
 }
@@ -574,6 +575,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		Usage:            s.buildUsage(project),
 		Keys:             keyRows(project, s.now(), s.cfg.Store.KeyRenewWindow()),
 		Commands:         commands,
+		Outage:           toOutageView(project.LastOutage, s.now()),
 		Notice:           notice,
 		Error:            errMsg,
 	}

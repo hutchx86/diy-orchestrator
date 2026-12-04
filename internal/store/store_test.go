@@ -126,6 +126,34 @@ func TestRevoke(t *testing.T) {
 	}
 }
 
+func TestRecordReportUsesCollectedTimeAndOutage(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	project, _, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	received := time.Now().UTC()
+	collected := received.Add(-2 * time.Hour)
+	report := doc("diy-key")
+	report.CollectedAt = collected
+	report.Outage = &info.Outage{
+		Start: collected, End: received, Failures: 4, LastError: "connection refused",
+	}
+	if err := s.RecordReport(project.ID, project.Keys[0].ID, report, received); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := s.Get(project.ID)
+	if len(view.HistoryTimes) != 1 || !view.HistoryTimes[0].Equal(collected) {
+		t.Fatalf("history times = %v, want %v", view.HistoryTimes, collected)
+	}
+	if view.LastOutage == nil || view.LastOutage.Failures != 4 {
+		t.Fatalf("last outage = %+v", view.LastOutage)
+	}
+	if view.LastReportAt == nil || !view.LastReportAt.Equal(received) {
+		t.Fatalf("last report = %v, want receive time %v", view.LastReportAt, received)
+	}
+}
+
 func TestDeleteKeyRequiresRevoked(t *testing.T) {
 	s, _ := openTest(t, time.Hour)
 	project, token, err := s.CreateProject("key-1", "diy-key", 0)
@@ -185,7 +213,7 @@ func TestDeleteProject(t *testing.T) {
 	if _, err := os.Stat(reportPath); !os.IsNotExist(err) {
 		t.Fatalf("report file still present: %v", err)
 	}
-	if history, err := s.queryHistory(project.ID, 10); err != nil || len(history) != 0 {
+	if history, _, err := s.queryHistory(project.ID, 10); err != nil || len(history) != 0 {
 		t.Fatalf("samples after delete = %v, %v", history, err)
 	}
 	if err := s.DeleteProject(project.ID); err != ErrNotFound {

@@ -221,6 +221,9 @@ main { min-width: 0; overflow: auto; }
 .spark.k-phone { color: #c084fc; }
 .spark.k-other { color: var(--muted); }
 .spark-empty { height: 42px; margin: 2px 0 8px; }
+.spark-gap { fill: var(--warn); opacity: .18; }
+.spark-gap-label { color: var(--warn); font-size: 10px; margin: -4px 0 6px; }
+.relay-note { color: var(--warn); font-size: 10px; margin: 2px 0 4px; }
 
 .card-foot {
   display: flex; align-items: center; gap: 8px;

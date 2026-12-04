@@ -360,6 +360,44 @@ func TestRevokedKeyCanBeDeleted(t *testing.T) {
 	}
 }
 
+func TestDeploymentShowsGapAndOutage(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+
+	mk := func(at time.Time) info.DeviceInfo {
+		return info.DeviceInfo{
+			Schema: info.SchemaV1, CollectedAt: at, Kind: "diy-key",
+			Instance: info.Instance{ID: "dev-1", Name: "dev-1", Health: "ok"},
+			Metrics:  []info.Metric{{Key: "cpu.percent", Label: "CPU", Unit: "percent", Value: 10}},
+		}
+	}
+	for _, at := range []time.Time{
+		now.Add(-20 * time.Minute), now.Add(-20*time.Minute + 5*time.Second),
+		now.Add(-20*time.Minute + 10*time.Second), now.Add(-10 * time.Minute),
+	} {
+		if err := st.RecordReport(p.ID, p.Keys[0].ID, mk(at), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report := mk(now)
+	report.Outage = &info.Outage{
+		Start: now.Add(-20 * time.Minute), End: now, Failures: 7,
+		LastError: "connection refused",
+	}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, report, now); err != nil {
+		t.Fatal(err)
+	}
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	body := rr.Body.String()
+	for _, want := range []string{"spark-gap", "Last relay outage", "connection refused", "7 failed"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("deployment page missing %q", want)
+		}
+	}
+}
+
 func TestSecretResultOneTimeReveal(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)

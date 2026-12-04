@@ -39,6 +39,20 @@ type DeviceInfo struct {
 	// Capabilities lists the control actions the agent can execute. It is
 	// optional so a monitoring-only agent remains valid.
 	Capabilities []string `json:"capabilities,omitempty"`
+
+	// Outage is present on the first report after an agent could not reach
+	// the orchestrator. It is a transport event, not a device state.
+	Outage *Outage `json:"outage,omitempty"`
+}
+
+// Outage describes a period between the agent's first failed report and the
+// first success after it. Start and end are UTC.
+type Outage struct {
+	Start     time.Time `json:"start"`
+	End       time.Time `json:"end"`
+	Failures  int       `json:"failures"`
+	LastError string    `json:"last_error,omitempty"`
+	Restarted bool      `json:"restarted,omitempty"`
 }
 
 // Instance identifies the daemon instance and its coarse health.

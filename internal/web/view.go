@@ -35,10 +35,50 @@ type deviceView struct {
 	Footer      string
 	SparkLine   string
 	SparkArea   string
+	Gaps        []sparkGap
+	GapLabel    string
+	Outage      *outageView
 	Stale       bool
 	Error       string
 	LastReport  string
 	Alert       bool
+}
+
+type seriesPoint struct {
+	At    time.Time
+	Value float64
+}
+
+type sparkGap struct {
+	X     float64
+	Width float64
+}
+
+type outageView struct {
+	Start     string
+	End       string
+	Duration  string
+	Failures  int
+	LastError string
+	Restarted bool
+}
+
+func toOutageView(o *info.Outage, now time.Time) *outageView {
+	if o == nil {
+		return nil
+	}
+	end := o.End
+	if end.IsZero() {
+		end = now
+	}
+	return &outageView{
+		Start:     o.Start.Format("2006-01-02 15:04:05"),
+		End:       end.Format("2006-01-02 15:04:05"),
+		Duration:  shortDuration(end.Sub(o.Start)),
+		Failures:  o.Failures,
+		LastError: o.LastError,
+		Restarted: o.Restarted,
+	}
 }
 
 type metricView struct {
@@ -85,6 +125,7 @@ func (s *Server) deviceView(p store.ProjectView, now time.Time) deviceView {
 		HealthLabel: "Awaiting",
 		Stale:       true,
 		Footer:      "no report yet",
+		Outage:      toOutageView(p.LastOutage, now),
 	}
 	if p.Kind == "" {
 		v.KindLabel = "project"
@@ -149,8 +190,8 @@ func (s *Server) deviceView(p store.ProjectView, now time.Time) deviceView {
 			v.Footer = fmt.Sprintf("%d entities, reported %s ago", v.EntityCount, v.LastReport)
 		}
 	}
-	points := history(p.History, primaryKey(d.Kind))
-	v.SparkLine, v.SparkArea = spark(points)
+	points := series(p.History, p.HistoryTimes, primaryKey(d.Kind))
+	v.SparkLine, v.SparkArea, v.Gaps, v.GapLabel = spark(points)
 	return v
 }
 
@@ -473,51 +514,100 @@ func primaryKey(kind string) string {
 	return ""
 }
 
-func history(samples []map[string]float64, key string) []float64 {
+func series(samples []map[string]float64, times []time.Time, key string) []seriesPoint {
 	if key == "" {
 		return nil
 	}
-	out := make([]float64, 0, len(samples))
-	for _, s := range samples {
-		if v, ok := s[key]; ok {
-			out = append(out, v)
+	out := make([]seriesPoint, 0, len(samples))
+	for i, s := range samples {
+		v, ok := s[key]
+		if !ok {
+			continue
 		}
+		var at time.Time
+		if i < len(times) {
+			at = times[i]
+		}
+		out = append(out, seriesPoint{At: at, Value: v})
 	}
 	return out
 }
 
-func spark(points []float64) (string, string) {
+func spark(points []seriesPoint) (string, string, []sparkGap, string) {
 	const w, h, pad = 300.0, 42.0, 3.0
 	if len(points) == 0 {
-		return "", ""
+		return "", "", nil, ""
 	}
 	if len(points) == 1 {
-		points = []float64{points[0], points[0]}
+		points = append(points, seriesPoint{At: points[0].At.Add(time.Second), Value: points[0].Value})
 	}
-	min, max := points[0], points[0]
-	for _, v := range points {
-		if v < min {
-			min = v
+	min, max := points[0].Value, points[0].Value
+	for _, p := range points {
+		if p.Value < min {
+			min = p.Value
 		}
-		if v > max {
-			max = v
+		if p.Value > max {
+			max = p.Value
 		}
 	}
 	if max == min {
 		max = min + 1
 	}
+
+	t0, t1 := points[0].At, points[len(points)-1].At
+	timeAxis := !t0.IsZero() && t1.After(t0)
 	x := func(i int) float64 {
+		if timeAxis {
+			return pad + float64(points[i].At.Sub(t0))/float64(t1.Sub(t0))*(w-2*pad)
+		}
 		return pad + float64(i)*(w-2*pad)/float64(len(points)-1)
 	}
 	y := func(v float64) float64 {
 		return h - pad - (v-min)/(max-min)*(h-2*pad)
 	}
+
+	var gaps []sparkGap
+	gapLabel := ""
+	if timeAxis {
+		deltas := make([]time.Duration, 0, len(points)-1)
+		for i := 1; i < len(points); i++ {
+			d := points[i].At.Sub(points[i-1].At)
+			if d > 0 {
+				deltas = append(deltas, d)
+			}
+		}
+		if len(deltas) > 0 {
+			sort.Slice(deltas, func(i, j int) bool { return deltas[i] < deltas[j] })
+			// Use the lower quartile as the normal cadence: a long outage
+			// can dominate the median when there are only a few samples.
+			normal := deltas[len(deltas)/4]
+			threshold := 3 * normal
+			if threshold < 60*time.Second {
+				threshold = 60 * time.Second
+			}
+			var widest time.Duration
+			for i := 1; i < len(points); i++ {
+				d := points[i].At.Sub(points[i-1].At)
+				if d <= threshold {
+					continue
+				}
+				gaps = append(gaps, sparkGap{X: x(i - 1), Width: x(i) - x(i-1)})
+				if d > widest {
+					widest = d
+				}
+			}
+			if widest > 0 {
+				gapLabel = shortDuration(widest)
+			}
+		}
+	}
+
 	var b strings.Builder
-	fmt.Fprintf(&b, "M%.1f %.1f", x(0), y(points[0]))
+	fmt.Fprintf(&b, "M%.1f %.1f", x(0), y(points[0].Value))
 	for i := 1; i < len(points); i++ {
-		fmt.Fprintf(&b, "L%.1f %.1f", x(i), y(points[i]))
+		fmt.Fprintf(&b, "L%.1f %.1f", x(i), y(points[i].Value))
 	}
 	line := b.String()
 	area := fmt.Sprintf("%sL%.1f %.1fL%.1f %.1fZ", line, x(len(points)-1), h-pad, x(0), h-pad)
-	return line, area
+	return line, area, gaps, gapLabel
 }

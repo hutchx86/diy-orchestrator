@@ -59,9 +59,13 @@ type Project struct {
 	LastReportAt *time.Time   `json:"last_report_at,omitempty"`
 
 	// Report is the latest report, also stored in reports/<id>.json. History is
-	// the in-memory tail of the samples table in orchestrator.db.
-	Report  *info.DeviceInfo     `json:"-"`
-	History []map[string]float64 `json:"-"`
+	// the in-memory tail of the samples table in orchestrator.db; HistoryTimes
+	// is the matching collected_at for each entry.
+	Report       *info.DeviceInfo     `json:"-"`
+	History      []map[string]float64 `json:"-"`
+	HistoryTimes []time.Time          `json:"-"`
+	// LastOutage is the most recent transport outage the agent reported.
+	LastOutage *info.Outage `json:"last_outage,omitempty"`
 }
 
 // ProjectView is the safe external shape.
@@ -74,6 +78,8 @@ type ProjectView struct {
 	LastReportAt *time.Time           `json:"last_report_at,omitempty"`
 	Report       *info.DeviceInfo     `json:"report,omitempty"`
 	History      []map[string]float64 `json:"-"`
+	HistoryTimes []time.Time          `json:"-"`
+	LastOutage   *info.Outage         `json:"last_outage,omitempty"`
 }
 
 type persisted struct {
@@ -582,12 +588,23 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 	}
 
 	at := now.UTC()
+	collected := d.CollectedAt.UTC()
 	prevReport, prevLast, prevUsed := proj.Report, proj.LastReportAt, key.LastUsedAt
-	proj.Report = &d
+	prevOutage := proj.LastOutage
+	prevHistory, prevTimes := proj.History, proj.HistoryTimes
+	latest := proj.Report == nil || !collected.Before(proj.Report.CollectedAt)
+	if latest {
+		proj.Report = &d
+	}
 	proj.LastReportAt = &at
 	key.LastUsedAt = &at
+	if d.Outage != nil {
+		proj.LastOutage = d.Outage
+	}
 	restore := func() {
 		proj.Report, proj.LastReportAt, key.LastUsedAt = prevReport, prevLast, prevUsed
+		proj.LastOutage = prevOutage
+		proj.History, proj.HistoryTimes = prevHistory, prevTimes
 	}
 
 	sample := numericMetrics(d)
@@ -596,15 +613,17 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 		restore()
 		return fmt.Errorf("store: begin sample write: %w", err)
 	}
-	if err := s.insertSamples(tx, projectID, at, sample); err != nil {
+	if err := s.insertSamples(tx, projectID, collected, at, sample); err != nil {
 		tx.Rollback()
 		restore()
 		return err
 	}
-	if err := s.saveReportLocked(proj); err != nil {
-		tx.Rollback()
-		restore()
-		return err
+	if latest {
+		if err := s.saveReportLocked(proj); err != nil {
+			tx.Rollback()
+			restore()
+			return err
+		}
 	}
 	if err := s.saveLocked(); err != nil {
 		tx.Rollback()
@@ -616,10 +635,8 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 		return fmt.Errorf("store: commit samples: %w", err)
 	}
 
-	proj.History = append(proj.History, sample)
-	if len(proj.History) > s.opts.MaxHistory {
-		proj.History = proj.History[len(proj.History)-s.opts.MaxHistory:]
-	}
+	proj.History, proj.HistoryTimes = appendHistory(
+		proj.History, proj.HistoryTimes, sample, collected, s.opts.MaxHistory)
 	s.audit.Log("report_accepted", map[string]any{
 		"project_id": projectID, "key_id": keyID, "kind": d.Kind,
 		"instance_id": d.Instance.ID,
@@ -627,14 +644,14 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 	return nil
 }
 
-func (s *Store) insertSamples(tx *sql.Tx, projectID string, at time.Time, metrics map[string]float64) error {
+func (s *Store) insertSamples(tx *sql.Tx, projectID string, collected, received time.Time, metrics map[string]float64) error {
 	stmt, err := tx.Prepare(`INSERT INTO samples (project_id, collected_at, metric, value)
 VALUES (?, ?, ?, ?)
 ON CONFLICT(project_id, metric, collected_at) DO UPDATE SET value = excluded.value`)
 	if err != nil {
 		return fmt.Errorf("store: prepare sample insert: %w", err)
 	}
-	ts := at.UnixNano()
+	ts := collected.UnixNano()
 	for metric, value := range metrics {
 		if _, err := stmt.Exec(projectID, ts, metric, value); err != nil {
 			stmt.Close()
@@ -644,7 +661,7 @@ ON CONFLICT(project_id, metric, collected_at) DO UPDATE SET value = excluded.val
 	if err := stmt.Close(); err != nil {
 		return fmt.Errorf("store: close sample insert: %w", err)
 	}
-	cutoff := at.Add(-s.opts.SampleRetention).UnixNano()
+	cutoff := received.Add(-s.opts.SampleRetention).UnixNano()
 	if _, err := tx.Exec(`DELETE FROM samples WHERE collected_at < ?`, cutoff); err != nil {
 		return fmt.Errorf("store: prune samples: %w", err)
 	}
@@ -820,11 +837,11 @@ func copyReportFile(src, dst string) error {
 
 func (s *Store) loadSamples() error {
 	for _, proj := range s.projects {
-		history, err := s.queryHistory(proj.ID, s.opts.MaxHistory)
+		history, times, err := s.queryHistory(proj.ID, s.opts.MaxHistory)
 		if err != nil {
 			return fmt.Errorf("store: load samples for %s: %w", proj.ID, err)
 		}
-		proj.History = history
+		proj.History, proj.HistoryTimes = history, times
 	}
 	return nil
 }
@@ -832,9 +849,9 @@ func (s *Store) loadSamples() error {
 // queryHistory returns the newest limit timestamps, oldest first, with every
 // metric recorded at each timestamp. The window function keeps the limit
 // per timestamp rather than per row, so a sample set stays aligned.
-func (s *Store) queryHistory(projectID string, limit int) ([]map[string]float64, error) {
+func (s *Store) queryHistory(projectID string, limit int) ([]map[string]float64, []time.Time, error) {
 	if limit <= 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	rows, err := s.db.Query(`
 SELECT collected_at, metric, value FROM (
@@ -843,7 +860,7 @@ SELECT collected_at, metric, value FROM (
 	FROM samples WHERE project_id = ?
 ) WHERE rn <= ? ORDER BY collected_at ASC`, projectID, limit)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
@@ -854,7 +871,7 @@ SELECT collected_at, metric, value FROM (
 		var metric string
 		var value float64
 		if err := rows.Scan(&ts, &metric, &value); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		sample := byTime[ts]
 		if sample == nil {
@@ -865,13 +882,39 @@ SELECT collected_at, metric, value FROM (
 		sample[metric] = value
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make([]map[string]float64, 0, len(order))
+	times := make([]time.Time, 0, len(order))
 	for _, ts := range order {
 		out = append(out, byTime[ts])
+		times = append(times, time.Unix(0, ts).UTC())
 	}
-	return out, nil
+	return out, times, nil
+}
+
+func appendHistory(history []map[string]float64, times []time.Time, sample map[string]float64, at time.Time, max int) ([]map[string]float64, []time.Time) {
+	for i := range times {
+		if times[i].Equal(at) {
+			history[i] = sample
+			return history, times
+		}
+	}
+	idx := len(times)
+	for idx > 0 && times[idx-1].After(at) {
+		idx--
+	}
+	history = append(history, nil)
+	copy(history[idx+1:], history[idx:])
+	history[idx] = sample
+	times = append(times, time.Time{})
+	copy(times[idx+1:], times[idx:])
+	times[idx] = at
+	if max > 0 && len(history) > max {
+		history = history[len(history)-max:]
+		times = times[len(times)-max:]
+	}
+	return history, times
 }
 
 func (s *Store) reportPath(id string) string {
@@ -895,6 +938,12 @@ func (p *Project) view() ProjectView {
 		}
 		history[i] = cp
 	}
+	times := append([]time.Time(nil), p.HistoryTimes...)
+	var outage *info.Outage
+	if p.LastOutage != nil {
+		cp := *p.LastOutage
+		outage = &cp
+	}
 	return ProjectView{
 		ID:           p.ID,
 		Name:         p.Name,
@@ -904,6 +953,8 @@ func (p *Project) view() ProjectView {
 		LastReportAt: p.LastReportAt,
 		Report:       p.Report,
 		History:      history,
+		HistoryTimes: times,
+		LastOutage:   outage,
 	}
 }
 
