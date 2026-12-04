@@ -1012,6 +1012,18 @@ func TestOtherDeploymentUsesCustomKind(t *testing.T) {
 	}
 }
 
+func TestSdwanKindKeepsItsOwnAccent(t *testing.T) {
+	css, err := content.ReadFile("static/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(css), "\n") {
+		if strings.Contains(line, "k-sdwan") && strings.Contains(line, "var(--accent)") {
+			t.Fatalf("sdwan kind still follows the global accent: %s", line)
+		}
+	}
+}
+
 func TestTrustedProxyClientIP(t *testing.T) {
 	_, network, err := net.ParseCIDR("127.0.0.1/32")
 	if err != nil {

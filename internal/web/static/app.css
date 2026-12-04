@@ -10,6 +10,8 @@
   --accent: #818cf8;
   --accent-soft: rgba(99, 102, 241, .16);
   --on-accent: #0a0e13;
+  --sdwan: #818cf8;
+  --sdwan-soft: rgba(99, 102, 241, .16);
   --ok: #34d399;
   --ok-soft: rgba(52, 211, 153, .12);
   --warn: #fbbf24;
@@ -34,6 +36,8 @@
   --accent: #4f46e5;
   --accent-soft: #eef2ff;
   --on-accent: #ffffff;
+  --sdwan: #4f46e5;
+  --sdwan-soft: #eef2ff;
   --ok: #059669;
   --ok-soft: #ecfdf5;
   --warn: #b45309;
@@ -190,7 +194,7 @@ main { min-width: 0; overflow: auto; }
 
 .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .kind { font-size: 10.5px; font-weight: 700; letter-spacing: .02em; padding: 3px 8px; border-radius: 6px; }
-.kind.k-sdwan { background: rgba(99, 102, 241, .16); color: var(--accent); }
+.kind.k-sdwan { background: var(--sdwan-soft); color: var(--sdwan); }
 .kind.k-key { background: rgba(34, 211, 238, .13); color: var(--cyan); }
 .kind.k-port { background: rgba(52, 211, 153, .13); color: var(--ok); }
 .kind.k-switch { background: rgba(251, 191, 36, .13); color: var(--warn); }
@@ -224,7 +228,7 @@ main { min-width: 0; overflow: auto; }
 .spark { width: 100%; height: 42px; display: block; margin: 2px 0 8px; }
 .spark-area { fill: currentColor; opacity: .13; }
 .spark-line { fill: none; stroke: currentColor; stroke-width: 1.6; }
-.spark.k-sdwan { color: var(--accent); }
+.spark.k-sdwan { color: var(--sdwan); }
 .spark.k-key { color: var(--cyan); }
 .spark.k-port { color: var(--warn); }
 .spark.k-switch { color: var(--warn); }
@@ -481,7 +485,7 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
 .type-card.k-port { --kind: var(--ok); --kind-soft: rgba(52, 211, 153, .08); --kind-line: rgba(52, 211, 153, .45); }
 .type-card.k-key { --kind: var(--cyan); --kind-soft: rgba(34, 211, 238, .08); --kind-line: rgba(34, 211, 238, .45); }
 .type-card.k-switch { --kind: var(--warn); --kind-soft: rgba(251, 191, 36, .08); --kind-line: rgba(251, 191, 36, .45); }
-.type-card.k-sdwan { --kind: var(--accent); --kind-soft: rgba(129, 140, 248, .10); --kind-line: rgba(129, 140, 248, .45); }
+.type-card.k-sdwan { --kind: var(--sdwan); --kind-soft: rgba(129, 140, 248, .10); --kind-line: rgba(129, 140, 248, .45); }
 .type-card.k-phone { --kind: #c084fc; --kind-soft: rgba(192, 132, 252, .08); --kind-line: rgba(192, 132, 252, .45); }
 .type-card.k-other { --kind: var(--muted); --kind-soft: rgba(138, 151, 166, .08); --kind-line: rgba(138, 151, 166, .40); }
 .type-top { display: flex; align-items: center; gap: 10px; }
