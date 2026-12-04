@@ -564,7 +564,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		Usage:            s.buildUsage(project),
 		Keys:             keyRows(project, s.now(), s.cfg.Store.KeyRenewWindow()),
 		Commands:         commands,
-		Outage:           toOutageView(project.LastOutage, s.now()),
+		Outage:           s.activeOutageView(project, s.now()),
 		Notice:           notice,
 		Error:            errMsg,
 	}

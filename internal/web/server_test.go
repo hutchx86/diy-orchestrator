@@ -531,6 +531,57 @@ func TestAlertsPageAndDismiss(t *testing.T) {
 	}
 }
 
+func TestRelayOutageAlertClearsFleetAndDeployment(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	store, err := alertstore.Open(t.TempDir() + "/alerts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.Alerts = store
+	p, _ := project(t, st, "key-1", "diy-key")
+	report := info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-key",
+		Instance: info.Instance{ID: "dev-1", Name: "dev-1", Health: "ok"},
+		Outage: &info.Outage{
+			Start: now.Add(-time.Minute), End: now, Failures: 3, LastError: "connection refused",
+		},
+	}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, report, now); err != nil {
+		t.Fatal(err)
+	}
+
+	fleet := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/", nil)).Body.String()
+	if !strings.Contains(fleet, "relay outage") {
+		t.Fatal("fleet does not show the relay outage")
+	}
+	alertsPage := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/alerts", nil)).Body.String()
+	if !strings.Contains(alertsPage, "Relay outage") {
+		t.Fatal("alerts page does not list the relay outage")
+	}
+	list := store.List()
+	if len(list) != 1 || store.CountActive() != 1 {
+		t.Fatalf("alerts = %+v active=%d", list, store.CountActive())
+	}
+
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{"csrf": {csrf}}
+	req := httptest.NewRequest(http.MethodPost, "/alerts/"+list[0].ID+"/dismiss", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusSeeOther {
+		t.Fatalf("dismiss status = %d", rr.Code)
+	}
+	fleet = serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/", nil)).Body.String()
+	if strings.Contains(fleet, "relay outage") {
+		t.Error("dismissed relay outage still appears on the fleet")
+	}
+	deployment := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil)).Body.String()
+	if strings.Contains(deployment, "Last relay outage") {
+		t.Error("dismissed relay outage still appears on the deployment page")
+	}
+}
+
 func TestSecretResultOneTimeReveal(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)

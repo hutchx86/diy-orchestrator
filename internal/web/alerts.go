@@ -148,6 +148,20 @@ func buildAlerts(projects []store.ProjectView, now time.Time, staleAfter time.Du
 			}
 			add(p, "state:"+st.Key, st.Severity, label, fmt.Sprintf("%s: %v", label, st.Value))
 		}
+		if o := p.LastOutage; o != nil {
+			end := o.End
+			if end.IsZero() {
+				end = now
+			}
+			detail := fmt.Sprintf("Reports could not reach the orchestrator from %s to %s (%s, %d failed attempts).",
+				o.Start.Local().Format("2006-01-02 15:04:05"),
+				end.Local().Format("2006-01-02 15:04:05"),
+				shortDuration(end.Sub(o.Start)), o.Failures)
+			if o.LastError != "" {
+				detail += " Last error: " + o.LastError
+			}
+			add(p, "outage:"+o.Start.UTC().Format(time.RFC3339Nano), "warn", "Relay outage", detail)
+		}
 		for _, ent := range d.Entities {
 			if ent.Health == "error" {
 				label := ent.Name

@@ -147,6 +147,14 @@ func (s *Store) Dismiss(id string) error {
 	return s.saveLocked()
 }
 
+// Active reports whether id is present and neither dismissed nor resolved.
+func (s *Store) Active(id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	a := s.byID[id]
+	return a != nil && a.ResolvedAt == nil && a.DismissedAt == nil
+}
+
 func (s *Store) CountActive() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

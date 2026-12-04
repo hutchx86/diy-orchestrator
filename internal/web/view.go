@@ -81,6 +81,19 @@ func toOutageView(o *info.Outage, now time.Time) *outageView {
 	}
 }
 
+func (s *Server) activeOutageView(p store.ProjectView, now time.Time) *outageView {
+	if p.LastOutage == nil {
+		return nil
+	}
+	if s.cfg.Alerts != nil {
+		key := "outage:" + p.LastOutage.Start.UTC().Format(time.RFC3339Nano)
+		if !s.cfg.Alerts.Active(alertID(p.ID, key)) {
+			return nil
+		}
+	}
+	return toOutageView(p.LastOutage, now)
+}
+
 type metricView struct {
 	Label string
 	Value string
@@ -96,6 +109,9 @@ type stateView struct {
 // counts.
 func (s *Server) buildDevices(projects []store.ProjectView) ([]deviceView, int, int, int) {
 	now := s.now()
+	if s.cfg.Alerts != nil {
+		s.syncAlerts(projects)
+	}
 	devices := make([]deviceView, 0, len(projects))
 	healthy, degraded, alerts := 0, 0, 0
 	for _, p := range projects {
@@ -111,7 +127,6 @@ func (s *Server) buildDevices(projects []store.ProjectView) ([]deviceView, int, 
 		devices = append(devices, v)
 	}
 	if s.cfg.Alerts != nil {
-		s.syncAlerts(projects)
 		alerts = s.cfg.Alerts.CountActive()
 	}
 	return devices, healthy, degraded, alerts
@@ -129,7 +144,7 @@ func (s *Server) deviceView(p store.ProjectView, now time.Time) deviceView {
 		HealthLabel: "Awaiting",
 		Stale:       true,
 		Footer:      "no report yet",
-		Outage:      toOutageView(p.LastOutage, now),
+		Outage:      s.activeOutageView(p, now),
 	}
 	if p.Kind == "" {
 		v.KindLabel = "project"
