@@ -9,6 +9,7 @@ import (
 	"time"
 
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
+	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
@@ -87,7 +88,7 @@ func (s *Server) handleDismissAlert(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "alerts are not configured", http.StatusServiceUnavailable)
 		return
 	}
-	if err := s.cfg.Alerts.Dismiss(r.PathValue("id")); err != nil {
+	if err := s.cfg.Alerts.DismissBy(r.PathValue("id"), requestActor(r)); err != nil {
 		if err == alertstore.ErrNotFound {
 			http.NotFound(w, r)
 			return
@@ -189,4 +190,16 @@ func buildAlerts(projects []store.ProjectView, now time.Time, staleAfter time.Du
 func alertID(projectID, key string) string {
 	sum := sha256.Sum256([]byte(projectID + "\x00" + key))
 	return projectID + "-" + hex.EncodeToString(sum[:8])
+}
+
+func requestActor(r *http.Request) string {
+	if sess, ok := oidcauth.SessionFromContext(r.Context()); ok {
+		if sess.Email != "" {
+			return sess.Email
+		}
+		if sess.Subject != "" {
+			return sess.Subject
+		}
+	}
+	return "unknown"
 }

@@ -66,11 +66,14 @@ type Status struct {
 }
 
 // Manager owns the auth file and session checks.
+type Logger func(event string, fields map[string]any)
+
 type Manager struct {
 	path       string
 	sessionKey []byte
 	secure     bool
 	now        func() time.Time
+	logger     Logger
 
 	mu          sync.RWMutex
 	cfg         file
@@ -100,6 +103,15 @@ func New(path string, sessionKey []byte, secure bool) (*Manager, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+func (m *Manager) SetLogger(logger Logger) { m.logger = logger }
+
+func (m *Manager) log(event, username string) {
+	if m.logger == nil {
+		return
+	}
+	m.logger(event, map[string]any{"actor": username})
 }
 
 func (m *Manager) load() error {
@@ -357,12 +369,14 @@ func (m *Manager) loginPostHandler(w http.ResponseWriter, r *http.Request) {
 	formUser := strings.TrimSpace(r.FormValue("username"))
 	formPass := r.FormValue("password")
 	if username == "" || formUser != username || !verifyPassword(hash, formPass) {
+		m.log("admin_login_failed", formUser)
 		m.renderPage(w, r, m.loginPage, pageData{
 			Title: "Sign in", Username: formUser, Error: "Invalid username or password.",
 			OIDC: m.Status().OIDCActive, LocalDisabled: status.LocalDisabled,
 		})
 		return
 	}
+	m.log("admin_login", username)
 	m.setSession(w, username)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
@@ -395,6 +409,7 @@ func (m *Manager) setupPostHandler(w http.ResponseWriter, r *http.Request) {
 		m.renderPage(w, r, m.setupPage, pageData{Title: "Create administrator", Username: username, Error: err.Error()})
 		return
 	}
+	m.log("admin_setup", username)
 	m.setSession(w, username)
 	http.Redirect(w, r, "/", http.StatusFound)
 }

@@ -119,6 +119,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	alertsStore.SetLogger(st.Audit)
 
 	if *mockMode {
 		if err := demo.Seed(st); err != nil {
@@ -136,10 +137,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	auth.SetLogger(st.Audit)
 	if *resetLocal {
 		if err := auth.ClearLocalPassword(); err != nil {
 			return fmt.Errorf("reset local password: %w", err)
 		}
+		st.Audit("local_password_reset", map[string]any{"actor": "startup"})
 		log.Printf("diy-orchestrator: local admin password cleared; complete setup at /auth/setup")
 	}
 	if auth.NeedsSetup() {
@@ -181,6 +184,7 @@ func run() error {
 
 	srv, err := web.New(web.Config{
 		Store:            st,
+		AuditPath:        filepath.Join(stateDir, "audit.jsonl"),
 		Control:          control.New(st.Audit),
 		PublicURL:        *publicURL,
 		StaleAfter:       *staleAfter,

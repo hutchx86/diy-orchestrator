@@ -89,8 +89,8 @@ func TestCreateAuthenticateReportReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(audit, []byte("report_accepted")) {
-		t.Fatal("audit log has no report event")
+	if bytes.Contains(audit, []byte("report_accepted")) {
+		t.Fatal("high-volume report event should not be audited")
 	}
 	if bytes.Contains(audit, []byte(token)) {
 		t.Fatal("audit log contains the plaintext key")

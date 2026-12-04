@@ -32,6 +32,7 @@ const csrfHeader = "X-CSRF-Token"
 // Config wires the server.
 type Config struct {
 	Store            *store.Store
+	AuditPath        string
 	Control          *control.Manager
 	Enroll           *enroll.Manager
 	PublicURL        string
@@ -136,6 +137,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /", s.admin(http.HandlerFunc(s.handleFleet)))
 
+	mux.Handle("GET /activity", s.admin(http.HandlerFunc(s.handleActivity)))
 	mux.Handle("GET /alerts", s.admin(http.HandlerFunc(s.handleAlerts)))
 	mux.Handle("POST /alerts/{id}/dismiss", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDismissAlert))))
 

@@ -44,6 +44,7 @@ func (s *Server) handleSecurityPassword(w http.ResponseWriter, r *http.Request) 
 		settingsError(w, r, err.Error())
 		return
 	}
+	s.cfg.Store.Audit("local_password_changed", map[string]any{"actor": requestActor(r)})
 	settingsNotice(w, r, "Local password updated.")
 }
 
@@ -70,6 +71,7 @@ func (s *Server) handleSecurityOIDC(w http.ResponseWriter, r *http.Request) {
 		settingsError(w, r, err.Error())
 		return
 	}
+	s.cfg.Store.Audit("oidc_settings_saved", map[string]any{"actor": requestActor(r)})
 	settingsNotice(w, r, "OIDC settings saved. Restart diyorchestrator to activate them.")
 }
 
@@ -87,6 +89,11 @@ func (s *Server) handleSecurityLocalLogin(w http.ResponseWriter, r *http.Request
 		settingsError(w, r, err.Error())
 		return
 	}
+	event := "local_login_enabled"
+	if disabled {
+		event = "local_login_disabled"
+	}
+	s.cfg.Store.Audit(event, map[string]any{"actor": requestActor(r)})
 	if disabled {
 		settingsNotice(w, r, "Local login disabled. OIDC is now required for new sessions.")
 	} else {

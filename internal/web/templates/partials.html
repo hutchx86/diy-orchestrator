@@ -16,7 +16,7 @@
     <a class="{{if eq .Active "fleet"}}on{{end}}" href="/"><span class="dot"></span>Overview</a>
     <a class="{{if eq .Active "deployments"}}on{{end}}" href="/deployments"><span class="dot"></span>Deployments<span class="count">{{.DevicesCount}}</span></a>
     <a class="{{if eq .Active "alerts"}}on{{end}}" href="/alerts"><span class="dot"></span>Alerts{{if .AlertCount}}<span class="count bad">{{.AlertCount}}</span>{{end}}</a>
-    <a href="#"><span class="dot"></span>Activity</a>
+    <a class="{{if eq .Active "activity"}}on{{end}}" href="/activity"><span class="dot"></span>Activity</a>
     <a class="{{if eq .Active "settings"}}on{{end}}" href="/settings"><span class="dot"></span>Settings</a>
   </nav>
   <div class="side-foot">

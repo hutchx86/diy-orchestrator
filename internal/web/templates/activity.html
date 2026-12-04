@@ -1,0 +1,42 @@
+{{define "activity"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="section-head">
+        <h2>Activity</h2>
+        <span class="hint">Operator and platform events, newest first.</span>
+      </div>
+
+      <div class="activity-filters">
+        {{range .Filters}}<a class="chip{{if eq .Name $.Selected}} on{{end}}" href="/activity{{if ne .Name "all"}}?category={{.Name}}{{end}}">{{.Label}}{{if .Count}} <span>{{.Count}}</span>{{end}}</a>{{end}}
+      </div>
+
+      {{if .Activities}}
+      <section class="panel activity-list">
+        {{range .Activities}}
+        <article class="activity-row">
+          <time>{{.Time}}</time>
+          <span class="activity-cat {{.CategoryClass}}">{{.Category}}</span>
+          <div class="activity-body">
+            <div class="activity-summary">{{.Summary}}</div>
+            {{if .ProjectName}}<div class="hint">{{.ProjectName}}{{if .Actor}} · {{.Actor}}{{end}}</div>{{end}}
+            {{if .Detail}}<div class="activity-detail">{{.Detail}}</div>{{end}}
+          </div>
+          {{if .ProjectID}}<a class="btn small" href="/deployments/{{.ProjectID}}" data-nav>Open</a>{{end}}
+        </article>
+        {{end}}
+      </section>
+      {{else}}
+      <div class="empty"><h3>No activity yet</h3><p>Commands, key changes and alerts will appear here.</p></div>
+      {{end}}
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

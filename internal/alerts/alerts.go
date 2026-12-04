@@ -50,11 +50,30 @@ const schema = "diy.orchestrator.alerts/v1"
 
 var ErrNotFound = errors.New("alerts: alert not found")
 
+type Logger func(event string, fields map[string]any)
+
 type Store struct {
-	path string
-	mu   sync.RWMutex
-	byID map[string]*Alert
-	now  func() time.Time
+	path   string
+	mu     sync.RWMutex
+	byID   map[string]*Alert
+	now    func() time.Time
+	logger Logger
+}
+
+func (s *Store) SetLogger(logger Logger) { s.logger = logger }
+
+func (s *Store) log(event string, a *Alert, actor string) {
+	if s.logger == nil || a == nil {
+		return
+	}
+	fields := map[string]any{
+		"project_id": a.ProjectID, "alert_id": a.ID, "key": a.Key,
+		"severity": a.Severity, "title": a.Title,
+	}
+	if actor != "" {
+		fields["actor"] = actor
+	}
+	s.logger(event, fields)
 }
 
 func Open(path string) (*Store, error) {
@@ -97,15 +116,18 @@ func (s *Store) Sync(current []Input) error {
 		}
 		seen[in.ID] = true
 		a := s.byID[in.ID]
+		opened := false
 		if a == nil {
 			a = &Alert{ID: in.ID, FirstSeen: now}
 			s.byID[in.ID] = a
 			dirty = true
+			opened = true
 		} else if a.ResolvedAt != nil {
 			// A returning condition is a new alert, not a dismissed old one.
 			a.ResolvedAt = nil
 			a.DismissedAt = nil
 			dirty = true
+			opened = true
 		}
 		if a.LastSeen.IsZero() || now.Sub(a.LastSeen) > time.Second {
 			a.LastSeen = now
@@ -118,12 +140,16 @@ func (s *Store) Sync(current []Input) error {
 			a.Severity, a.Title, a.Detail = in.Severity, in.Title, in.Detail
 			dirty = true
 		}
+		if opened {
+			s.log("alert_opened", a, "")
+		}
 	}
 	for id, a := range s.byID {
 		if !seen[id] && a.ResolvedAt == nil {
 			t := now
 			a.ResolvedAt = &t
 			dirty = true
+			s.log("alert_resolved", a, "")
 		}
 	}
 	if dirty {
@@ -133,6 +159,10 @@ func (s *Store) Sync(current []Input) error {
 }
 
 func (s *Store) Dismiss(id string) error {
+	return s.DismissBy(id, "")
+}
+
+func (s *Store) DismissBy(id, actor string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := s.byID[id]
@@ -144,7 +174,11 @@ func (s *Store) Dismiss(id string) error {
 	}
 	t := s.now().UTC()
 	a.DismissedAt = &t
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		return err
+	}
+	s.log("alert_dismissed", a, actor)
+	return nil
 }
 
 // Active reports whether id is present and neither dismissed nor resolved.

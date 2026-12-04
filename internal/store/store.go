@@ -637,10 +637,6 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 
 	proj.History, proj.HistoryTimes = appendHistory(
 		proj.History, proj.HistoryTimes, sample, collected, s.opts.MaxHistory)
-	s.audit.Log("report_accepted", map[string]any{
-		"project_id": projectID, "key_id": keyID, "kind": d.Kind,
-		"instance_id": d.Instance.ID,
-	})
 	return nil
 }
 
