@@ -199,6 +199,90 @@ func TestHostDeployRejectsMissingConfirmation(t *testing.T) {
 	}
 }
 
+func TestQuickDeploymentOnHostQueuesInstall(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	host, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordReport(host.ID, host.Keys[0].ID, info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
+		Instance:     info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
+		Capabilities: []string{"host.deploy"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{
+		"csrf":          {csrf},
+		"mode":          {"quick"},
+		"name":          {"port-on-host"},
+		"host_id":       {host.ID},
+		"console":       {"192.0.2.20"},
+		"instance_name": {"main"},
+		"accel":         {"auto"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/setup/diy-port", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/hosts/"+host.ID+"?queued=host.deploy" {
+		t.Fatalf("quick host deploy = %d location=%q body=%s", rr.Code, rr.Header().Get("Location"), rr.Body.String())
+	}
+	var deployment store.ProjectView
+	ok := false
+	for _, p := range st.Snapshot() {
+		if p.Name == "port-on-host" {
+			deployment, ok = p, true
+			break
+		}
+	}
+	if !ok || deployment.HostID != host.ID {
+		t.Fatalf("deployment = %+v", deployment)
+	}
+	commands := srv.cfg.Control.List(host.ID, 10)
+	if len(commands) != 1 || commands[0].Action != "host.deploy" {
+		t.Fatalf("commands = %+v", commands)
+	}
+}
+
+func TestManualDeploymentCanBeAssignedToHost(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	host, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{
+		"csrf":    {csrf},
+		"mode":    {"manual"},
+		"name":    {"key-on-host"},
+		"host_id": {host.ID},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/setup/diy-key", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther || !strings.HasPrefix(rr.Header().Get("Location"), "/deployments/created/") {
+		t.Fatalf("manual host create = %d location=%q body=%s", rr.Code, rr.Header().Get("Location"), rr.Body.String())
+	}
+	var deployment store.ProjectView
+	ok := false
+	for _, p := range st.Snapshot() {
+		if p.Name == "key-on-host" {
+			deployment, ok = p, true
+			break
+		}
+	}
+	if !ok || deployment.HostID != host.ID {
+		t.Fatalf("deployment = %+v", deployment)
+	}
+}
+
 func TestHostUninstallQueuesCommand(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)

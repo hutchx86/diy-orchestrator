@@ -1,6 +1,7 @@
 package web
 
 import (
+	"log"
 	"net/http"
 	"strings"
 
@@ -90,10 +91,19 @@ type deploymentFormData struct {
 	Type     deploymentType
 	Mode     string
 	Error    string
+	Hosts    []hostOption
+	HostID   string
+	Name     string
 	Console  string
 	Instance string
 	Parent   string
 	Accel    string
+}
+
+type hostOption struct {
+	ID     string
+	Name   string
+	Deploy bool
 }
 
 func (s *Server) handleDeployments(w http.ResponseWriter, r *http.Request) {
@@ -165,10 +175,12 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := r.ParseForm(); err != nil {
 		s.renderDeploymentForm(w, r, deploymentFormData{
-			Type: typ, Mode: mode, Error: "Could not read the form.", Instance: "main", Accel: "auto",
+			Type: typ, Mode: mode, Error: "Could not read the form.", Name: r.PostFormValue("name"),
+			Instance: "main", Accel: "auto",
 		})
 		return
 	}
+	hostID := strings.TrimSpace(r.PostFormValue("host_id"))
 	kind := typ.Kind
 	if kind == "" {
 		kind = strings.TrimSpace(r.PostFormValue("kind"))
@@ -176,7 +188,8 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 	project, reportKey, err := s.cfg.Store.CreateProject(r.PostFormValue("name"), kind, 0)
 	if err != nil {
 		s.renderDeploymentForm(w, r, deploymentFormData{
-			Type: typ, Mode: mode, Error: formError(err), Instance: "main", Accel: "auto",
+			Type: typ, Mode: mode, Error: formError(err), HostID: hostID,
+			Name: r.PostFormValue("name"), Instance: "main", Accel: "auto",
 		})
 		return
 	}
@@ -185,6 +198,18 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(),
 			"The deployment was created, but its control key could not be issued. Add one from the deployment row."))
 		return
+	}
+	if hostID != "" {
+		if err := s.cfg.Store.SetHost(project.ID, hostID); err != nil {
+			if delErr := s.cfg.Store.DeleteProject(project.ID); delErr != nil {
+				log.Printf("web: clean up deployment %s after host assignment failed: %v", project.ID, delErr)
+			}
+			s.renderDeploymentForm(w, r, deploymentFormData{
+				Type: typ, Mode: mode, Error: "The selected host does not exist.", HostID: hostID,
+				Name: r.PostFormValue("name"), Instance: "main", Accel: "auto",
+			})
+			return
+		}
 	}
 	action := "Deployment imported"
 	if mode == "manual" {
@@ -211,6 +236,7 @@ func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request, typ d
 	instance := strings.TrimSpace(r.PostFormValue("instance_name"))
 	parent := strings.TrimSpace(r.PostFormValue("parent_iface"))
 	accel := r.PostFormValue("accel")
+	hostID := strings.TrimSpace(r.PostFormValue("host_id"))
 	if instance == "" {
 		instance = "main"
 	}
@@ -218,11 +244,39 @@ func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request, typ d
 		accel = "auto"
 	}
 	data := deploymentFormData{
-		Type: typ, Mode: "quick", Console: console, Instance: instance, Parent: parent, Accel: accel,
+		Type: typ, Mode: "quick", HostID: hostID, Name: strings.TrimSpace(r.PostFormValue("name")),
+		Console: console, Instance: instance, Parent: parent, Accel: accel,
 	}
 	if err := validateQuickForm(console, instance, parent, accel); err != nil {
 		data.Error = err.Error()
 		s.renderDeploymentForm(w, r, data)
+		return
+	}
+	if hostID != "" {
+		host, ok := s.cfg.Store.Get(hostID)
+		if !ok || !isHostProject(host) {
+			data.Error = "The selected host does not exist."
+			s.renderDeploymentForm(w, r, data)
+			return
+		}
+		if !hasCapability(host, "host.deploy") {
+			data.Error = "The selected host has not advertised host.deploy. Update its agent first."
+			s.renderDeploymentForm(w, r, data)
+			return
+		}
+		if _, err := s.queueHostDeploy(host, hostDeployData{
+			Name:     strings.TrimSpace(r.PostFormValue("name")),
+			Kind:     "diy-port",
+			Console:  console,
+			Instance: instance,
+			Parent:   parent,
+			Accel:    accel,
+		}, requestActor(r)); err != nil {
+			data.Error = err.Error()
+			s.renderDeploymentForm(w, r, data)
+			return
+		}
+		http.Redirect(w, r, "/hosts/"+host.ID+"?queued=host.deploy", http.StatusSeeOther)
 		return
 	}
 
@@ -285,6 +339,7 @@ func (s *Server) renderDeploymentForm(w http.ResponseWriter, r *http.Request, da
 		subtitle = "Enroll a daemon that is already running"
 	}
 	snapshot := s.cfg.Store.Snapshot()
+	data.Hosts = hostOptions(snapshot)
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, title, subtitle, "deployments")
 	base.BackURL = "/setup/" + data.Type.Path

@@ -90,6 +90,15 @@ func hostProjects(projects []store.ProjectView) []store.ProjectView {
 	return out
 }
 
+func hostOptions(projects []store.ProjectView) []hostOption {
+	hosts := hostProjects(projects)
+	out := make([]hostOption, 0, len(hosts))
+	for _, p := range hosts {
+		out = append(out, hostOption{ID: p.ID, Name: p.Name, Deploy: hasCapability(p, "host.deploy")})
+	}
+	return out
+}
+
 func hasCapability(p store.ProjectView, name string) bool {
 	for _, c := range capabilities(p) {
 		if c == name {
@@ -321,11 +330,18 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	project, reportKey, err := s.cfg.Store.CreateProject(data.Name, data.Kind, 0)
-	if err != nil {
-		data.Error = formError(err)
+	if _, err := s.queueHostDeploy(p, data, requestActor(r)); err != nil {
+		data.Error = err.Error()
 		s.renderHostDeployPage(w, r, p, data)
 		return
+	}
+	http.Redirect(w, r, "/hosts/"+p.ID+"?queued=host.deploy", http.StatusSeeOther)
+}
+
+func (s *Server) queueHostDeploy(host store.ProjectView, data hostDeployData, actor string) (store.ProjectView, error) {
+	project, reportKey, err := s.cfg.Store.CreateProject(data.Name, data.Kind, 0)
+	if err != nil {
+		return store.ProjectView{}, fmt.Errorf("%s", formError(err))
 	}
 	cleanup := func() {
 		s.cfg.Control.DeleteProject(project.ID)
@@ -336,15 +352,11 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 	_, controlKey, err := s.cfg.Store.AddKey(project.ID, "control", []string{apikey.ScopeControl}, 0)
 	if err != nil {
 		cleanup()
-		data.Error = "The deployment was created, but its control key could not be issued."
-		s.renderHostDeployPage(w, r, p, data)
-		return
+		return store.ProjectView{}, fmt.Errorf("the deployment was created, but its control key could not be issued")
 	}
-	if err := s.cfg.Store.SetHost(project.ID, p.ID); err != nil {
+	if err := s.cfg.Store.SetHost(project.ID, host.ID); err != nil {
 		cleanup()
-		data.Error = "The deployment was created, but it could not be assigned to this host."
-		s.renderHostDeployPage(w, r, p, data)
-		return
+		return store.ProjectView{}, fmt.Errorf("the deployment was created, but it could not be assigned to this host")
 	}
 	token, err := s.cfg.Enroll.Issue(enroll.Record{
 		ProjectID:      project.ID,
@@ -356,9 +368,7 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		cleanup()
-		data.Error = "The deployment was created, but its install token could not be issued."
-		s.renderHostDeployPage(w, r, p, data)
-		return
+		return store.ProjectView{}, fmt.Errorf("the deployment was created, but its install token could not be issued")
 	}
 	params := map[string]any{
 		"project_id":    project.ID,
@@ -370,17 +380,15 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 		"parent_iface":  data.Parent,
 		"accel":         data.Accel,
 	}
-	if _, err := s.cfg.Control.Submit(p.ID, "diy-host", "host.deploy", params, true, requestActor(r)); err != nil {
+	if _, err := s.cfg.Control.Submit(host.ID, "diy-host", "host.deploy", params, true, actor); err != nil {
 		s.cfg.Enroll.Revoke(token)
 		cleanup()
-		data.Error = controlFormError(err)
-		s.renderHostDeployPage(w, r, p, data)
-		return
+		return store.ProjectView{}, fmt.Errorf("%s", controlFormError(err))
 	}
 	s.cfg.Store.Audit("host_deploy_queued", map[string]any{
-		"project_id": project.ID, "host_id": p.ID, "kind": data.Kind, "actor": requestActor(r),
+		"project_id": project.ID, "host_id": host.ID, "kind": data.Kind, "actor": actor,
 	})
-	http.Redirect(w, r, "/hosts/"+p.ID+"?queued=host.deploy", http.StatusSeeOther)
+	return project, nil
 }
 
 func (s *Server) renderHostDeployPage(w http.ResponseWriter, r *http.Request, p store.ProjectView, data hostDeployData) {

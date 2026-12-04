@@ -22,9 +22,20 @@
 
           <div class="field">
             <label for="name">Deployment name</label>
-            <input id="name" name="name" required maxlength="64" placeholder="{{if eq .Type.Path "diy-port"}}demo-port-2{{else}}my-{{.Type.Path}}{{end}}" autocomplete="off">
+            <input id="name" name="name" required maxlength="64" value="{{.Name}}" placeholder="{{if eq .Type.Path "diy-port"}}demo-port-2{{else}}my-{{.Type.Path}}{{end}}" autocomplete="off">
             <p class="hint">A unique name for this deployment. It is shown on the deployments list.</p>
           </div>
+
+          {{if .Hosts}}
+          <div class="field">
+            <label for="host_id">Host</label>
+            <select id="host_id" name="host_id">
+              <option value="">No host</option>
+              {{range .Hosts}}<option value="{{.ID}}" {{if eq .ID $.HostID}}selected{{end}}>{{.Name}}{{if not .Deploy}} (deploy unavailable){{end}}</option>{{end}}
+            </select>
+            <p class="hint">{{if eq .Mode "quick"}}Choose a host to install automatically with <code>host.deploy</code>; leave blank to get a command for another machine.{{else}}Optional. Assign this deployment to a host for tracking. It does not install anything.{{end}}</p>
+          </div>
+          {{end}}
 
           {{if eq .Mode "quick"}}
           <div class="field">
@@ -70,7 +81,7 @@
           {{end}}
 
           <div class="actions">
-            <button type="submit" class="btn">{{if eq .Mode "quick"}}Create and show install command{{else if eq .Mode "import"}}Import and issue keys{{else}}Create and issue keys{{end}}</button>
+            <button type="submit" class="btn">{{if eq .Mode "quick"}}Create deployment{{else if eq .Mode "import"}}Import and issue keys{{else}}Create and issue keys{{end}}</button>
             <a class="btn ghost" href="/setup/{{.Type.Path}}" data-nav>Back</a>
           </div>
         </form>

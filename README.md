@@ -229,10 +229,12 @@ Choose **New deployment** in the UI. The flow is project first, then method:
   gives you one command. It redeems a single-use `diyoe_` token for both keys,
   clones diy-port, installs it, writes a per-instance env file under
   `/etc/diy-port/` at `0600` and restarts the unit. The keys never appear in the
-  command. Cards without a bootstrap show a muted **Quick soon**.
+  command. If a host is registered, choose it in the Host field and the
+  orchestrator queues `host.deploy` instead of showing a command. Cards without
+  a bootstrap show a muted **Quick soon**.
 - **Manual install** creates the deployment and issues both keys. It does not
   install the daemon; the next page gives you the values and the project's setup
-  guide.
+  guide. Optionally choose a host to record where the daemon will run.
 - **Import existing** is for a daemon that is already running. Add the values to
   its environment and restart it.
 
