@@ -39,6 +39,7 @@ func main() {
 func run() error {
 	var (
 		stateDirFlag    = flag.String("state-dir", "", "state directory (default: $XDG_STATE_HOME/diy-orchestrator)")
+		hostBinDir      = flag.String("host-bin-dir", "", "directory of diy-host release assets (or DIY_HOST_BIN_DIR)")
 		listen          = flag.String("listen", "127.0.0.1:8095", "HTTP listen address")
 		publicURL       = flag.String("public-url", "", "external base URL used in issued endpoints")
 		staleAfter      = flag.Duration("stale-after", 5*time.Minute, "age after which a report is stale")
@@ -62,6 +63,9 @@ func run() error {
 
 	if *publicURL == "" {
 		*publicURL = os.Getenv("DIY_ORCHESTRATOR_PUBLIC_URL")
+	}
+	if *hostBinDir == "" {
+		*hostBinDir = os.Getenv("DIY_HOST_BIN_DIR")
 	}
 	if *oidcIssuer == "" {
 		*oidcIssuer = os.Getenv("DIY_ORCHESTRATOR_OIDC_ISSUER")
@@ -185,6 +189,7 @@ func run() error {
 	srv, err := web.New(web.Config{
 		Store:            st,
 		AuditPath:        filepath.Join(stateDir, "audit.jsonl"),
+		HostBinDir:       *hostBinDir,
 		Control:          control.New(st.Audit),
 		PublicURL:        *publicURL,
 		StaleAfter:       *staleAfter,

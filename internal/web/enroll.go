@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -90,6 +92,34 @@ func (s *Server) handleHostInstall(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", `inline; filename="diy-host-install.sh"`)
 	_, _ = w.Write(diyHostInstall)
+}
+
+var hostAssets = map[string]string{
+	"diy-host-linux-amd64":        "application/octet-stream",
+	"diy-host-linux-amd64.sha256": "text/plain; charset=utf-8",
+	"diy-host-linux-arm64":        "application/octet-stream",
+	"diy-host-linux-arm64.sha256": "text/plain; charset=utf-8",
+	"diy-host-linux-armv7":        "application/octet-stream",
+	"diy-host-linux-armv7.sha256": "text/plain; charset=utf-8",
+}
+
+func (s *Server) handleHostAsset(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("asset")
+	contentType, ok := hostAssets[name]
+	if !ok || s.cfg.HostBinDir == "" {
+		http.NotFound(w, r)
+		return
+	}
+	path := filepath.Join(s.cfg.HostBinDir, name)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	_, _ = w.Write(data)
 }
 
 // quickInstallCommand builds the one line an operator runs on the target host.

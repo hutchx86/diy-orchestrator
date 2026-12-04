@@ -9,7 +9,7 @@ set -eu
 ORCH=""
 TOKEN=""
 BINARY=""
-BINARY_BASE="${DIY_HOST_BINARY_BASE:-https://github.com/hutchx86/diy-orchestrator/releases/latest/download}"
+BINARY_BASE="${DIY_HOST_BINARY_BASE:-}"
 STATE_DIR="/var/lib/diy-host"
 ENV_DIR="/etc/diy-host"
 UNIT="/etc/systemd/system/diy-host.service"
@@ -42,6 +42,7 @@ done
 
 [ "$(id -u)" -eq 0 ] || die "run as root (the host agent manages systemd and network interfaces)"
 [ -n "$ORCH" ] || die "--orchestrator is required"
+[ -n "$BINARY_BASE" ] || BINARY_BASE="$ORCH/install/diy-host"
 [ -n "$TOKEN" ] || die "--token is required"
 command -v curl >/dev/null 2>&1 || die "curl is required"
 command -v systemctl >/dev/null 2>&1 || die "systemd is required"

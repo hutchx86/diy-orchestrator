@@ -33,6 +33,7 @@ const csrfHeader = "X-CSRF-Token"
 type Config struct {
 	Store            *store.Store
 	AuditPath        string
+	HostBinDir       string
 	Control          *control.Manager
 	Enroll           *enroll.Manager
 	PublicURL        string
@@ -119,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/enroll", s.handleEnroll)
 	mux.HandleFunc("GET /install/diy-port.sh", s.handleQuickInstall)
 	mux.HandleFunc("GET /install/diy-host.sh", s.handleHostInstall)
+	mux.HandleFunc("GET /install/diy-host/{asset}", s.handleHostAsset)
 	mux.HandleFunc("GET /api/v1/commands", s.handleCommandNext)
 	mux.HandleFunc("POST /api/v1/commands/{id}/result", s.handleCommandResult)
 

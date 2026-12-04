@@ -44,7 +44,11 @@ while true; do
   if [ "${DIY_ORCH_DEV_NO_AUTH:-0}" = "1" ]; then
     auth_args=(-dev-insecure-no-auth)
   fi
-  "$BIN" "${auth_args[@]}" -listen "$LISTEN" -state-dir "$STATE" \
+  host_args=()
+  if [ -n "${DIY_ORCH_HOST_BIN_DIR:-}" ]; then
+    host_args=(-host-bin-dir "$DIY_ORCH_HOST_BIN_DIR")
+  fi
+  "$BIN" "${auth_args[@]}" "${host_args[@]}" -listen "$LISTEN" -state-dir "$STATE" \
     -public-url "$PUBLIC_URL" >>"$LOG" 2>&1 &
   app=$!
 
