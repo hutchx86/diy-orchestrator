@@ -286,6 +286,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .btn.small { padding: 5px 9px; font-size: 11.5px; }
 .btn.danger { background: transparent; border-color: var(--bad); color: var(--bad); }
 .btn.danger:hover { background: var(--bad-soft); }
+.btn.warn { background: transparent; border-color: var(--warn); color: var(--warn); }
+.btn.warn:hover { background: var(--warn-soft); filter: none; }
 .btn.copied { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
 .btn.copy-failed { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
 .btn:disabled, button:disabled { opacity: .4; cursor: not-allowed; filter: none; }
