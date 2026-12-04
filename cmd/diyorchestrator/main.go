@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
@@ -114,6 +115,10 @@ func run() error {
 		return err
 	}
 	defer st.Close()
+	alertsStore, err := alertstore.Open(filepath.Join(stateDir, "alerts.json"))
+	if err != nil {
+		return err
+	}
 
 	if *mockMode {
 		if err := demo.Seed(st); err != nil {
@@ -181,6 +186,7 @@ func run() error {
 		StaleAfter:       *staleAfter,
 		ReportsPerMinute: *reportRate,
 		Auth:             auth,
+		Alerts:           alertsStore,
 		OIDC:             provider,
 		DevNoAuth:        *devNoAuth,
 		CookieSecure:     cookieSecure,

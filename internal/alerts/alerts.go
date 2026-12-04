@@ -1,0 +1,228 @@
+// Package alerts keeps the orchestrator's alert history. Active alerts are
+// derived from the latest reports by the web package; this store persists the
+// first/last sighting and whether an operator dismissed an alert. Dismissed
+// and resolved alerts stay in the file so the list remains an audit trail.
+package alerts
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+)
+
+type Alert struct {
+	ID          string     `json:"id"`
+	ProjectID   string     `json:"project_id"`
+	ProjectName string     `json:"project_name"`
+	Kind        string     `json:"kind,omitempty"`
+	Key         string     `json:"key"`
+	Severity    string     `json:"severity"`
+	Title       string     `json:"title"`
+	Detail      string     `json:"detail"`
+	FirstSeen   time.Time  `json:"first_seen"`
+	LastSeen    time.Time  `json:"last_seen"`
+	DismissedAt *time.Time `json:"dismissed_at,omitempty"`
+	ResolvedAt  *time.Time `json:"resolved_at,omitempty"`
+}
+
+type Input struct {
+	ID          string
+	ProjectID   string
+	ProjectName string
+	Kind        string
+	Key         string
+	Severity    string
+	Title       string
+	Detail      string
+}
+
+type persisted struct {
+	Schema string   `json:"schema"`
+	Alerts []*Alert `json:"alerts"`
+}
+
+const schema = "diy.orchestrator.alerts/v1"
+
+var ErrNotFound = errors.New("alerts: alert not found")
+
+type Store struct {
+	path string
+	mu   sync.RWMutex
+	byID map[string]*Alert
+	now  func() time.Time
+}
+
+func Open(path string) (*Store, error) {
+	s := &Store{path: path, byID: make(map[string]*Alert), now: time.Now}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("alerts: read: %w", err)
+	}
+	var p persisted
+	if err := json.Unmarshal(data, &p); err != nil {
+		return nil, fmt.Errorf("alerts: parse: %w", err)
+	}
+	if p.Schema != schema {
+		return nil, fmt.Errorf("alerts: schema %q, want %q", p.Schema, schema)
+	}
+	for _, a := range p.Alerts {
+		if a == nil || a.ID == "" {
+			return nil, errors.New("alerts: alert with empty id")
+		}
+		s.byID[a.ID] = a
+	}
+	return s, nil
+}
+
+// Sync reconciles the current report-derived alerts with the stored history.
+// New sightings clear an old resolved/dismissed state; disappeared alerts are
+// marked resolved rather than deleted.
+func (s *Store) Sync(current []Input) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now().UTC()
+	seen := make(map[string]bool, len(current))
+	dirty := false
+	for _, in := range current {
+		if in.ID == "" {
+			continue
+		}
+		seen[in.ID] = true
+		a := s.byID[in.ID]
+		if a == nil {
+			a = &Alert{ID: in.ID, FirstSeen: now}
+			s.byID[in.ID] = a
+			dirty = true
+		} else if a.ResolvedAt != nil {
+			// A returning condition is a new alert, not a dismissed old one.
+			a.ResolvedAt = nil
+			a.DismissedAt = nil
+			dirty = true
+		}
+		if a.LastSeen.IsZero() || now.Sub(a.LastSeen) > time.Second {
+			a.LastSeen = now
+			dirty = true
+		}
+		if a.ProjectID != in.ProjectID || a.ProjectName != in.ProjectName ||
+			a.Kind != in.Kind || a.Key != in.Key || a.Severity != in.Severity ||
+			a.Title != in.Title || a.Detail != in.Detail {
+			a.ProjectID, a.ProjectName, a.Kind, a.Key = in.ProjectID, in.ProjectName, in.Kind, in.Key
+			a.Severity, a.Title, a.Detail = in.Severity, in.Title, in.Detail
+			dirty = true
+		}
+	}
+	for id, a := range s.byID {
+		if !seen[id] && a.ResolvedAt == nil {
+			t := now
+			a.ResolvedAt = &t
+			dirty = true
+		}
+	}
+	if dirty {
+		return s.saveLocked()
+	}
+	return nil
+}
+
+func (s *Store) Dismiss(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.byID[id]
+	if a == nil {
+		return ErrNotFound
+	}
+	if a.DismissedAt != nil || a.ResolvedAt != nil {
+		return nil
+	}
+	t := s.now().UTC()
+	a.DismissedAt = &t
+	return s.saveLocked()
+}
+
+func (s *Store) CountActive() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, a := range s.byID {
+		if a.ResolvedAt == nil && a.DismissedAt == nil {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Store) List() []Alert {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Alert, 0, len(s.byID))
+	for _, a := range s.byID {
+		out = append(out, *a)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ai, aj := out[i], out[j]
+		ia := ai.ResolvedAt == nil && ai.DismissedAt == nil
+		ja := aj.ResolvedAt == nil && aj.DismissedAt == nil
+		if ia != ja {
+			return ia
+		}
+		si, sj := severityRank(ai.Severity), severityRank(aj.Severity)
+		if si != sj {
+			return si > sj
+		}
+		return ai.LastSeen.After(aj.LastSeen)
+	})
+	return out
+}
+
+func severityRank(s string) int {
+	switch s {
+	case "error":
+		return 3
+	case "warn":
+		return 2
+	default:
+		return 1
+	}
+}
+
+func (s *Store) saveLocked() error {
+	p := persisted{Schema: schema, Alerts: make([]*Alert, 0, len(s.byID))}
+	for _, a := range s.byID {
+		p.Alerts = append(p.Alerts, a)
+	}
+	sort.Slice(p.Alerts, func(i, j int) bool { return p.Alerts[i].ID < p.Alerts[j].ID })
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".alerts-*.json.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, s.path)
+}

@@ -1,0 +1,49 @@
+{{define "alerts"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="section-head">
+        <h2>Alerts</h2>
+        <span class="hint">{{.ActiveCount}} active · {{.DismissedCount}} dismissed · {{.ResolvedCount}} resolved</span>
+      </div>
+
+      {{if .Alerts}}
+      <section class="panel alerts-list">
+        {{range .Alerts}}
+        <article class="alert-row {{.Status}}">
+          <span class="alert-sev {{.SeverityClass}}">{{.Severity}}</span>
+          <div class="alert-body">
+            <div class="alert-title">
+              {{.Title}}
+              <span class="status {{.StatusClass}}">{{.Status}}</span>
+            </div>
+            <div class="hint">{{.ProjectName}}{{if .Kind}} · {{.Kind}}{{end}}</div>
+            <div class="alert-detail">{{.Detail}}</div>
+            <div class="hint">first seen {{.FirstSeen}} · last seen {{.LastSeen}}</div>
+          </div>
+          <div class="alert-actions">
+            <a class="btn small" href="/deployments/{{.ProjectID}}" data-nav>Open deployment</a>
+            {{if .Active}}
+            <form method="post" action="/alerts/{{.ID}}/dismiss">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <button class="btn small" type="submit">Dismiss</button>
+            </form>
+            {{end}}
+          </div>
+        </article>
+        {{end}}
+      </section>
+      {{else}}
+      <div class="empty"><h3>No alerts yet</h3><p>Alerts appear here when a deployment reports a problem.</p></div>
+      {{end}}
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

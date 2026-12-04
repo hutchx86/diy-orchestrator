@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
@@ -478,6 +479,55 @@ func TestDeploymentIntervalIsInline(t *testing.T) {
 	}
 	if strings.Contains(body, "?group=") {
 		t.Error("deployment page still uses the group submenu")
+	}
+}
+
+func TestAlertsPageAndDismiss(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	store, err := alertstore.Open(t.TempDir() + "/alerts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.Alerts = store
+	p, _ := project(t, st, "key-1", "diy-key")
+	report := info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-key",
+		Instance: info.Instance{ID: "dev-1", Name: "dev-1", Health: "degraded"},
+	}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, report, now); err != nil {
+		t.Fatal(err)
+	}
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/alerts", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("alerts status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"Instance health: degraded", "Dismiss", "active"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("alerts page missing %q", want)
+		}
+	}
+	list := store.List()
+	if len(list) != 1 || store.CountActive() != 1 {
+		t.Fatalf("alerts = %+v active=%d", list, store.CountActive())
+	}
+
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{"csrf": {csrf}}
+	req := httptest.NewRequest(http.MethodPost, "/alerts/"+list[0].ID+"/dismiss", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusSeeOther {
+		t.Fatalf("dismiss status = %d", rr.Code)
+	}
+	if store.CountActive() != 0 {
+		t.Fatal("dismissed alert is still active")
+	}
+	rr = serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/alerts", nil))
+	if !strings.Contains(rr.Body.String(), "dismissed") {
+		t.Error("dismissed alert is not retained on the page")
 	}
 }
 

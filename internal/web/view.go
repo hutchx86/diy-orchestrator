@@ -110,6 +110,10 @@ func (s *Server) buildDevices(projects []store.ProjectView) ([]deviceView, int, 
 		}
 		devices = append(devices, v)
 	}
+	if s.cfg.Alerts != nil {
+		s.syncAlerts(projects)
+		alerts = s.cfg.Alerts.CountActive()
+	}
 	return devices, healthy, degraded, alerts
 }
 
@@ -250,7 +254,6 @@ func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, project
 	base := s.newBase(w, r, "Deployments", fmt.Sprintf("%d enrolled", len(projects)), "deployments")
 	base.BackURL = "/"
 	base.DevicesCount = len(projects)
-	alerts := 0
 	rows := make([]deploymentRow, 0, len(projects))
 	now := s.now()
 	window := s.cfg.Store.KeyRenewWindow()
@@ -269,13 +272,9 @@ func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, project
 		} else {
 			row.Stale = true
 		}
-		if row.Stale {
-			alerts++
-		}
 		row.Keys = keyRows(p, now, window)
 		rows = append(rows, row)
 	}
-	base.AlertCount = alerts
 	return deploymentsData{
 		baseData: base,
 		Endpoint: s.reportEndpoint(r),

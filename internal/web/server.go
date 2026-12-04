@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
@@ -37,6 +38,7 @@ type Config struct {
 	StaleAfter       time.Duration
 	ReportsPerMinute int
 	Auth             *authn.Manager
+	Alerts           *alertstore.Store
 	OIDC             *oidcauth.Authenticator
 	DevNoAuth        bool
 	CookieSecure     bool
@@ -133,6 +135,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", s.static))
 
 	mux.Handle("GET /", s.admin(http.HandlerFunc(s.handleFleet)))
+
+	mux.Handle("GET /alerts", s.admin(http.HandlerFunc(s.handleAlerts)))
+	mux.Handle("POST /alerts/{id}/dismiss", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDismissAlert))))
 
 	mux.Handle("GET /deployments", s.admin(http.HandlerFunc(s.handleDeployments)))
 	mux.Handle("GET /deployments/new", s.admin(http.HandlerFunc(s.handleDeploymentTypes)))
@@ -319,6 +324,10 @@ func (s *Server) newBase(w http.ResponseWriter, r *http.Request, title, subtitle
 		if b.SessionEmail == "" {
 			b.SessionEmail = sess.Subject
 		}
+	}
+	if s.cfg.Alerts != nil {
+		s.syncAlerts(s.cfg.Store.Snapshot())
+		b.AlertCount = s.cfg.Alerts.CountActive()
 	}
 	return b
 }
