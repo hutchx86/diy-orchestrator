@@ -8,6 +8,7 @@
     {{template "topbar" .}}
     <div class="content">
       {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
+      {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
       <div class="detail-card">
         <div class="detail-row">
           <div>
@@ -17,6 +18,7 @@
           </div>
           <div class="actions">
             <span class="pill {{.Host.HealthClass}}">{{.Host.Health}}</span>
+            <a class="btn ghost" href="/hosts/{{.Host.ID}}/rename" data-nav>Rename</a>
             {{if .CanDeploy}}
             <a class="btn primary" href="/hosts/{{.Host.ID}}/deploy" data-nav>Add deployment</a>
             {{end}}
@@ -78,6 +80,16 @@
       {{else}}
       <div class="panel"><p class="muted">No commands yet.</p></div>
       {{end}}
+
+      <div class="section-head"><h2>Remove host</h2></div>
+      <section class="panel">
+        <p class="hint">Deleting this record removes its keys and report. It does not stop or uninstall the diy-host agent on the machine. Remove every deployment from the host first.</p>
+        <form method="post" action="/hosts/{{.Host.ID}}/delete" class="inline-form" onsubmit="return confirm('Delete this host record? This does not uninstall the agent.');">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input name="confirm_text" placeholder="Type Delete" required autocomplete="off">
+          <button class="btn danger" type="submit">Delete host</button>
+        </form>
+      </section>
     </div>
   </main>
 </div>

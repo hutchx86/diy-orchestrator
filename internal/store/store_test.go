@@ -182,6 +182,42 @@ func TestDeleteKeyRequiresRevoked(t *testing.T) {
 	}
 }
 
+func TestRenameProject(t *testing.T) {
+	s, dir := openTest(t, time.Hour)
+	host, _, err := s.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := s.CreateProject("port-1", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenameProject(host.ID, "rack-1"); err != nil {
+		t.Fatalf("RenameProject: %v", err)
+	}
+	got, ok := s.Get(host.ID)
+	if !ok || got.Name != "rack-1" {
+		t.Fatalf("renamed host = %+v", got)
+	}
+	if err := s.RenameProject(other.ID, "RACK-1"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("duplicate rename = %v, want ErrInvalid", err)
+	}
+	if err := s.RenameProject("missing", "rack-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing rename = %v, want ErrNotFound", err)
+	}
+	s.Close()
+
+	s, err = Open(dir, testPepper, Options{KeyTTL: time.Hour, KeyRenewWindow: time.Hour / 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, ok = s.Get(host.ID)
+	if !ok || got.Name != "rack-1" {
+		t.Fatalf("reloaded host = %+v", got)
+	}
+}
+
 func TestDeleteProject(t *testing.T) {
 	s, dir := openTest(t, time.Hour)
 	project, token, err := s.CreateProject("key-1", "diy-key", 0)

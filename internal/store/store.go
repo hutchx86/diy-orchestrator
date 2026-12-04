@@ -669,6 +669,36 @@ ON CONFLICT(project_id, metric, collected_at) DO UPDATE SET value = excluded.val
 // Audit records a security event. Callers pass identifiers, never secrets.
 func (s *Store) Audit(event string, fields map[string]any) { s.audit.Log(event, fields) }
 
+// RenameProject changes the display name of an existing project. The project
+// ID, keys and reports are unchanged.
+func (s *Store) RenameProject(projectID, name string) error {
+	name, err := cleanName(name)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	proj, ok := s.projects[projectID]
+	if !ok {
+		return ErrNotFound
+	}
+	for _, other := range s.projects {
+		if other.ID != projectID && strings.EqualFold(other.Name, name) {
+			return fmt.Errorf("%w: project name already exists", ErrInvalid)
+		}
+	}
+	old := proj.Name
+	proj.Name = name
+	if err := s.saveLocked(); err != nil {
+		proj.Name = old
+		return err
+	}
+	s.audit.Log("project_renamed", map[string]any{
+		"project_id": projectID, "old_name": old, "new_name": name,
+	})
+	return nil
+}
+
 // SetHost assigns or clears the host of a deployment. An empty host is valid
 // for manually imported deployments.
 func (s *Store) SetHost(projectID, hostID string) error {

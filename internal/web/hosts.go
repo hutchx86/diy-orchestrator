@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -47,10 +48,18 @@ type hostPage struct {
 	CanDeploy   bool
 	CanUndeploy bool
 	Notice      string
+	Error       string
 }
 
 type newHostData struct {
 	baseData
+	Error string
+}
+
+type hostRenameData struct {
+	baseData
+	Host  hostView
+	Name  string
 	Error string
 }
 
@@ -210,6 +219,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		CanDeploy:   hasCapability(p, "host.deploy"),
 		CanUndeploy: hasCapability(p, "host.undeploy"),
 		Notice:      notice,
+		Error:       r.URL.Query().Get("error"),
 	})
 }
 
@@ -229,6 +239,74 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg.Store.Audit("host_update_queued", map[string]any{"project_id": p.ID, "actor": requestActor(r)})
 	http.Redirect(w, r, "/hosts/"+p.ID+"?queued=host.update", http.StatusSeeOther)
+}
+
+func (s *Server) handleHostRenameForm(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok || !isHostProject(p) {
+		http.NotFound(w, r)
+		return
+	}
+	base := s.newBase(w, r, "Rename host", p.Name, "hosts")
+	base.BackURL = "/hosts/" + p.ID
+	s.render(w, "host_rename", hostRenameData{baseData: base, Host: hostViewFor(p, s.now(), 0), Name: p.Name})
+}
+
+func (s *Server) handleRenameHost(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok || !isHostProject(p) {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if err := s.cfg.Store.RenameProject(p.ID, name); err != nil {
+		base := s.newBase(w, r, "Rename host", p.Name, "hosts")
+		base.BackURL = "/hosts/" + p.ID
+		s.render(w, "host_rename", hostRenameData{
+			baseData: base, Host: hostViewFor(p, s.now(), 0), Name: name, Error: formError(err),
+		})
+		return
+	}
+	s.cfg.Store.Audit("host_renamed", map[string]any{
+		"project_id": p.ID, "old_name": p.Name, "new_name": name, "actor": requestActor(r),
+	})
+	http.Redirect(w, r, "/hosts/"+p.ID, http.StatusSeeOther)
+}
+
+func (s *Server) handleDeleteHost(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok || !isHostProject(p) {
+		http.NotFound(w, r)
+		return
+	}
+	if r.PostFormValue("confirm_text") != "Delete" {
+		http.Redirect(w, r, "/hosts/"+p.ID+"?error="+url.QueryEscape("Type Delete before removing this host."), http.StatusSeeOther)
+		return
+	}
+	deployments := 0
+	for _, other := range s.cfg.Store.Snapshot() {
+		if other.HostID == p.ID {
+			deployments++
+		}
+	}
+	if deployments > 0 {
+		http.Redirect(w, r, "/hosts/"+p.ID+"?error="+url.QueryEscape(
+			"Remove or reassign every deployment on this host before deleting it."), http.StatusSeeOther)
+		return
+	}
+	if err := s.cfg.Store.DeleteProject(p.ID); err != nil {
+		http.Redirect(w, r, "/hosts/"+p.ID+"?error="+url.QueryEscape(formError(err)), http.StatusSeeOther)
+		return
+	}
+	s.cfg.Control.DeleteProject(p.ID)
+	s.cfg.Store.Audit("host_deleted", map[string]any{
+		"project_id": p.ID, "name": p.Name, "actor": requestActor(r),
+	})
+	http.Redirect(w, r, "/hosts", http.StatusSeeOther)
 }
 
 func (s *Server) handleUndeployHost(w http.ResponseWriter, r *http.Request) {

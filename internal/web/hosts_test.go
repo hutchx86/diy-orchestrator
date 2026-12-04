@@ -283,6 +283,65 @@ func TestManualDeploymentCanBeAssignedToHost(t *testing.T) {
 	}
 }
 
+func TestHostRenameAndDeleteGuard(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	host, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, _, err := st.CreateProject("port-1", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetHost(dep.ID, host.ID); err != nil {
+		t.Fatal(err)
+	}
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/hosts/"+host.ID+"/rename", nil))
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Rename host") {
+		t.Fatalf("rename form = %d: %s", page.Code, page.Body.String())
+	}
+	csrf, cookie := csrfPair(t, srv.Handler())
+
+	form := url.Values{"csrf": {csrf}, "name": {"rack-1"}}
+	req := httptest.NewRequest(http.MethodPost, "/hosts/"+host.ID+"/rename", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("rename = %d: %s", rr.Code, rr.Body.String())
+	}
+	if got, _ := st.Get(host.ID); got.Name != "rack-1" {
+		t.Fatalf("host name = %q", got.Name)
+	}
+
+	form = url.Values{"csrf": {csrf}, "confirm_text": {"Delete"}}
+	req = httptest.NewRequest(http.MethodPost, "/hosts/"+host.ID+"/delete", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr = serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther || !strings.Contains(rr.Header().Get("Location"), "error=") {
+		t.Fatalf("guarded delete = %d location=%q", rr.Code, rr.Header().Get("Location"))
+	}
+	if _, ok := st.Get(host.ID); !ok {
+		t.Fatal("host was deleted while a deployment was assigned")
+	}
+
+	if err := st.DeleteProject(dep.ID); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/hosts/"+host.ID+"/delete", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr = serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/hosts" {
+		t.Fatalf("delete = %d location=%q", rr.Code, rr.Header().Get("Location"))
+	}
+	if _, ok := st.Get(host.ID); ok {
+		t.Fatal("host still exists after delete")
+	}
+}
+
 func TestHostUninstallQueuesCommand(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)

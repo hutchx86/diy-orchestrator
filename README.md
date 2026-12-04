@@ -109,7 +109,8 @@ report is written to an audit log without the key itself.
   host, issues a one-time token and queues `host.deploy`; the agent runs the
   existing installer and records the deployment for idempotent retries. The
   host page can queue `host.undeploy` to stop and remove a deployment the host
-  installed; the inventory record remains until it is deleted.
+  installed; the inventory record remains until it is deleted. Host records can
+  be renamed, and deletion is blocked while deployments are assigned.
 - **Protect camera names**: a diy-port deployment can take an optional Protect
   API key. The orchestrator reads camera names from the console's integration
   API, matches them to reported cameras by MAC, and caches them for five

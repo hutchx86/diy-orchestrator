@@ -1,0 +1,35 @@
+{{define "host_rename"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="page-head">
+        <span class="detail-label">Host</span>
+        <h1>Rename host</h1>
+        <p class="hint">This changes the orchestrator label only. The agent keeps reporting its actual hostname.</p>
+      </div>
+      {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
+      <section class="panel narrow">
+        <form method="post" action="/hosts/{{.Host.ID}}/rename">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <div class="field">
+            <label for="name">Host name</label>
+            <input id="name" name="name" required maxlength="64" value="{{.Name}}" autocomplete="off">
+            <p class="hint">A unique label for this host record.</p>
+          </div>
+          <div class="actions">
+            <button class="btn primary" type="submit">Save name</button>
+            <a class="btn ghost" href="/hosts/{{.Host.ID}}" data-nav>Cancel</a>
+          </div>
+        </form>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}
