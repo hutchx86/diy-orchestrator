@@ -44,7 +44,7 @@ is in [docs/api.md](docs/api.md).
 | **Hardware** | Any Linux host; the reporting devices run on their own boards |
 | **Interface** | HTTPS JSON. `POST /api/v1/report` for projects, a small admin API for humans, OIDC via Authentik |
 | **Language** | Go |
-| **Status** | Push monitoring plus a typed control channel. diy-port, diy-key and diy-sdwan report and accept commands; host-managed install is diy-port only |
+| **Status** | Push monitoring plus a typed control channel. diy-port, diy-key and diy-sdwan report and accept commands; host-managed install covers diy-port and diy-key |
 | **License** | AGPL-3.0-or-later |
 
 ## How it works
@@ -105,13 +105,14 @@ report is written to an audit log without the key itself.
 - **Host usage strip**: CPU, RAM and disk current values plus a sparkline from
   the last reports, derived from the report metrics. The host page also shows
   temperature and 1/5/15-minute load average when the agent reports them.
-- **Host-managed deployment**: a host agent can install a diy-port deployment
-  from the host page. The orchestrator creates the project, assigns it to the
-  host, issues a one-time token and queues `host.deploy`; the agent runs the
-  existing installer and records the deployment for idempotent retries. The
-  host page can queue `host.undeploy` to stop and remove a deployment the host
-  installed; the inventory record remains until it is deleted. Host records can
-  be renamed, and deletion is blocked while deployments are assigned. A failed
+- **Host-managed deployment**: a host agent can install a diy-port or diy-key
+  deployment from the host page. The orchestrator creates the project, assigns
+  it to the host, issues a one-time token and queues `host.deploy`; the agent
+  runs the existing installer and records the deployment for idempotent
+  retries. The host page can queue `host.undeploy` to stop and remove a
+  deployment the host installed; the inventory record remains until it is
+  deleted. Host records can be renamed, and deletion is blocked while
+  deployments are assigned. A failed
   install can be retried with fresh keys, and manual/import deployments can be
   reassigned between hosts.
 - **Protect camera names**: a diy-port deployment can take an optional Protect
@@ -289,10 +290,11 @@ publish the same assets as a GitHub release. The host agent reports CPU, memory,
 disk, temperature where available, load average and OS facts, and implements
 `host.update`, `host.deploy` and `host.undeploy`.
 
-The host page can install a diy-port deployment, reinstall it with rotated keys,
-uninstall its unit and show its command history. Integration deploy and
-uninstall are Linux/systemd only; the macOS agent supports monitoring and
-self-update.
+The host page can install a diy-port or diy-key deployment, reinstall it with
+rotated keys, uninstall its unit and show its command history. diy-key needs
+`git`, Python 3 with venv support, and systemd on the target; PostgreSQL/pgvector
+and the optional models remain separate setup. Integration deploy and uninstall
+are Linux/systemd only; the macOS agent supports monitoring and self-update.
 
 ## Production TLS
 

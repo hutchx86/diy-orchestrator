@@ -406,6 +406,130 @@ printf '%s' "${DIY_ORCHESTRATOR_TOKEN:-}" > "$DEPLOY_TOKEN_OUT"
 	}
 }
 
+func TestDeployKeyUsesKeyInstaller(t *testing.T) {
+	script := `#!/bin/sh
+printf '%s\n' "$@" > "$DEPLOY_OUT"
+`
+	var hits int
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /install/diy-key.sh", func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		io.WriteString(w, script)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	a, err := New(Config{
+		Endpoint:   srv.URL,
+		ReportKey:  "report-key",
+		ControlKey: "control-key",
+		Hostname:   "host-a",
+		StateDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsFile := filepath.Join(t.TempDir(), "args")
+	t.Setenv("DEPLOY_OUT", argsFile)
+	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
+		"project_id": "proj-key", "project_name": "Key One", "kind": "diy-key",
+		"token": "diyoe_key_token", "console": "192.0.2.20", "instance_name": "main",
+		"parent_iface": "eth0", "accel": "auto",
+	}})
+	if res.Status != "succeeded" {
+		t.Fatalf("deploy = %+v", res)
+	}
+	if hits != 1 {
+		t.Fatalf("installer downloads = %d", hits)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--orchestrator", srv.URL, "--name", "main", "--console", "192.0.2.20", "--parent-iface", "eth0"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("installer args missing %q: %s", want, args)
+		}
+	}
+	if strings.Contains(string(args), "--accel") {
+		t.Fatalf("diy-key installer received diy-port accel: %s", args)
+	}
+	marker, err := os.ReadFile(filepath.Join(a.stateDir, "deployments", "proj-key.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(marker), "diy-key-instance-main.service") || !strings.Contains(string(marker), "/opt/diy-key") {
+		t.Fatalf("marker = %s", marker)
+	}
+}
+
+func TestUndeployKeyUsesInstanceManager(t *testing.T) {
+	root := t.TempDir()
+	keyDir := filepath.Join(root, "opt", "diy-key")
+	if err := os.MkdirAll(filepath.Join(keyDir, "venv", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	argsFile := filepath.Join(root, "args")
+	pwdFile := filepath.Join(root, "pwd")
+	python := filepath.Join(keyDir, "venv", "bin", "python")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$UNDEPLOY_ARGS\"\npwd > \"$UNDEPLOY_PWD\"\n"
+	if err := os.WriteFile(python, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("UNDEPLOY_ARGS", argsFile)
+	t.Setenv("UNDEPLOY_PWD", pwdFile)
+	envFile := filepath.Join(keyDir, "diykey", "instances", "main", "diykey.env")
+	if err := os.MkdirAll(filepath.Dir(envFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envFile, []byte("DIY_ORCHESTRATOR_KEY=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a, err := New(Config{
+		Endpoint:   "https://orchestrator.example",
+		ReportKey:  "report-key",
+		ControlKey: "control-key",
+		Hostname:   "host-a",
+		StateDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.saveDeployment(deploymentMarker{
+		ProjectID: "proj-key", Kind: "diy-key", Instance: "main",
+		Unit: "diy-key-instance-main.service", Dir: keyDir, DeployedAt: fixedNow(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res := a.execute(context.Background(), command{Action: "host.undeploy", Params: map[string]any{
+		"project_id": "proj-key",
+	}})
+	if res.Status != "succeeded" {
+		t.Fatalf("undeploy = %+v", res)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(args), "core/instance_manager.py destroy main") {
+		t.Fatalf("instance manager args = %s", args)
+	}
+	pwd, err := os.ReadFile(pwdFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(pwd)) != filepath.Join(keyDir, "diykey") {
+		t.Fatalf("instance manager cwd = %s", pwd)
+	}
+	if _, err := os.Stat(envFile); !os.IsNotExist(err) {
+		t.Fatalf("orchestrator env still exists: %v", err)
+	}
+	if _, err := os.Stat(a.deploymentPath("proj-key")); !os.IsNotExist(err) {
+		t.Fatalf("marker still exists: %v", err)
+	}
+}
+
 func TestDeployFailureDoesNotLeakToken(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /install/diy-port.sh", func(w http.ResponseWriter, r *http.Request) {

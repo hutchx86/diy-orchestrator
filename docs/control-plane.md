@@ -172,18 +172,22 @@ same arguments.
 deployment, assigns `HostID`, issues a one-time enrollment token and queues the
 command. The agent downloads the integration installer from the orchestrator,
 runs it with the token in `DIY_ORCHESTRATOR_TOKEN` rather than argv, and records
-a deployment marker so a redelivered command does not reinstall. Only
-`diy-port` has an installer today.
+a deployment marker so a redelivered command does not reinstall. `diy-port` and
+`diy-key` have host installers. The diy-key installer clones the project,
+builds a venv, creates the instance with its own instance manager and writes the
+orchestrator keys into the instance's `diykey.env`; PostgreSQL and optional AI
+models are separate setup.
 
 The host page's Reinstall action rotates the deployment's active report and
 control keys, issues a fresh token and queues `host.deploy` with `force:true`,
 so the agent runs the installer even when a success marker already exists.
 
-`host.undeploy` reads that marker, stops and disables the systemd unit, removes
-the unit, its orchestrator drop-in and the per-instance env file, reloads
-systemd, and deletes the marker. It leaves the integration's checkout and state
-data in place. The orchestrator project is not deleted automatically; delete it
-from its deployment page after the uninstall succeeds.
+`host.undeploy` reads that marker. For diy-port it stops and disables the unit,
+removes the unit, drop-in and per-instance env file, reloads systemd and deletes
+the marker. For diy-key it calls the project's instance manager, removes the
+orchestrator env and deletes the marker. Both leave the integration's checkout
+and state data in place. The orchestrator project is not deleted automatically;
+delete it from its deployment page after the uninstall succeeds.
 
 ### diy-sdwan
 
@@ -343,6 +347,8 @@ orchestrator host.
   the action again.
 - The agent is trusted to honour its capability list and preconditions.
 - `host.deploy` and `host.undeploy` are Linux/systemd only and currently support
-  diy-port. They run the installer as root, so the orchestrator and its TLS path
-  are part of the host's trusted computing base. The macOS agent supports
-  monitoring and `host.update` but not integration deploy or uninstall.
+  diy-port and diy-key. They run the installer as root, so the orchestrator and
+  its TLS path are part of the host's trusted computing base. The macOS agent
+  supports monitoring and `host.update` but not integration deploy or uninstall.
+- `host.deploy` uses a 30-minute delivery lease because dependency installation
+  can exceed the normal 60-second lease.

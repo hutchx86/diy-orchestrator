@@ -12,6 +12,8 @@ import (
 // Status is the command lifecycle state.
 type Status string
 
+const longLease = 30 * time.Minute
+
 const (
 	StatusPending   Status = "pending"
 	StatusDelivered Status = "delivered"
@@ -41,6 +43,7 @@ type Command struct {
 
 	secretFields  []string
 	secretResults []string
+	timeout       time.Duration
 }
 
 var (
@@ -129,6 +132,9 @@ func (m *Manager) Submit(projectID, kind, action string, raw map[string]any, con
 		secretFields:  SecretFields(a),
 		secretResults: append([]string(nil), a.SecretResults...),
 	}
+	if a.LongRunning {
+		cmd.timeout = longLease
+	}
 	m.commands[id] = cmd
 	m.byProject[projectID] = append(m.byProject[projectID], id)
 	m.log("command_created", map[string]any{
@@ -159,6 +165,9 @@ func (m *Manager) Next(projectID string) (Command, bool) {
 		}
 		at := now
 		lease := now.Add(m.lease)
+		if cmd.timeout > 0 {
+			lease = now.Add(cmd.timeout)
+		}
 		cmd.Status = StatusDelivered
 		cmd.DeliveredAt = &at
 		cmd.LeaseUntil = &lease

@@ -87,8 +87,8 @@ func TestHostDeployCatalog(t *testing.T) {
 	if !ok {
 		t.Fatal("host.deploy action missing")
 	}
-	if !a.Interruptive || a.Destructive {
-		t.Fatalf("host.deploy = %+v, want interruptive but not destructive", a)
+	if !a.Interruptive || a.Destructive || !a.LongRunning {
+		t.Fatalf("host.deploy = %+v, want interruptive, non-destructive and long-running", a)
 	}
 	secrets := SecretFields(a)
 	if len(secrets) != 1 || secrets[0] != "token" {
@@ -99,6 +99,12 @@ func TestHostDeployCatalog(t *testing.T) {
 		"token": "diyoe_test", "console": "192.0.2.1",
 	}); err != nil {
 		t.Fatalf("Normalize: %v", err)
+	}
+	if _, err := Normalize(a, map[string]any{
+		"project_id": "p1", "project_name": "Key One", "kind": "diy-key",
+		"token": "diyoe_test", "console": "192.0.2.1",
+	}); err != nil {
+		t.Fatalf("diy-key was rejected: %v", err)
 	}
 	if _, err := Normalize(a, map[string]any{
 		"project_id": "p1", "project_name": "Port One", "kind": "diy-switch",

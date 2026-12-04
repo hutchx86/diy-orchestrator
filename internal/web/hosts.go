@@ -475,7 +475,8 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) queueHostDeploy(host store.ProjectView, data hostDeployData, actor string) (store.ProjectView, error) {
 	for _, p := range s.cfg.Store.Snapshot() {
-		if p.HostID == host.ID && p.HostInstall != nil && p.HostInstall.Instance == data.Instance {
+		if p.HostID == host.ID && p.HostInstall != nil &&
+			p.HostInstall.Kind == data.Kind && p.HostInstall.Instance == data.Instance {
 			return store.ProjectView{}, fmt.Errorf("instance %q is already assigned to this host", data.Instance)
 		}
 	}

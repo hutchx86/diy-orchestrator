@@ -24,6 +24,15 @@ func TestHostInstallCommand(t *testing.T) {
 	}
 }
 
+func TestDiyKeyInstallerServed(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/install/diy-key.sh", nil))
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "diy-key instance") {
+		t.Fatalf("installer = %d: %s", rr.Code, rr.Body.String())
+	}
+}
+
 func TestHostAssetServedFromConfiguredDirectory(t *testing.T) {
 	now := time.Now().UTC()
 	srv, _ := testServer(t, 60, now)
@@ -94,6 +103,9 @@ func TestHostDeployQueuesCommandAndAssignsHost(t *testing.T) {
 	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/hosts/"+host.ID+"/deploy", nil))
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Add deployment") {
 		t.Fatalf("deploy form = %d: %s", page.Code, page.Body.String())
+	}
+	if !strings.Contains(page.Body.String(), `value="diy-key"`) {
+		t.Fatal("deploy form does not offer diy-key")
 	}
 
 	csrf, cookie := csrfPair(t, srv.Handler())

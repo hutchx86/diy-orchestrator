@@ -102,6 +102,24 @@ func TestSiteUpdateOmitsRoleAndKind(t *testing.T) {
 	}
 }
 
+func TestHostDeployGetsLongLease(t *testing.T) {
+	m, now := newTestManager()
+	cmd, err := m.Submit("host", "diy-host", "host.deploy", map[string]any{
+		"project_id": "p", "project_name": "key-1", "kind": "diy-key",
+		"token": "diyoe_test", "instance_name": "main",
+	}, true, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, ok := m.Next("host")
+	if !ok || next.ID != cmd.ID || next.LeaseUntil == nil {
+		t.Fatalf("next = %+v ok=%v", next, ok)
+	}
+	if got := next.LeaseUntil.Sub(*now); got != longLease {
+		t.Fatalf("lease = %s, want %s", got, longLease)
+	}
+}
+
 func TestSubmitNextResult(t *testing.T) {
 	m, _ := newTestManager()
 	cmd, err := m.Submit("9f2c1a44b7d8e310", "diy-key", "host.reboot", nil, true, "admin")

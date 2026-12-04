@@ -35,11 +35,14 @@ type Action struct {
 	// SecretResults names result keys that are shown once and then redacted:
 	// generated configs carry a private key.
 	SecretResults []string
+	// LongRunning gives the action a longer delivery lease. Installers can run
+	// for minutes while they fetch dependencies or build a project.
+	LongRunning bool
 }
 
 // HostDeployKinds lists the integrations the host agent can install today.
 // The host deploy form and the agent validator both use this list.
-var HostDeployKinds = []string{"diy-port"}
+var HostDeployKinds = []string{"diy-port", "diy-key"}
 
 var catalogs = map[string][]Action{
 	"diy-host": {
@@ -56,6 +59,7 @@ var catalogs = map[string][]Action{
 			Label:        "Deploy integration",
 			Description:  "Install and enroll an integration on this host.",
 			Interruptive: true,
+			LongRunning:  true,
 			Fields: []Field{
 				{Name: "project_id", Label: "Deployment ID", Type: "text", Required: true},
 				{Name: "project_name", Label: "Deployment name", Type: "text", Required: true},

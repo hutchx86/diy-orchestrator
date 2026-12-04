@@ -541,7 +541,7 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	if !deployKindSupported(kind) {
 		return commandResult{Status: "failed", Error: fmt.Sprintf("unsupported integration %q", kind)}
 	}
-	if console == "" {
+	if kind == "diy-port" && console == "" {
 		return commandResult{Status: "failed", Error: "console is required"}
 	}
 	if instance == "" {
@@ -567,6 +567,8 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	switch kind {
 	case "diy-port":
 		installer = "/install/diy-port.sh"
+	case "diy-key":
+		installer = "/install/diy-key.sh"
 	default:
 		return commandResult{Status: "failed", Error: fmt.Sprintf("no installer for integration %q", kind)}
 	}
@@ -584,7 +586,15 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		return commandResult{Status: "failed", Error: "write installer: " + err.Error()}
 	}
 
-	args := []string{script, "--orchestrator", a.endpoint, "--console", console, "--name", instance, "--accel", accel}
+	args := []string{script, "--orchestrator", a.endpoint, "--name", instance}
+	switch kind {
+	case "diy-port":
+		args = append(args, "--console", console, "--accel", accel)
+	case "diy-key":
+		if console != "" {
+			args = append(args, "--console", console)
+		}
+	}
 	if parent != "" {
 		args = append(args, "--parent-iface", parent)
 	}
@@ -601,13 +611,23 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		return commandResult{Status: "failed", Error: "installer failed" + detail}
 	}
 
-	unit := "aiport-instance-" + instance + ".service"
+	unit := ""
+	sourceDir := ""
+	switch kind {
+	case "diy-port":
+		unit = "aiport-instance-" + instance + ".service"
+		sourceDir = "/opt/diy-port"
+	case "diy-key":
+		unit = "diy-key-instance-" + instance + ".service"
+		sourceDir = "/opt/diy-key"
+	}
 	marker := deploymentMarker{
 		ProjectID:   projectID,
 		ProjectName: projectName,
 		Kind:        kind,
 		Instance:    instance,
 		Unit:        unit,
+		Dir:         sourceDir,
 		DeployedAt:  a.now().UTC(),
 	}
 	if err := a.saveDeployment(marker); err != nil {
@@ -646,9 +666,17 @@ func (a *Agent) undeploy(ctx context.Context, raw map[string]any) commandResult 
 	if err := json.Unmarshal(data, &marker); err != nil {
 		return commandResult{Status: "failed", Error: "parse deployment marker: " + err.Error()}
 	}
-	if marker.Kind != "diy-port" {
+	switch marker.Kind {
+	case "diy-port":
+		return a.undeployPort(ctx, markerPath, projectID, marker)
+	case "diy-key":
+		return a.undeployKey(ctx, markerPath, projectID, marker)
+	default:
 		return commandResult{Status: "failed", Error: fmt.Sprintf("unsupported integration %q", marker.Kind)}
 	}
+}
+
+func (a *Agent) undeployPort(ctx context.Context, markerPath, projectID string, marker deploymentMarker) commandResult {
 	unit := marker.Unit
 	if unit == "" && marker.Instance != "" {
 		unit = "aiport-instance-" + marker.Instance + ".service"
@@ -685,12 +713,55 @@ func (a *Agent) undeploy(ctx context.Context, raw map[string]any) commandResult 
 	if err := os.Remove(markerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return commandResult{Status: "failed", Error: "remove deployment marker: " + err.Error()}
 	}
+	return undeployResult(projectID, marker.Kind, instance, unit)
+}
+
+func (a *Agent) undeployKey(ctx context.Context, markerPath, projectID string, marker deploymentMarker) commandResult {
+	instance := marker.Instance
+	if !instanceNamePattern.MatchString(instance) {
+		return commandResult{Status: "failed", Error: "deployment marker has an invalid instance name"}
+	}
+	dir := marker.Dir
+	if dir == "" {
+		dir = "/opt/diy-key"
+	}
+	unit := marker.Unit
+	if unit == "" {
+		unit = "diy-key-instance-" + instance + ".service"
+	}
+	python := filepath.Join(dir, "venv", "bin", "python")
+	if _, err := os.Stat(python); err != nil {
+		return commandResult{Status: "failed", Error: "diy-key venv is missing: " + err.Error()}
+	}
+	run := exec.CommandContext(ctx, python, "core/instance_manager.py", "destroy", instance)
+	run.Dir = filepath.Join(dir, "diykey")
+	var output tailBuffer
+	run.Stdout = &output
+	run.Stderr = &output
+	if err := run.Run(); err != nil {
+		detail := strings.TrimSpace(output.String())
+		if detail != "" {
+			detail = ": " + tailText(detail, 500)
+		}
+		return commandResult{Status: "failed", Error: "instance manager failed" + detail}
+	}
+	envPath := filepath.Join(dir, "diykey", "instances", instance, "diykey.env")
+	if err := os.Remove(envPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return commandResult{Status: "failed", Error: "remove orchestrator env: " + err.Error()}
+	}
+	if err := os.Remove(markerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return commandResult{Status: "failed", Error: "remove deployment marker: " + err.Error()}
+	}
+	return undeployResult(projectID, marker.Kind, instance, unit)
+}
+
+func undeployResult(projectID, kind, instance, unit string) commandResult {
 	return commandResult{
 		Status: "succeeded",
 		Result: map[string]any{
 			"undeployed": true,
 			"project_id": projectID,
-			"kind":       marker.Kind,
+			"kind":       kind,
 			"instance":   instance,
 			"unit":       unit,
 		},
@@ -749,6 +820,7 @@ type deploymentMarker struct {
 	Kind        string    `json:"kind"`
 	Instance    string    `json:"instance"`
 	Unit        string    `json:"unit,omitempty"`
+	Dir         string    `json:"dir,omitempty"`
 	DeployedAt  time.Time `json:"deployed_at"`
 }
 
