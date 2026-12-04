@@ -324,6 +324,47 @@ func TestSampleRetention(t *testing.T) {
 	}
 }
 
+func TestProtectSettings(t *testing.T) {
+	s, dir := openTest(t, time.Hour)
+	project, _, err := s.CreateProject("key-1", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.Protect(project.ID); err != nil || ok {
+		t.Fatalf("Protect before set = %v, %v", ok, err)
+	}
+	if err := s.SetProtect(project.ID, ProtectSettings{APIKey: "test-key", Insecure: true}); err != nil {
+		t.Fatalf("SetProtect: %v", err)
+	}
+	path := filepath.Join(dir, "protect", project.ID+".json")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat protect file: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("protect file mode = %o, want 600", info.Mode().Perm())
+	}
+	got, ok, err := s.Protect(project.ID)
+	if err != nil || !ok || got.APIKey != "test-key" || !got.Insecure {
+		t.Fatalf("Protect after set = %+v, %v, %v", got, ok, err)
+	}
+	if err := s.ClearProtect(project.ID); err != nil {
+		t.Fatalf("ClearProtect: %v", err)
+	}
+	if _, ok, err := s.Protect(project.ID); err != nil || ok {
+		t.Fatalf("Protect after clear = %v, %v", ok, err)
+	}
+	if err := s.SetProtect(project.ID, ProtectSettings{APIKey: "test-key"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteProject(project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("protect file survived project delete: %v", err)
+	}
+}
+
 func TestRotate(t *testing.T) {
 	s, _ := openTest(t, time.Hour)
 	project, oldToken, err := s.CreateProject("key-1", "diy-key", 0)

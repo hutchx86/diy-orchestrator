@@ -89,11 +89,15 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusAccepted, map[string]any{
+	response := map[string]any{
 		"accepted":    true,
 		"project_id":  project.ID,
 		"received_at": now,
-	})
+	}
+	if names := s.reportCameraNames(project); len(names) > 0 {
+		response["camera_names"] = names
+	}
+	writeJSON(w, http.StatusAccepted, response)
 }
 
 func (s *Server) handleFleetJSON(w http.ResponseWriter, _ *http.Request) {

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,81 @@ import (
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
+
+func TestPortProtectNames(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "garage-port", "diy-port")
+	d := infoFrom(reportBody("diy-port", now))
+	d.Entities = []info.Entity{{
+		ID: "020000000001", Kind: "camera", Name: "020000000001", Health: "ok", // leak-allow: documentation MAC
+	}}
+	d.States = []info.State{{Key: "console", Label: "Console", Value: "192.0.2.10:7442", Severity: "ok"}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProtect(p.ID, store.ProtectSettings{APIKey: "test-key", Insecure: true}); err != nil {
+		t.Fatal(err)
+	}
+	var gotHost, gotKey string
+	var gotInsecure bool
+	srv.cfg.ProtectCameraNames = func(host, key string, insecure bool) (map[string]string, error) {
+		gotHost, gotKey, gotInsecure = host, key, insecure
+		return map[string]string{"020000000001": "Driveway"}, nil
+	}
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"Protect integration", "Driveway", "02:00:00:00:00:01", "API key <b>set"} { // leak-allow: documentation MAC
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "test-key") {
+		t.Fatal("API key was rendered into the page")
+	}
+	if gotHost != "192.0.2.10:7442" || gotKey != "test-key" || !gotInsecure {
+		t.Fatalf("fetch args = %q %q %v", gotHost, gotKey, gotInsecure)
+	}
+}
+
+func TestReportResponseCarriesCameraNames(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, token := project(t, st, "garage-port", "diy-port")
+
+	seed := infoFrom(reportBody("diy-port", now))
+	seed.States = []info.State{{Key: "console", Label: "Console", Value: "192.0.2.10:7442", Severity: "ok"}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, seed, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProtect(p.ID, store.ProtectSettings{APIKey: "test-key"}); err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.ProtectCameraNames = func(host, key string, insecure bool) (map[string]string, error) {
+		return map[string]string{"020000000001": "Driveway"}, nil // leak-allow: documentation MAC
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/report", strings.NewReader(string(reportBody("diy-port", now))))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	var resp struct {
+		CameraNames map[string]string `json:"camera_names"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.CameraNames["020000000001"] != "Driveway" { // leak-allow: documentation MAC
+		t.Fatalf("camera_names = %#v", resp.CameraNames)
+	}
+}
 
 func TestCameraViewsMACAndName(t *testing.T) {
 	report := &info.DeviceInfo{Entities: []info.Entity{

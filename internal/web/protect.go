@@ -1,0 +1,245 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/hutchx86/diy-orchestrator/internal/protect"
+	"github.com/hutchx86/diy-orchestrator/internal/store"
+)
+
+const protectCacheTTL = 5 * time.Minute
+
+type protectView struct {
+	Configured bool
+	Insecure   bool
+	Console    string
+	Error      string
+}
+
+type protectCacheEntry struct {
+	names   map[string]string
+	fetched time.Time
+	errMsg  string
+}
+
+func defaultProtectCameraNames(host, apiKey string, insecure bool) (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cameras, err := (protect.Client{Host: host, APIKey: apiKey, Insecure: insecure}).Cameras(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(cameras))
+	for _, cam := range cameras {
+		if cam.Name != "" && cam.MAC != "" {
+			names[protect.NormalizeMAC(cam.MAC)] = cam.Name
+		}
+	}
+	return names, nil
+}
+
+// protectNames returns the MAC -> name map and the section state. A fetch
+// failure keeps the last good names and surfaces a warning.
+func (s *Server) protectNames(project store.ProjectView) (map[string]string, protectView) {
+	settings, ok, err := s.cfg.Store.Protect(project.ID)
+	if err != nil {
+		return nil, protectView{Error: "Could not read Protect settings: " + err.Error()}
+	}
+	if !ok {
+		return nil, protectView{}
+	}
+	v := protectView{Configured: true, Insecure: settings.Insecure, Console: consoleHost(project)}
+	if v.Console == "" {
+		v.Error = "This deployment has not reported a Protect console yet."
+		return nil, v
+	}
+
+	now := s.now()
+	s.protectMu.Lock()
+	entry, cached := s.protectCache[project.ID]
+	if cached && now.Sub(entry.fetched) < protectCacheTTL {
+		s.protectMu.Unlock()
+		v.Error = entry.errMsg
+		return entry.names, v
+	}
+	s.protectMu.Unlock()
+
+	names, errMsg := s.fetchProtect(project, settings, v.Console)
+	v.Error = errMsg
+	return names, v
+}
+
+// fetchProtect updates the cache. A fetch failure keeps the last good names
+// and records the error for the deployment page.
+func (s *Server) fetchProtect(project store.ProjectView, settings store.ProtectSettings, console string) (map[string]string, string) {
+	names, err := s.cfg.ProtectCameraNames(console, settings.APIKey, settings.Insecure)
+	entry := protectCacheEntry{names: names, fetched: s.now()}
+	s.protectMu.Lock()
+	defer s.protectMu.Unlock()
+	if err != nil {
+		entry.errMsg = "Protect API: " + err.Error()
+		entry.names = nil
+		if old, ok := s.protectCache[project.ID]; ok {
+			entry.names = old.names
+		}
+	}
+	s.protectCache[project.ID] = entry
+	return entry.names, entry.errMsg
+}
+
+// reportCameraNames is the map appended to the report response. The daemon
+// stores it for its own web UI. A stale cache refreshes in the background; a
+// cold cache fetches once so the first report after a restart carries names.
+func (s *Server) reportCameraNames(project store.ProjectView) map[string]string {
+	settings, ok, err := s.cfg.Store.Protect(project.ID)
+	if err != nil || !ok {
+		return nil
+	}
+	console := consoleHost(project)
+	if console == "" {
+		return nil
+	}
+
+	now := s.now()
+	s.protectMu.Lock()
+	entry, cached := s.protectCache[project.ID]
+	busy := s.protectBusy[project.ID]
+	fresh := cached && now.Sub(entry.fetched) < protectCacheTTL
+	s.protectMu.Unlock()
+
+	if fresh {
+		return nonEmptyNames(entry.names)
+	}
+	if !cached && !busy {
+		names, _ := s.fetchProtect(project, settings, console)
+		return nonEmptyNames(names)
+	}
+	if !busy {
+		s.refreshProtectAsync(project, settings, console)
+	}
+	return nonEmptyNames(entry.names)
+}
+
+func (s *Server) refreshProtectAsync(project store.ProjectView, settings store.ProtectSettings, console string) {
+	s.protectMu.Lock()
+	if s.protectBusy[project.ID] {
+		s.protectMu.Unlock()
+		return
+	}
+	s.protectBusy[project.ID] = true
+	s.protectMu.Unlock()
+
+	go func() {
+		defer func() {
+			s.protectMu.Lock()
+			delete(s.protectBusy, project.ID)
+			s.protectMu.Unlock()
+		}()
+		s.fetchProtect(project, settings, console)
+	}()
+}
+
+// warmProtect refreshes every configured console in the background, so a
+// restart does not blank the names shown by the daemons.
+func (s *Server) warmProtect() {
+	for _, project := range s.cfg.Store.Snapshot() {
+		settings, ok, err := s.cfg.Store.Protect(project.ID)
+		if err != nil || !ok {
+			continue
+		}
+		if console := consoleHost(project); console != "" {
+			s.refreshProtectAsync(project, settings, console)
+		}
+	}
+}
+
+func nonEmptyNames(names map[string]string) map[string]string {
+	if len(names) == 0 {
+		return nil
+	}
+	return names
+}
+
+func applyCameraNames(cameras []cameraView, names map[string]string) {
+	if len(names) == 0 {
+		return
+	}
+	for i := range cameras {
+		if name, ok := names[protect.NormalizeMAC(cameras[i].ID)]; ok && name != "" {
+			cameras[i].Name = name
+		}
+	}
+}
+
+func (s *Server) invalidateProtect(projectID string) {
+	s.protectMu.Lock()
+	defer s.protectMu.Unlock()
+	delete(s.protectCache, projectID)
+	delete(s.protectBusy, projectID)
+}
+
+func consoleHost(project store.ProjectView) string {
+	if project.Report == nil {
+		return ""
+	}
+	for _, st := range project.Report.States {
+		if st.Key != "console" {
+			continue
+		}
+		value := strings.TrimSpace(fmt.Sprint(st.Value))
+		if value == "" || strings.EqualFold(value, "unset") {
+			return ""
+		}
+		return value
+	}
+	return ""
+}
+
+func (s *Server) handleProtectSettings(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.renderDeploymentError(w, r, "Could not read the form.")
+		return
+	}
+	if r.PostFormValue("action") == "clear" {
+		if err := s.cfg.Store.ClearProtect(project.ID); err != nil {
+			s.renderDeploymentError(w, r, formError(err))
+			return
+		}
+		s.invalidateProtect(project.ID)
+		http.Redirect(w, r, "/deployments/"+project.ID, http.StatusSeeOther)
+		return
+	}
+
+	existing, has, err := s.cfg.Store.Protect(project.ID)
+	if err != nil {
+		s.renderDeploymentError(w, r, formError(err))
+		return
+	}
+	key := strings.TrimSpace(r.PostFormValue("api_key"))
+	if key == "" {
+		if !has {
+			s.renderDeploymentError(w, r, "Enter a Protect API key.")
+			return
+		}
+		key = existing.APIKey
+	}
+	settings := store.ProtectSettings{
+		APIKey:   key,
+		Insecure: r.PostFormValue("insecure") != "",
+	}
+	if err := s.cfg.Store.SetProtect(project.ID, settings); err != nil {
+		s.renderDeploymentError(w, r, formError(err))
+		return
+	}
+	s.invalidateProtect(project.ID)
+	http.Redirect(w, r, "/deployments/"+project.ID, http.StatusSeeOther)
+}

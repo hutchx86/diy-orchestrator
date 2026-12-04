@@ -409,6 +409,9 @@ func (s *Store) DeleteProject(id string) error {
 	if _, err := s.db.Exec(`DELETE FROM samples WHERE project_id = ?`, id); err != nil {
 		return fmt.Errorf("store: delete samples: %w", err)
 	}
+	if err := os.Remove(s.protectPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("store: delete protect settings: %w", err)
+	}
 	s.audit.Log("project_deleted", map[string]any{
 		"project_id": id, "name": proj.Name, "kind": proj.Kind,
 	})

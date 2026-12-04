@@ -159,6 +159,7 @@ type deploymentPage struct {
 	CameraFirst      bool
 	Cameras          []cameraView
 	CamerasConnected int
+	Protect          protectView
 	AddInstance      bool
 	ManageTitle      string
 	Groups           []actionGroup
@@ -438,6 +439,12 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	sites := siteViews(project)
 	cameraFirst := kind == "diy-port"
 	cameras := cameraViews(project)
+	protectState := protectView{}
+	if cameraFirst {
+		names, state := s.protectNames(project)
+		applyCameraNames(cameras, names)
+		protectState = state
+	}
 	caps := capabilities(project)
 	allowed := make(map[string]bool, len(caps))
 	for _, c := range caps {
@@ -541,6 +548,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		CameraFirst:      cameraFirst,
 		Cameras:          cameras,
 		CamerasConnected: camerasConnected(cameras),
+		Protect:          protectState,
 		AddInstance:      addInstance,
 		ManageTitle:      manageTitle,
 		Groups:           groups,

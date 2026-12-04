@@ -78,6 +78,7 @@ func (s *Server) handleDeleteDeployment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.cfg.Control.DeleteProject(project.ID)
+	s.invalidateProtect(project.ID)
 	http.Redirect(w, r, "/deployments", http.StatusSeeOther)
 }
 

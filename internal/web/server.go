@@ -40,6 +40,8 @@ type Config struct {
 	CookieSecure     bool
 	BehindTLSProxy   bool
 	Now              func() time.Time
+	// ProtectCameraNames fetches MAC -> name from a console. Tests replace it.
+	ProtectCameraNames func(host, apiKey string, insecure bool) (map[string]string, error)
 }
 
 // Server owns the HTTP surface.
@@ -50,6 +52,10 @@ type Server struct {
 	limiter *limiter
 	oneTime *oneTime
 	now     func() time.Time
+
+	protectMu    sync.Mutex
+	protectCache map[string]protectCacheEntry
+	protectBusy  map[string]bool
 }
 
 // New parses the embedded assets.
@@ -72,6 +78,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.ProtectCameraNames == nil {
+		cfg.ProtectCameraNames = defaultProtectCameraNames
+	}
 	tmpl, err := template.ParseFS(content, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("web: parse templates: %w", err)
@@ -80,14 +89,18 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("web: static fs: %w", err)
 	}
-	return &Server{
-		cfg:     cfg,
-		tmpl:    tmpl,
-		static:  http.FileServer(http.FS(staticFS)),
-		limiter: newLimiter(cfg.ReportsPerMinute, cfg.Now),
-		oneTime: newOneTime(),
-		now:     cfg.Now,
-	}, nil
+	srv := &Server{
+		cfg:          cfg,
+		tmpl:         tmpl,
+		static:       http.FileServer(http.FS(staticFS)),
+		limiter:      newLimiter(cfg.ReportsPerMinute, cfg.Now),
+		oneTime:      newOneTime(),
+		now:          cfg.Now,
+		protectCache: make(map[string]protectCacheEntry),
+		protectBusy:  make(map[string]bool),
+	}
+	srv.warmProtect()
+	return srv, nil
 }
 
 // Handler returns the route table.
@@ -119,6 +132,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /deployments/{id}/sites/{siteID}/routes", s.admin(http.HandlerFunc(s.handleSiteRoutes)))
 	mux.Handle("GET /deployments/{id}/actions/{action}", s.admin(http.HandlerFunc(s.handleActionPage)))
 	mux.Handle("POST /deployments/{id}/delete", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeleteDeployment))))
+	mux.Handle("POST /deployments/{id}/protect", s.admin(s.csrfHTML(http.HandlerFunc(s.handleProtectSettings))))
 	mux.Handle("POST /deployments/{id}/keys", s.admin(s.csrfHTML(http.HandlerFunc(s.handleAddKeyForm))))
 	mux.Handle("POST /deployments/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRevokeKeyForm))))
 	mux.Handle("POST /deployments/{id}/commands", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateCommandForm))))

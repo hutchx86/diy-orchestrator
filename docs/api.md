@@ -200,8 +200,13 @@ Response `202 Accepted`:
     {
       "accepted": true,
       "project_id": "9f2c1a44b7d8e310",
-      "received_at": "2026-12-02T16:15:10Z"
+      "received_at": "2026-12-02T16:15:10Z",
+      "camera_names": {"<mac without separators>": "Driveway"}
     }
+
+`camera_names` is optional. It is present when the deployment has a Protect API
+key and the orchestrator has read the console: a MAC -> name map the daemon can
+store for its own UI. It never contains a secret.
 
 A report replaces the previous report for the project. There is no history
 endpoint in v1; the orchestrator keeps the newest 120 numeric samples per
@@ -559,8 +564,8 @@ What the implementation does:
   rotation, revocation, accepted reports, rejected auth and rate limits. No
   tokens or hashes.
 - **File permissions**: state directory `0700`, `projects.json`, report files,
-  `orchestrator.db` (and its WAL sidecars), pepper and session key `0600`.
-  Atomic writes with `fsync`.
+  `orchestrator.db` (and its WAL sidecars), `protect/<project-id>.json`, pepper
+  and session key `0600`. Atomic writes with `fsync`.
 - **Sample history**: the last 120 report samples per project are kept in
   memory and restored from SQLite on startup, so the CPU/RAM/DISK curves
   survive a restart. Raw rows are pruned after `-sample-retention` (7 days by

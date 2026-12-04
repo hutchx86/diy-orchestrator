@@ -104,6 +104,12 @@ report is written to an audit log without the key itself.
   as cards with a side submenu and a specific verb, not a generic Configure.
 - **Host usage strip**: CPU, RAM and disk current values plus a sparkline from
   the last reports, derived from the report metrics.
+- **Protect camera names**: a diy-port deployment can take an optional Protect
+  API key. The orchestrator reads camera names from the console's integration
+  API, matches them to reported cameras by MAC, and caches them for five
+  minutes. The map is also returned in the report response so the daemon can
+  show the names in its own web UI. Without a key the card falls back to a short
+  MAC label.
 - **JSON admin API**: create projects, list them, add, rotate and revoke keys.
 - **Typed control channel**: the agent polls for catalogued actions, executes
   one, and posts the result. No inbound connection, no shell strings.
@@ -276,6 +282,8 @@ State files, all `0600` inside a `0700` directory:
 - `reports/<project-id>.json`: the latest report.
 - `orchestrator.db`: SQLite sample history (WAL, so `-wal` and `-shm` sidecars
   are present too). Raw samples are pruned after `-sample-retention`.
+- `protect/<project-id>.json`: optional Protect console API key and TLS choice
+  for camera names. Never returned by the API or logged.
 - `pepper`: the HMAC pepper.
 - `session.key`: the session signing key.
 - `audit.jsonl`: append-only security events.

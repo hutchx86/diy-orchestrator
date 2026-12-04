@@ -214,6 +214,25 @@
       <div class="panel"><p class="muted">No commands yet.</p></div>
       {{end}}
 
+      {{if .CameraFirst}}
+      <div class="section-head"><h2>Protect integration</h2><span class="hint">Camera names from the Protect console</span></div>
+      <section class="panel">
+        <p class="hint">Names are matched to the reported cameras by MAC. Create an API key in the Protect console under Settings, Control Plane, Integrations. The key is stored 0600 and is never shown again.</p>
+        {{if .Protect.Error}}<div class="alert warn">{{.Protect.Error}}</div>{{end}}
+        <div class="meta-row">
+          <span>Console <b>{{if .Protect.Console}}{{.Protect.Console}}{{else}}not reported{{end}}</b></span>
+          <span>API key <b>{{if .Protect.Configured}}set{{else}}not set{{end}}</b></span>
+        </div>
+        <form method="post" action="/deployments/{{.Project.ID}}/protect" class="inline-form">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="password" name="api_key" maxlength="512" autocomplete="off" placeholder="{{if .Protect.Configured}}Leave blank to keep the current key{{else}}Protect API key{{end}}">
+          <label class="check"><input type="checkbox" name="insecure" value="1"{{if .Protect.Insecure}} checked{{end}}> Allow self-signed certificate</label>
+          <button class="btn small" type="submit">Save</button>
+          {{if .Protect.Configured}}<button class="btn danger small" type="submit" name="action" value="clear" formnovalidate>Clear</button>{{end}}
+        </form>
+      </section>
+      {{end}}
+
       <div class="section-head"><h2>Danger zone</h2></div>
       <section class="panel">
         <p class="hint">Deleting the deployment revokes its keys and removes its report and command history. This works even when the agent never reported or finished setup.</p>

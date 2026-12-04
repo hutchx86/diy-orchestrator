@@ -323,6 +323,45 @@ func TestDeploymentKeysOnDetailPage(t *testing.T) {
 	}
 }
 
+func TestProtectSettingsForm(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "garage-port", "diy-port")
+	h := srv.Handler()
+	csrf, cookie := csrfPair(t, h)
+	post := func(values url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/deployments/"+p.ID+"/protect", strings.NewReader(values.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(cookie)
+		return serve(h, req)
+	}
+
+	rr := post(url.Values{"csrf": {csrf}, "api_key": {"test-key"}, "insecure": {"1"}})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("save status = %d", rr.Code)
+	}
+	settings, ok, err := st.Protect(p.ID)
+	if err != nil || !ok || settings.APIKey != "test-key" || !settings.Insecure {
+		t.Fatalf("settings = %+v, %v, %v", settings, ok, err)
+	}
+
+	rr = post(url.Values{"csrf": {csrf}, "insecure": {"1"}})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("blank-key status = %d", rr.Code)
+	}
+	if settings, _, _ := st.Protect(p.ID); settings.APIKey != "test-key" {
+		t.Fatal("blank key should keep the stored key")
+	}
+
+	rr = post(url.Values{"csrf": {csrf}, "action": {"clear"}})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("clear status = %d", rr.Code)
+	}
+	if _, ok, _ := st.Protect(p.ID); ok {
+		t.Fatal("key should be cleared")
+	}
+}
+
 func TestDeleteUnfinishedDeployment(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
