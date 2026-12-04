@@ -422,7 +422,7 @@ func TestSiteFirst(t *testing.T) {
 		t.Fatalf("site status = %d", site.Code)
 	}
 	sbody := site.Body.String()
-	for _, want := range []string{"Manage this site", "site-stats", "Throughput", "RX", "TX", "Handshake", "Sync now", "Delete", "Routes to peers", "No other sites", `href="` + base + `" data-nav`,
+	for _, want := range []string{"Manage this site", "site-stats", "Throughput", "RX", "TX", "Handshake", "Sync now", "Delete", "Route overrides", "No other sites", `href="` + base + `" data-nav`,
 		"Exposure", "restricted", "Subnets", "192.0.2.0/24", "Endpoint", "site-a.example:51820", "Cert URL", "console.example/cert.pem"} {
 		if !strings.Contains(sbody, want) {
 			t.Errorf("site page is missing %q", want)
@@ -485,6 +485,87 @@ func TestUsageGraph(t *testing.T) {
 	}
 }
 
+func TestSiteExposureEditor(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "hub", "diy-sdwan")
+	d := infoFrom(reportBody("diy-sdwan", now))
+	d.Capabilities = []string{"site.update", "site.sync"}
+	d.Entities = []info.Entity{
+		{
+			ID: "site-a", Kind: "site", Name: "Site A", Health: "ok",
+			States: []info.State{
+				{Key: "role", Label: "Role", Value: "spoke", Severity: "info"},
+				{Key: "lan_subnets", Label: "LAN subnets", Value: "192.0.2.0/24", Severity: "info"},
+				{Key: "exposure", Label: "Exposure", Value: "restricted", Severity: "info"},
+				{Key: "exposure_json", Label: "Exposure policy", Value: `{"egressAll":false,"egress":[{"siteId":"site-b","subnets":["198.51.100.0/24"]}],"ingressAll":false,"ingress":[{"siteId":"site-b","subnets":["192.0.2.0/24"]}]}`, Severity: "info"},
+			},
+		},
+		{
+			ID: "site-b", Kind: "site", Name: "Site B", Health: "ok",
+			States: []info.State{
+				{Key: "role", Label: "Role", Value: "spoke", Severity: "info"},
+				{Key: "lan_subnets", Label: "LAN subnets", Value: "198.51.100.0/24", Severity: "info"},
+				{Key: "exposure", Label: "Exposure", Value: "open", Severity: "info"},
+			},
+		},
+	}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	base := "/deployments/" + p.ID + "/sites/site-a"
+
+	page := serve(h, httptest.NewRequest(http.MethodGet, base, nil))
+	if page.Code != http.StatusOK {
+		t.Fatalf("page status = %d", page.Code)
+	}
+	body := page.Body.String()
+	for _, want := range []string{
+		"Exposure", "All sites and all subnets", "Save exposure", "Site B",
+		`name="ingress_site-b" value="192.0.2.0/24"`,
+		`name="egress_site-b" value="198.51.100.0/24"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("site page is missing %q", want)
+		}
+	}
+
+	csrf, cookie := csrfPair(t, h)
+	form := url.Values{
+		"csrf":           {csrf},
+		"peer":           {"site-b"},
+		"ingress_site-b": {"192.0.2.0/24"},
+		"egress_site-b":  {"198.51.100.0/24"},
+	}
+	req := httptest.NewRequest(http.MethodPost, base+"/exposure", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(h, req)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("exposure status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	commands := srv.cfg.Control.List(p.ID, 5)
+	if len(commands) != 1 || commands[0].Action != "site.update" {
+		t.Fatalf("commands = %+v", commands)
+	}
+	raw, ok := commands[0].Params["exposure_json"].(string)
+	if !ok {
+		t.Fatalf("exposure_json = %#v", commands[0].Params["exposure_json"])
+	}
+	var policy exposurePolicy
+	if err := json.Unmarshal([]byte(raw), &policy); err != nil {
+		t.Fatal(err)
+	}
+	if len(policy.Egress) != 1 || policy.Egress[0].SiteID != "site-b" ||
+		len(policy.Egress[0].Subnets) != 1 || policy.Egress[0].Subnets[0] != "198.51.100.0/24" {
+		t.Fatalf("policy = %+v", policy)
+	}
+	if len(policy.Ingress) != 1 || policy.Ingress[0].Subnets[0] != "192.0.2.0/24" {
+		t.Fatalf("policy = %+v", policy)
+	}
+}
+
 func TestSiteRoutes(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
@@ -524,7 +605,7 @@ func TestSiteRoutes(t *testing.T) {
 	}
 	body := page.Body.String()
 	for _, want := range []string{
-		"Routes to peers",
+		"Route overrides",
 		"Peer B", "198.51.100.0/24", "disabled", "Enable",
 		"Old Trafford UDM", "203.0.113.0/24", "enabled", "Disable",
 		`name="param_peer_id" value="peer-b"`,

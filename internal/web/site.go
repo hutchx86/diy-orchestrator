@@ -1,8 +1,10 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -29,10 +31,25 @@ type siteView struct {
 	CertStatus     string
 	CertChanged    bool
 	Exposure       string
+	ExposurePolicy *exposurePolicy
+	SubnetsList    []string
 	ConsoleCertURL string
 	Endpoint       string
 	Kind           string
 	Fritz          bool
+}
+
+type peerExposure struct {
+	SiteID     string   `json:"siteId"`
+	AllSubnets bool     `json:"allSubnets"`
+	Subnets    []string `json:"subnets"`
+}
+
+type exposurePolicy struct {
+	EgressAll  bool           `json:"egressAll"`
+	Egress     []peerExposure `json:"egress"`
+	IngressAll bool           `json:"ingressAll"`
+	Ingress    []peerExposure `json:"ingress"`
 }
 
 func siteViews(project store.ProjectView) []siteView {
@@ -62,6 +79,11 @@ func siteViews(project store.ProjectView) []siteView {
 				v.Sync = fmt.Sprint(st.Value)
 			case "lan_subnets":
 				v.Subnets = fmt.Sprint(st.Value)
+				for _, subnet := range strings.Split(v.Subnets, ",") {
+					if subnet = strings.TrimSpace(subnet); subnet != "" {
+						v.SubnetsList = append(v.SubnetsList, subnet)
+					}
+				}
 			case "disabled_peers":
 				v.RoutesKnown = true
 				for _, id := range strings.Split(fmt.Sprint(st.Value), ",") {
@@ -74,6 +96,11 @@ func siteViews(project store.ProjectView) []siteView {
 				v.CertChanged = strings.EqualFold(v.CertStatus, "changed") || strings.EqualFold(v.CertStatus, "mismatch")
 			case "exposure":
 				v.Exposure = fmt.Sprint(st.Value)
+			case "exposure_json":
+				var policy exposurePolicy
+				if err := json.Unmarshal([]byte(fmt.Sprint(st.Value)), &policy); err == nil {
+					v.ExposurePolicy = &policy
+				}
 			case "console_cert_url":
 				v.ConsoleCertURL = fmt.Sprint(st.Value)
 			case "endpoint":
@@ -147,16 +174,83 @@ func (s *Server) siteActions(project store.ProjectView) []actionView {
 
 type sitePage struct {
 	baseData
-	Project     store.ProjectView
-	Site        siteView
-	Actions     []actionView
-	Commands    []commandView
-	Routes      []routeView
-	AnyDisabled bool
-	RoutesKnown bool
-	Notice      string
-	CanSync     bool
-	CanPinCert  bool
+	Project         store.ProjectView
+	Site            siteView
+	Actions         []actionView
+	Commands        []commandView
+	Routes          []routeView
+	AnyDisabled     bool
+	RoutesKnown     bool
+	Notice          string
+	Error           string
+	CanSync         bool
+	CanPinCert      bool
+	Exposure        exposureView
+	CanEditExposure bool
+}
+
+type exposurePeerView struct {
+	ID       string
+	Name     string
+	Subnets  []string
+	Selected bool
+	Egress   map[string]bool
+	Ingress  map[string]bool
+}
+
+type exposureView struct {
+	Open  bool
+	Peers []exposurePeerView
+}
+
+func exposureEditor(project store.ProjectView, site siteView) exposureView {
+	out := exposureView{
+		Open: site.ExposurePolicy == nil ||
+			(site.ExposurePolicy.EgressAll && site.ExposurePolicy.IngressAll),
+	}
+	for _, peer := range siteViews(project) {
+		if peer.ID == site.ID {
+			continue
+		}
+		v := exposurePeerView{
+			ID: peer.ID, Name: peer.Name, Subnets: peer.SubnetsList,
+			Egress: map[string]bool{}, Ingress: map[string]bool{},
+		}
+		if !out.Open {
+			for _, e := range site.ExposurePolicy.Egress {
+				if e.SiteID != peer.ID {
+					continue
+				}
+				v.Selected = true
+				if e.AllSubnets {
+					for _, subnet := range peer.SubnetsList {
+						v.Egress[subnet] = true
+					}
+				} else {
+					for _, subnet := range e.Subnets {
+						v.Egress[subnet] = true
+					}
+				}
+			}
+			for _, i := range site.ExposurePolicy.Ingress {
+				if i.SiteID != peer.ID {
+					continue
+				}
+				v.Selected = true
+				if i.AllSubnets {
+					for _, subnet := range site.SubnetsList {
+						v.Ingress[subnet] = true
+					}
+				} else {
+					for _, subnet := range i.Subnets {
+						v.Ingress[subnet] = true
+					}
+				}
+			}
+		}
+		out.Peers = append(out.Peers, v)
+	}
+	return out
 }
 
 func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
@@ -209,21 +303,99 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 	if q := r.URL.Query().Get("queued"); q != "" {
 		notice = "Command queued: " + q
 	}
+	errMsg := ""
+	if q := r.URL.Query().Get("error"); q != "" {
+		errMsg = q
+	}
 	caps := capabilitySet(project)
 
 	s.render(w, "site", sitePage{
-		baseData:    base,
-		Project:     project,
-		Site:        site,
-		Actions:     s.siteActions(project),
-		Commands:    commands,
-		Routes:      routes,
-		AnyDisabled: anyDisabled,
-		RoutesKnown: site.RoutesKnown,
-		Notice:      notice,
-		CanSync:     caps["site.sync"] && !site.Fritz,
-		CanPinCert:  caps["cert.pin"] && !site.Fritz,
+		baseData:        base,
+		Project:         project,
+		Site:            site,
+		Actions:         s.siteActions(project),
+		Commands:        commands,
+		Routes:          routes,
+		AnyDisabled:     anyDisabled,
+		RoutesKnown:     site.RoutesKnown,
+		Notice:          notice,
+		Error:           errMsg,
+		CanSync:         caps["site.sync"] && !site.Fritz,
+		CanPinCert:      caps["cert.pin"] && !site.Fritz,
+		Exposure:        exposureEditor(project, site),
+		CanEditExposure: caps["site.update"] && !site.Fritz,
 	})
+}
+
+func (s *Server) handleExposureForm(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	site, ok := findSite(project, r.PathValue("siteID"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	target := "/deployments/" + project.ID + "/sites/" + site.ID
+	if !capabilitySet(project)["site.update"] {
+		http.Redirect(w, r, target+"?error="+url.QueryEscape("The agent does not advertise site.update."), http.StatusSeeOther)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Redirect(w, r, target+"?error="+url.QueryEscape("Could not read the form."), http.StatusSeeOther)
+		return
+	}
+
+	policy := exposurePolicy{}
+	if r.PostFormValue("all_sites") != "" {
+		policy.EgressAll = true
+		policy.IngressAll = true
+	} else {
+		selected := make(map[string]bool)
+		for _, id := range r.Form["peer"] {
+			selected[id] = true
+		}
+		for _, peer := range siteViews(project) {
+			if peer.ID == site.ID || !selected[peer.ID] {
+				continue
+			}
+			policy.Egress = append(policy.Egress, peerExposure{
+				SiteID:  peer.ID,
+				Subnets: filterSubnets(r.Form["egress_"+peer.ID], peer.SubnetsList),
+			})
+			policy.Ingress = append(policy.Ingress, peerExposure{
+				SiteID:  peer.ID,
+				Subnets: filterSubnets(r.Form["ingress_"+peer.ID], site.SubnetsList),
+			})
+		}
+	}
+	raw, err := json.Marshal(policy)
+	if err != nil {
+		http.Redirect(w, r, target+"?error="+url.QueryEscape("Could not build the exposure policy."), http.StatusSeeOther)
+		return
+	}
+	if _, err := s.cfg.Control.Submit(project.ID, "diy-sdwan", "site.update",
+		map[string]any{"site_id": site.ID, "exposure_json": string(raw)}, false, requestedBy(r)); err != nil {
+		http.Redirect(w, r, target+"?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, target+"?queued=site.update", http.StatusSeeOther)
+}
+
+func filterSubnets(want []string, allowed []string) []string {
+	ok := make(map[string]bool, len(allowed))
+	for _, subnet := range allowed {
+		ok[subnet] = true
+	}
+	out := make([]string, 0, len(want))
+	for _, subnet := range want {
+		if ok[subnet] {
+			out = append(out, subnet)
+		}
+	}
+	return out
 }
 
 func applySitePreselect(av actionView, site siteView) actionView {

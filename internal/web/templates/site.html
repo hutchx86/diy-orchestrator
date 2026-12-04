@@ -89,10 +89,64 @@
       {{template "siteHeader" .}}
 
       {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
+      {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
       {{if .AnyDisabled}}<div class="alert warn"><strong>Routes disabled.</strong> Some routes from {{.Site.Name}} are off. Enable them below to restore them.</div>{{end}}
       {{if not .RoutesKnown}}<div class="alert warn">This hub has not reported route state yet. The buttons assume routes are enabled.</div>{{end}}
 
-      <div class="section-head"><h2>Routes to peers</h2><span class="hint">{{len .Routes}} destinations</span></div>
+      {{if .CanEditExposure}}
+      <div class="section-head"><h2>Exposure</h2><span class="hint">Which sites and subnets can reach each other</span></div>
+      <section class="panel">
+        <p class="hint">This is the symmetric exposure policy from the sdwand UI. LAN subnets are added or removed with <b>Update site</b>; this form selects which of them each peer can reach, and which of the peer's subnets this site can reach.</p>
+        <form method="post" action="/deployments/{{.Project.ID}}/sites/{{.Site.ID}}/exposure">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label class="check"><input id="exposure-all" type="checkbox" name="all_sites" value="1"{{if .Exposure.Open}} checked{{end}}> All sites and all subnets</label>
+          <div id="exposure-detail"{{if .Exposure.Open}} style="display:none"{{end}}>
+            {{if .Exposure.Peers}}
+            <table class="projects-table">
+              <thead><tr><th>Peer</th><th>{{.Site.Name}} exposes</th><th>Reaches</th></tr></thead>
+              <tbody>
+              {{range .Exposure.Peers}}
+              {{$peer := .}}
+              <tr>
+                <td><label class="check"><input type="checkbox" name="peer" value="{{$peer.ID}}"{{if $peer.Selected}} checked{{end}}> {{$peer.Name}}<div class="sub">{{$peer.ID}}</div></label></td>
+                <td>
+                  {{range $.Site.SubnetsList}}
+                  <label class="check"><input type="checkbox" name="ingress_{{$peer.ID}}" value="{{.}}"{{if index $peer.Ingress .}} checked{{end}}> <code>{{.}}</code></label>
+                  {{else}}
+                  <span class="muted">no LAN subnets reported</span>
+                  {{end}}
+                </td>
+                <td>
+                  {{range $peer.Subnets}}
+                  <label class="check"><input type="checkbox" name="egress_{{$peer.ID}}" value="{{.}}"{{if index $peer.Egress .}} checked{{end}}> <code>{{.}}</code></label>
+                  {{else}}
+                  <span class="muted">no subnets reported</span>
+                  {{end}}
+                </td>
+              </tr>
+              {{end}}
+              </tbody>
+            </table>
+            {{else}}
+            <p class="muted">Add another site before there is an exposure policy to edit.</p>
+            {{end}}
+          </div>
+          <div class="actions"><button class="btn small" type="submit">Save exposure</button></div>
+        </form>
+      </section>
+      <script>
+      (function () {
+        var all = document.getElementById('exposure-all');
+        var detail = document.getElementById('exposure-detail');
+        if (!all || !detail) return;
+        function sync() { detail.style.display = all.checked ? 'none' : ''; }
+        all.addEventListener('change', sync);
+        sync();
+      })();
+      </script>
+      {{end}}
+
+      <div class="section-head"><h2>Route overrides</h2><span class="hint">{{len .Routes}} destinations</span></div>
       {{if .Routes}}
       <div class="panel flush">
         <table class="projects-table routes-table">

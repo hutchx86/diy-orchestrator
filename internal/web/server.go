@@ -130,6 +130,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /deployments/{id}", s.admin(http.HandlerFunc(s.handleDeployment)))
 	mux.Handle("GET /deployments/{id}/sites/{siteID}", s.admin(http.HandlerFunc(s.handleSite)))
 	mux.Handle("GET /deployments/{id}/sites/{siteID}/routes", s.admin(http.HandlerFunc(s.handleSiteRoutes)))
+	mux.Handle("POST /deployments/{id}/sites/{siteID}/exposure", s.admin(s.csrfHTML(http.HandlerFunc(s.handleExposureForm))))
 	mux.Handle("GET /deployments/{id}/actions/{action}", s.admin(http.HandlerFunc(s.handleActionPage)))
 	mux.Handle("POST /deployments/{id}/delete", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeleteDeployment))))
 	mux.Handle("POST /deployments/{id}/protect", s.admin(s.csrfHTML(http.HandlerFunc(s.handleProtectSettings))))

@@ -142,9 +142,10 @@ refused while a camera is paired.
 
 
 For `diy-sdwan`, the deployment page starts with the sites reported by the hub.
-Open a site and its route table is there immediately: destination, subnets,
-enabled or disabled state and a per-peer Enable or Disable button. Sync now is
-in the site header. A changed console certificate shows a red banner with a
+Open a site and its exposure editor is there: all sites and subnets, or a
+selective policy with per-peer ingress and egress subnet checkboxes. Manual
+route overrides follow: destination, subnets, enabled or disabled state and a
+per-peer Enable or Disable button. Sync now is in the site header. A changed console certificate shows a red banner with a
 one-click re-pin. The site header shows role, sync, exposure, endpoint and
 certificate URL. The site actions below cover edit, WireGuard config, endpoint,
 certificate and delete. Project settings such as topology and hub apply stay on
