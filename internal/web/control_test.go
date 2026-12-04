@@ -667,8 +667,8 @@ func TestSiteRoutes(t *testing.T) {
 	form := url.Values{
 		"action":        {"routes.set_enabled"},
 		"param_site_id": {"site-a"},
-		"param_peer_id": {"peer-b"},
-		"param_enabled": {"true"},
+		"param_peer_id": {"old-trafford-udm"},
+		"param_enabled": {"false"},
 		"return":        {base + "/sites/site-a"},
 		"csrf":          {csrf},
 	}
@@ -684,6 +684,8 @@ func TestSiteRoutes(t *testing.T) {
 	}
 	if got := srv.cfg.Control.List(p.ID, 10); len(got) != 1 || got[0].Action != "routes.set_enabled" {
 		t.Fatalf("command not queued: %+v", got)
+	} else if enabled, _ := got[0].Params["enabled"].(bool); enabled {
+		t.Fatal("a false route override was queued as enabled")
 	}
 }
 

@@ -607,7 +607,12 @@ func (s *Server) handleCreateCommandForm(w http.ResponseWriter, r *http.Request)
 	for _, f := range action.Fields {
 		key := "param_" + f.Name
 		if f.Type == "bool" {
-			params[f.Name] = r.PostFormValue(key) != ""
+			switch strings.ToLower(strings.TrimSpace(r.PostFormValue(key))) {
+			case "", "false", "0", "off", "no":
+				params[f.Name] = false
+			default:
+				params[f.Name] = true
+			}
 			continue
 		}
 		if v := strings.TrimSpace(r.PostFormValue(key)); v != "" {
