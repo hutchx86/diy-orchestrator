@@ -28,6 +28,11 @@ type siteView struct {
 	RoutesDisabled bool
 	CertStatus     string
 	CertChanged    bool
+	Exposure       string
+	ConsoleCertURL string
+	Endpoint       string
+	Kind           string
+	Fritz          bool
 }
 
 func siteViews(project store.ProjectView) []siteView {
@@ -67,6 +72,15 @@ func siteViews(project store.ProjectView) []siteView {
 			case "cert_status":
 				v.CertStatus = fmt.Sprint(st.Value)
 				v.CertChanged = strings.EqualFold(v.CertStatus, "changed") || strings.EqualFold(v.CertStatus, "mismatch")
+			case "exposure":
+				v.Exposure = fmt.Sprint(st.Value)
+			case "console_cert_url":
+				v.ConsoleCertURL = fmt.Sprint(st.Value)
+			case "endpoint":
+				v.Endpoint = fmt.Sprint(st.Value)
+			case "type":
+				v.Kind = fmt.Sprint(st.Value)
+				v.Fritz = strings.EqualFold(v.Kind, "fritzbox")
 			}
 		}
 		v.RoutesDisabled = len(v.DisabledPeers) > 0
@@ -207,8 +221,8 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 		AnyDisabled: anyDisabled,
 		RoutesKnown: site.RoutesKnown,
 		Notice:      notice,
-		CanSync:     caps["site.sync"],
-		CanPinCert:  caps["cert.pin"],
+		CanSync:     caps["site.sync"] && !site.Fritz,
+		CanPinCert:  caps["cert.pin"] && !site.Fritz,
 	})
 }
 

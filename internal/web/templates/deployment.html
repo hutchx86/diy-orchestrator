@@ -83,6 +83,7 @@
         <h2>Sites</h2><span class="hint">{{len .Sites}} reported</span>
         {{if .AddSite}}<div class="right"><a class="btn small" href="/deployments/{{.Project.ID}}/actions/site.create" data-nav>Add site</a></div>{{end}}
       </div>
+      <div class="alert warn"><strong>FRITZ!Box sites are not yet implemented.</strong> Only UniFi consoles can be added or managed from the orchestrator.</div>
       {{if .Sites}}
       <div class="site-grid">
         {{range .Sites}}
@@ -98,6 +99,7 @@
             <span>Role <b>{{if .Role}}{{.Role}}{{else}}—{{end}}</b></span>
             <span>Sync <b>{{if .Sync}}{{.Sync}}{{else}}—{{end}}</b></span>
             <span>Peers <b>{{if .Peers}}{{.Peers}}{{else}}—{{end}}</b></span>
+            <span>Exposure <b>{{if .Exposure}}{{.Exposure}}{{else}}—{{end}}</b></span>
           </div>
           <div class="site-foot"><span>{{if .RX}}{{.RX}}{{else}}—{{end}} · {{if .Handshake}}{{.Handshake}}{{else}}—{{end}}</span><span class="link">Open</span></div>
         </a>

@@ -10,6 +10,7 @@
       <div class="site-badges">
         <span class="pill {{.Site.HealthClass}}">{{.Site.HealthLabel}}</span>
         {{if .Site.RoutesDisabled}}<span class="pill warn">routes disabled</span>{{end}}
+        {{if .Site.Fritz}}<span class="pill warn">FRITZ!Box not implemented</span>{{end}}
       </div>
       {{if .CanSync}}
       <form method="post" action="/deployments/{{.Project.ID}}/commands" class="inline-form">
@@ -25,6 +26,10 @@
   <div class="meta-row">
     <span>Role <b>{{if .Site.Role}}{{.Site.Role}}{{else}}n/a{{end}}</b></span>
     <span>Sync <b>{{if .Site.Sync}}{{.Site.Sync}}{{else}}n/a{{end}}</b></span>
+    <span>Exposure <b>{{if .Site.Exposure}}{{.Site.Exposure}}{{else}}n/a{{end}}</b></span>
+    <span>Subnets <b>{{if .Site.Subnets}}{{.Site.Subnets}}{{else}}n/a{{end}}</b></span>
+    {{if .Site.Endpoint}}<span>Endpoint <b>{{.Site.Endpoint}}</b></span>{{end}}
+    {{if .Site.ConsoleCertURL}}<span>Cert URL <b>{{.Site.ConsoleCertURL}}</b></span>{{end}}
   </div>
   <div class="site-stats">
     <div class="site-stat">
@@ -120,7 +125,9 @@
       {{end}}
 
       <div class="section-head"><h2>Manage this site</h2><span class="hint">Choose an action.</span></div>
-      {{if .Actions}}
+      {{if .Site.Fritz}}
+      <div class="empty"><h3>FRITZ!Box control is not yet implemented</h3><p>This site is monitored only. Manage it in the sdwand web UI.</p></div>
+      {{else if .Actions}}
       <div class="action-grid">
         {{range .Actions}}
         <article class="action-card">

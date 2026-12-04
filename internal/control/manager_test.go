@@ -55,6 +55,28 @@ func TestSecretResultRevealedOnce(t *testing.T) {
 	}
 }
 
+func TestDiySdwanFritzIsNotOffered(t *testing.T) {
+	if _, ok := Find("diy-sdwan", "fritzbox.add"); ok {
+		t.Fatal("fritzbox.add should not be in the catalog")
+	}
+	create, ok := Find("diy-sdwan", "site.create")
+	if !ok {
+		t.Fatal("site.create is missing")
+	}
+	fields := map[string]bool{}
+	for _, f := range create.Fields {
+		fields[f.Name] = true
+	}
+	if fields["kind"] {
+		t.Error("site.create should not offer a Fritz kind")
+	}
+	for _, want := range []string{"console_cert_url", "exposure", "exposure_peers"} {
+		if !fields[want] {
+			t.Errorf("site.create is missing %q", want)
+		}
+	}
+}
+
 func TestSiteUpdateOmitsRoleAndKind(t *testing.T) {
 	a, ok := Find("diy-sdwan", "site.update")
 	if !ok {

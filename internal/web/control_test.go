@@ -389,7 +389,13 @@ func TestSiteFirst(t *testing.T) {
 			{Key: "rx.bytes_per_second", Label: "RX", Unit: "bytes_per_second", Value: 4.2e5},
 			{Key: "last_handshake", Label: "Handshake", Unit: "seconds", Value: 12.0},
 		},
-		States: []info.State{{Key: "role", Label: "Role", Value: "spoke", Severity: "info"}},
+		States: []info.State{
+			{Key: "role", Label: "Role", Value: "spoke", Severity: "info"},
+			{Key: "lan_subnets", Label: "LAN subnets", Value: "192.0.2.0/24", Severity: "info"},
+			{Key: "exposure", Label: "Exposure", Value: "restricted", Severity: "info"},
+			{Key: "console_cert_url", Label: "Console certificate URL", Value: "https://console.example/cert.pem", Severity: "info"},
+			{Key: "endpoint", Label: "Endpoint", Value: "site-a.example:51820", Severity: "info"},
+		},
 	}}
 	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
 		t.Fatal(err)
@@ -401,7 +407,8 @@ func TestSiteFirst(t *testing.T) {
 		t.Fatalf("project status = %d", page.Code)
 	}
 	body := page.Body.String()
-	for _, want := range []string{"Sites", "Site A", base + "/sites/site-a", "Add site"} {
+	for _, want := range []string{"Sites", "Site A", base + "/sites/site-a", "Add site",
+		"FRITZ!Box sites are not yet implemented"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("project page is missing %q", want)
 		}
@@ -415,7 +422,8 @@ func TestSiteFirst(t *testing.T) {
 		t.Fatalf("site status = %d", site.Code)
 	}
 	sbody := site.Body.String()
-	for _, want := range []string{"Manage this site", "site-stats", "Throughput", "RX", "TX", "Handshake", "Sync now", "Delete", "Routes to peers", "No other sites", `href="` + base + `" data-nav`} {
+	for _, want := range []string{"Manage this site", "site-stats", "Throughput", "RX", "TX", "Handshake", "Sync now", "Delete", "Routes to peers", "No other sites", `href="` + base + `" data-nav`,
+		"Exposure", "restricted", "Subnets", "192.0.2.0/24", "Endpoint", "site-a.example:51820", "Cert URL", "console.example/cert.pem"} {
 		if !strings.Contains(sbody, want) {
 			t.Errorf("site page is missing %q", want)
 		}

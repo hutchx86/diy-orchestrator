@@ -132,8 +132,9 @@ posts the result. The orchestrator never opens a connection to the device, and
 a report key cannot control it. Commands run on the enrolled agent's host; the
 orchestrator only queues them.
 
-Actions are per kind. `diy-sdwan` gets site create, update, delete, sync,
-config, route toggles, topology, endpoint, certificate and FRITZ!Box actions.
+Actions are per kind. `diy-sdwan` gets site create, update (including console
+certificate URL and exposure), delete, sync, config, route toggles, topology,
+endpoint, certificate and hub apply. FRITZ!Box sites are not yet implemented.
 `diy-port` gets instance create, restart, rename and destroy. `diy-key` gets
 host reboot. Destructive actions need a confirmation, and the rename action is
 refused while a camera is paired.
@@ -144,9 +145,10 @@ For `diy-sdwan`, the deployment page starts with the sites reported by the hub.
 Open a site and its route table is there immediately: destination, subnets,
 enabled or disabled state and a per-peer Enable or Disable button. Sync now is
 in the site header. A changed console certificate shows a red banner with a
-one-click re-pin. The site actions below cover edit, WireGuard config, endpoint,
-certificate and delete. Project settings such as topology, FRITZ!Box and the
-hub apply stay on the deployment page. The other kinds use category cards with a
+one-click re-pin. The site header shows role, sync, exposure, endpoint and
+certificate URL. The site actions below cover edit, WireGuard config, endpoint,
+certificate and delete. Project settings such as topology and hub apply stay on
+the deployment page. FRITZ!Box sites are monitored but have no control actions. The other kinds use category cards with a
 side submenu.
 
 Each action has a specific verb, and each form has labeled fields and hints.

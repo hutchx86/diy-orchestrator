@@ -160,8 +160,8 @@ Cancels a pending command. A delivered command is already in flight and returns
 
 | Action | Destructive | Parameters |
 | --- | --- | --- |
-| `site.create` | no | `id`, `name`, `console_addr`, `api_key` (secret), `unifi_site_id`, `role` (hub or spoke), `kind` (unifi or fritzbox), `lan_subnets` (list), `endpoint`, `listen_port` |
-| `site.update` | no | `site_id`, plus any of `name`, `console_addr`, `api_key` (secret), `lan_subnets` |
+| `site.create` | no | `id`, `name`, `console_addr`, `api_key` (secret), `console_cert_url`, `unifi_site_id`, `role` (hub or spoke), `lan_subnets` (list), `endpoint`, `listen_port`, plus the exposure fields below |
+| `site.update` | no | `site_id`, plus any of `name`, `console_addr`, `api_key` (secret), `console_cert_url`, `lan_subnets`, and the exposure fields |
 | `site.delete` | yes | `site_id`, `confirm_name` |
 | `site.sync` | no | `site_id` |
 | `site.config` | no | `site_id` |
@@ -169,14 +169,24 @@ Cancels a pending command. A delivered command is already in flight and returns
 | `settings.set_topology` | no | `topology` (hub-and-spoke or mesh) |
 | `endpoint.set` | no | `site_id`, `endpoint` |
 | `cert.pin` | no | `site_id` |
-| `fritzbox.add` | no | `name`, `lan_address`, `endpoint` |
 | `hub.apply` | yes | none |
 
-`site.create` adds the site to the inventory and generates its WireGuard
-config. It does not deploy or configure hardware. The result includes the
-generated config, which contains a private key and is shown once; run the
+Exposure fields: `exposure` (`open`, `restricted`, or `unchanged` on update),
+`exposure_peers` (list of site IDs), `exposure_egress_limited` and
+`exposure_ingress_limited` (false exposes all subnets), and
+`exposure_egress_subnets` / `exposure_ingress_subnets` (lists of CIDRs).
+`open` exposes every site; `restricted` uses the peer and subnet lists.
+
+`site.create` adds a UniFi console site to the inventory and generates its
+WireGuard config. It does not deploy or configure hardware. The result includes
+the generated config, which contains a private key and is shown once; run the
 action again for a new key. `site.update` cannot change `role` or `kind`; those
 are fixed at creation and are changed in the sdwand UI.
+
+FRITZ!Box sites are not implemented in the orchestrator. `site.create` only
+accepts UniFi consoles, and the old `fritzbox.add` action has been removed. The
+sdwand web UI still manages FRITZ!Box sites locally; the orchestrator shows
+those sites for monitoring with control disabled.
 
 `cert.pin` fetches the console's current certificate and pins it. The operator
 does not supply a fingerprint.
