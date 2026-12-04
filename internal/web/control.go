@@ -406,6 +406,8 @@ func submitLabel(action string) string {
 		return "Get config"
 	case "host.deploy":
 		return "Deploy"
+	case "host.undeploy":
+		return "Uninstall"
 	}
 	return "Queue action"
 }
@@ -446,6 +448,8 @@ func actionVerb(action string) string {
 		return "Reboot"
 	case "host.deploy":
 		return "Deploy"
+	case "host.undeploy":
+		return "Uninstall"
 	}
 	return "Open"
 }
@@ -463,7 +467,7 @@ func groupSummary(name string) string {
 	case "Instances":
 		return "Create, restart, rename, destroy, list."
 	case "Host":
-		return "Update the agent and deploy integrations."
+		return "Update the agent, deploy and uninstall integrations."
 	}
 	return "Deployment actions."
 }

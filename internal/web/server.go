@@ -147,6 +147,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /hosts/{id}/update", s.admin(s.csrfHTML(http.HandlerFunc(s.handleUpdateHost))))
 	mux.Handle("GET /hosts/{id}/deploy", s.admin(http.HandlerFunc(s.handleHostDeployForm)))
 	mux.Handle("POST /hosts/{id}/deploy", s.admin(s.csrfHTML(http.HandlerFunc(s.handleHostDeploy))))
+	mux.Handle("POST /hosts/{id}/deployments/{projectID}/uninstall", s.admin(s.csrfHTML(http.HandlerFunc(s.handleUndeployHost))))
 
 	mux.Handle("GET /activity", s.admin(http.HandlerFunc(s.handleActivity)))
 	mux.Handle("GET /alerts", s.admin(http.HandlerFunc(s.handleAlerts)))

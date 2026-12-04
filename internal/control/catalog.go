@@ -67,6 +67,14 @@ var catalogs = map[string][]Action{
 				{Name: "accel", Label: "Detector backend", Type: "select", Options: []string{"auto", "rknn", "edgetpu", "openvino", "cpu", "none"}},
 			},
 		},
+		{
+			Name:         "host.undeploy",
+			Group:        "Host",
+			Label:        "Uninstall deployment",
+			Description:  "Stop and remove a deployment that this host installed.",
+			Interruptive: true,
+			Fields:       []Field{{Name: "project_id", Label: "Deployment ID", Type: "text", Required: true}},
+		},
 	},
 	"diy-sdwan": {
 		{

@@ -162,6 +162,7 @@ Cancels a pending command. A delivered command is already in flight and returns
 | --- | --- | --- |
 | `host.update` | no, interruptive | none |
 | `host.deploy` | no, interruptive | `project_id`, `project_name`, `kind`, `token` (secret), `console`, `instance_name`, `parent_iface`, `accel` |
+| `host.undeploy` | no, interruptive | `project_id` |
 
 `host.update` downloads the orchestrator's current `diy-host` binary, verifies
 its SHA-256 checksum, replaces the running executable and re-execs it with the
@@ -173,6 +174,12 @@ command. The agent downloads the integration installer from the orchestrator,
 runs it with the token in `DIY_ORCHESTRATOR_TOKEN` rather than argv, and records
 a deployment marker so a redelivered command does not reinstall. Only
 `diy-port` has an installer today.
+
+`host.undeploy` reads that marker, stops and disables the systemd unit, removes
+the unit, its orchestrator drop-in and the per-instance env file, reloads
+systemd, and deletes the marker. It leaves the integration's checkout and state
+data in place. The orchestrator project is not deleted automatically; delete it
+from its deployment page after the uninstall succeeds.
 
 ### diy-sdwan
 

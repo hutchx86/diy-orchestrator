@@ -45,6 +45,7 @@ type hostPage struct {
 	Commands    []commandView
 	CanUpdate   bool
 	CanDeploy   bool
+	CanUndeploy bool
 	Notice      string
 }
 
@@ -188,6 +189,8 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		notice = "Host update queued. The agent will download, verify and restart with the new binary."
 	case "host.deploy":
 		notice = "Deployment queued. The host agent will install it on its next poll."
+	case "host.undeploy":
+		notice = "Uninstall queued. The host agent will stop and remove the deployment on its next poll."
 	}
 	s.render(w, "host", hostPage{
 		baseData:    base,
@@ -196,6 +199,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		Commands:    s.commandViews(p.ID, 10),
 		CanUpdate:   hasCapability(p, "host.update"),
 		CanDeploy:   hasCapability(p, "host.deploy"),
+		CanUndeploy: hasCapability(p, "host.undeploy"),
 		Notice:      notice,
 	})
 }
@@ -216,6 +220,36 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg.Store.Audit("host_update_queued", map[string]any{"project_id": p.ID, "actor": requestActor(r)})
 	http.Redirect(w, r, "/hosts/"+p.ID+"?queued=host.update", http.StatusSeeOther)
+}
+
+func (s *Server) handleUndeployHost(w http.ResponseWriter, r *http.Request) {
+	host, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok || !isHostProject(host) {
+		http.NotFound(w, r)
+		return
+	}
+	if !hasCapability(host, "host.undeploy") {
+		http.Error(w, "this host has not advertised host.undeploy", http.StatusConflict)
+		return
+	}
+	deployment, ok := s.cfg.Store.Get(r.PathValue("projectID"))
+	if !ok || deployment.HostID != host.ID {
+		http.NotFound(w, r)
+		return
+	}
+	if r.PostFormValue("confirm") != "yes" {
+		http.Error(w, "confirmation is required", http.StatusBadRequest)
+		return
+	}
+	if _, err := s.cfg.Control.Submit(host.ID, "diy-host", "host.undeploy",
+		map[string]any{"project_id": deployment.ID}, true, requestActor(r)); err != nil {
+		http.Error(w, controlFormError(err), http.StatusBadRequest)
+		return
+	}
+	s.cfg.Store.Audit("host_undeploy_queued", map[string]any{
+		"project_id": deployment.ID, "host_id": host.ID, "actor": requestActor(r),
+	})
+	http.Redirect(w, r, "/hosts/"+host.ID+"?queued=host.undeploy", http.StatusSeeOther)
 }
 
 func (s *Server) handleHostDeployForm(w http.ResponseWriter, r *http.Request) {

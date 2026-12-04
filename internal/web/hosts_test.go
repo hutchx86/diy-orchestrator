@@ -199,6 +199,46 @@ func TestHostDeployRejectsMissingConfirmation(t *testing.T) {
 	}
 }
 
+func TestHostUninstallQueuesCommand(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	host, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, _, err := st.CreateProject("port-2", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetHost(dep.ID, host.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordReport(host.ID, host.Keys[0].ID, info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
+		Instance:     info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
+		Capabilities: []string{"host.undeploy"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{"csrf": {csrf}, "confirm": {"yes"}}
+	req := httptest.NewRequest(http.MethodPost, "/hosts/"+host.ID+"/deployments/"+dep.ID+"/uninstall", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/hosts/"+host.ID+"?queued=host.undeploy" {
+		t.Fatalf("uninstall = %d location=%q body=%s", rr.Code, rr.Header().Get("Location"), rr.Body.String())
+	}
+	commands := srv.cfg.Control.List(host.ID, 10)
+	if len(commands) != 1 || commands[0].Action != "host.undeploy" {
+		t.Fatalf("commands = %+v", commands)
+	}
+	if got := commands[0].Params["project_id"]; got != dep.ID {
+		t.Fatalf("project_id = %v, want %s", got, dep.ID)
+	}
+}
+
 func TestHostsPageAndCreate(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -32,6 +33,15 @@ const (
 	maxRememberedCommands = 128
 	maxResponseBytes      = 1 << 20
 )
+
+var (
+	unitNamePattern     = regexp.MustCompile(`^aiport-instance-[A-Za-z0-9_-]+\.service$`)
+	instanceNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,12}$`)
+)
+
+func runSystemctl(ctx context.Context, args ...string) error {
+	return exec.CommandContext(ctx, "systemctl", args...).Run()
+}
 
 // Config is the runtime configuration for one host agent.
 type Config struct {
@@ -54,18 +64,20 @@ type Config struct {
 
 // Agent reports host statistics and executes typed control commands.
 type Agent struct {
-	endpoint    string
-	reportURL   string
-	commandsURL string
-	reportKey   string
-	controlKey  string
-	hostname    string
-	version     string
-	address     string
-	stateDir    string
-	interval    time.Duration
-	control     time.Duration
-	maxBackoff  time.Duration
+	endpoint     string
+	reportURL    string
+	commandsURL  string
+	reportKey    string
+	controlKey   string
+	hostname     string
+	version      string
+	address      string
+	stateDir     string
+	systemRoot   string
+	runSystemctl func(context.Context, ...string) error
+	interval     time.Duration
+	control      time.Duration
+	maxBackoff   time.Duration
 
 	client    *http.Client
 	collector *Collector
@@ -156,24 +168,26 @@ func New(cfg Config) (*Agent, error) {
 	}
 
 	return &Agent{
-		endpoint:    endpoint,
-		reportURL:   endpoint + "/api/v1/report",
-		commandsURL: endpoint + "/api/v1/commands",
-		reportKey:   strings.TrimSpace(cfg.ReportKey),
-		controlKey:  strings.TrimSpace(cfg.ControlKey),
-		hostname:    strings.TrimSpace(cfg.Hostname),
-		version:     version,
-		address:     cfg.Address,
-		stateDir:    cfg.StateDir,
-		interval:    interval,
-		control:     controlInterval,
-		maxBackoff:  maxBackoff,
-		client:      client,
-		collector:   collector,
-		logger:      logger,
-		now:         now,
-		outage:      outage,
-		done:        make(map[string]commandResult),
+		endpoint:     endpoint,
+		reportURL:    endpoint + "/api/v1/report",
+		commandsURL:  endpoint + "/api/v1/commands",
+		reportKey:    strings.TrimSpace(cfg.ReportKey),
+		controlKey:   strings.TrimSpace(cfg.ControlKey),
+		hostname:     strings.TrimSpace(cfg.Hostname),
+		version:      version,
+		address:      cfg.Address,
+		stateDir:     cfg.StateDir,
+		systemRoot:   "/",
+		runSystemctl: runSystemctl,
+		interval:     interval,
+		control:      controlInterval,
+		maxBackoff:   maxBackoff,
+		client:       client,
+		collector:    collector,
+		logger:       logger,
+		now:          now,
+		outage:       outage,
+		done:         make(map[string]commandResult),
 	}, nil
 }
 
@@ -358,7 +372,7 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 		Metrics:      metrics,
 		States:       states,
 		Entities:     []info.Entity{},
-		Capabilities: []string{"host.update", "host.deploy"},
+		Capabilities: []string{"host.update", "host.deploy", "host.undeploy"},
 		Outage:       a.outage.pending(now),
 	}
 }
@@ -429,6 +443,8 @@ func (a *Agent) execute(ctx context.Context, cmd command) commandResult {
 		return a.update()
 	case "host.deploy":
 		return a.deploy(ctx, cmd.Params)
+	case "host.undeploy":
+		return a.undeploy(ctx, cmd.Params)
 	default:
 		return commandResult{
 			Status: "failed",
@@ -577,11 +593,13 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		return commandResult{Status: "failed", Error: "installer failed" + detail}
 	}
 
+	unit := "aiport-instance-" + instance + ".service"
 	marker := deploymentMarker{
 		ProjectID:   projectID,
 		ProjectName: projectName,
 		Kind:        kind,
 		Instance:    instance,
+		Unit:        unit,
 		DeployedAt:  a.now().UTC(),
 	}
 	if err := a.saveDeployment(marker); err != nil {
@@ -595,7 +613,78 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 			"project_name": projectName,
 			"kind":         kind,
 			"instance":     instance,
-			"unit":         "aiport-instance-" + instance + ".service",
+			"unit":         unit,
+		},
+	}
+}
+
+func (a *Agent) undeploy(ctx context.Context, raw map[string]any) commandResult {
+	projectID := paramText(raw, "project_id")
+	if projectID == "" {
+		return commandResult{Status: "failed", Error: "project_id is required"}
+	}
+	markerPath := a.deploymentPath(projectID)
+	if markerPath == "" {
+		return commandResult{Status: "failed", Error: "the host has no state directory"}
+	}
+	data, err := os.ReadFile(markerPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return commandResult{Status: "failed", Error: "no deployment marker for this project"}
+	}
+	if err != nil {
+		return commandResult{Status: "failed", Error: "read deployment marker: " + err.Error()}
+	}
+	var marker deploymentMarker
+	if err := json.Unmarshal(data, &marker); err != nil {
+		return commandResult{Status: "failed", Error: "parse deployment marker: " + err.Error()}
+	}
+	if marker.Kind != "diy-port" {
+		return commandResult{Status: "failed", Error: fmt.Sprintf("unsupported integration %q", marker.Kind)}
+	}
+	unit := marker.Unit
+	if unit == "" && marker.Instance != "" {
+		unit = "aiport-instance-" + marker.Instance + ".service"
+	}
+	if !unitNamePattern.MatchString(unit) {
+		return commandResult{Status: "failed", Error: "deployment marker has an invalid unit name"}
+	}
+	instance := strings.TrimSuffix(strings.TrimPrefix(unit, "aiport-instance-"), ".service")
+	if !instanceNamePattern.MatchString(instance) {
+		return commandResult{Status: "failed", Error: "deployment marker has an invalid instance name"}
+	}
+
+	unitPath := filepath.Join(a.systemRoot, "etc/systemd/system", unit)
+	dropinDir := unitPath + ".d"
+	envPath := filepath.Join(a.systemRoot, "etc/diy-port", "orchestrator-"+instance+".env")
+	if _, err := os.Stat(unitPath); err == nil {
+		if err := a.runSystemctl(ctx, "disable", "--now", unit); err != nil {
+			return commandResult{Status: "failed", Error: "stop unit: " + err.Error()}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return commandResult{Status: "failed", Error: "inspect unit: " + err.Error()}
+	}
+	for _, path := range []string{unitPath, envPath} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return commandResult{Status: "failed", Error: "remove " + path + ": " + err.Error()}
+		}
+	}
+	if err := os.RemoveAll(dropinDir); err != nil {
+		return commandResult{Status: "failed", Error: "remove unit drop-in: " + err.Error()}
+	}
+	if err := a.runSystemctl(ctx, "daemon-reload"); err != nil {
+		return commandResult{Status: "failed", Error: "reload systemd: " + err.Error()}
+	}
+	if err := os.Remove(markerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return commandResult{Status: "failed", Error: "remove deployment marker: " + err.Error()}
+	}
+	return commandResult{
+		Status: "succeeded",
+		Result: map[string]any{
+			"undeployed": true,
+			"project_id": projectID,
+			"kind":       marker.Kind,
+			"instance":   instance,
+			"unit":       unit,
 		},
 	}
 }
@@ -635,6 +724,7 @@ type deploymentMarker struct {
 	ProjectName string    `json:"project_name"`
 	Kind        string    `json:"kind"`
 	Instance    string    `json:"instance"`
+	Unit        string    `json:"unit,omitempty"`
 	DeployedAt  time.Time `json:"deployed_at"`
 }
 

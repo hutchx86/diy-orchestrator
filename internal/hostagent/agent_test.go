@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -211,7 +212,7 @@ func TestReportOnceShape(t *testing.T) {
 	if d.Outage != nil {
 		t.Fatalf("outage = %+v, want nil", d.Outage)
 	}
-	for _, want := range []string{"host.update", "host.deploy"} {
+	for _, want := range []string{"host.update", "host.deploy", "host.undeploy"} {
 		found := false
 		for _, cap := range d.Capabilities {
 			if cap == want {
@@ -442,6 +443,84 @@ func TestDeployRejectsUnsupportedKind(t *testing.T) {
 	}})
 	if res.Status != "failed" || !strings.Contains(res.Error, "unsupported integration") {
 		t.Fatalf("deploy = %+v", res)
+	}
+}
+
+func TestUndeployRemovesUnitAndMarker(t *testing.T) {
+	root := t.TempDir()
+	a, err := New(Config{
+		Endpoint:   "https://orchestrator.example",
+		ReportKey:  "report-key",
+		ControlKey: "control-key",
+		Hostname:   "host-a",
+		StateDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.systemRoot = root
+	var calls []string
+	a.runSystemctl = func(_ context.Context, args ...string) error {
+		calls = append(calls, strings.Join(args, " "))
+		return nil
+	}
+
+	unit := "aiport-instance-main.service"
+	unitPath := filepath.Join(root, "etc/systemd/system", unit)
+	dropin := filepath.Join(unitPath+".d", "10-orchestrator.conf")
+	envPath := filepath.Join(root, "etc/diy-port", "orchestrator-main.env")
+	for path, content := range map[string]string{
+		unitPath: "[Unit]\n",
+		dropin:   "[Service]\n",
+		envPath:  "DIY_ORCHESTRATOR_ENDPOINT=x\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.saveDeployment(deploymentMarker{
+		ProjectID: "proj-1", ProjectName: "Port One", Kind: "diy-port",
+		Instance: "main", Unit: unit, DeployedAt: fixedNow(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res := a.execute(context.Background(), command{Action: "host.undeploy", Params: map[string]any{
+		"project_id": "proj-1",
+	}})
+	if res.Status != "succeeded" {
+		t.Fatalf("undeploy = %+v", res)
+	}
+	for _, path := range []string{unitPath, envPath, filepath.Dir(dropin), a.deploymentPath("proj-1")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s still exists: %v", path, err)
+		}
+	}
+	want := []string{"disable --now " + unit, "daemon-reload"}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("systemctl calls = %v, want %v", calls, want)
+	}
+}
+
+func TestUndeployWithoutMarkerFails(t *testing.T) {
+	a, err := New(Config{
+		Endpoint:   "https://orchestrator.example",
+		ReportKey:  "report-key",
+		ControlKey: "control-key",
+		Hostname:   "host-a",
+		StateDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := a.execute(context.Background(), command{Action: "host.undeploy", Params: map[string]any{
+		"project_id": "proj-1",
+	}})
+	if res.Status != "failed" || !strings.Contains(res.Error, "no deployment marker") {
+		t.Fatalf("undeploy = %+v", res)
 	}
 }
 

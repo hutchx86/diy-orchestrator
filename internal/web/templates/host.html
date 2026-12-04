@@ -44,11 +44,11 @@
         </div>
       </div>
 
-      <div class="section-head"><h2>Deployments on this host</h2><span class="hint">{{len .Deployments}}</span></div>
+      <div class="section-head"><h2>Deployments on this host</h2><span class="hint">{{len .Deployments}} · uninstall works for deployments the host installed</span></div>
       {{if .Deployments}}
       <div class="panel flush"><table class="projects-table">
-        <thead><tr><th>Name</th><th>Kind</th><th>Status</th></tr></thead>
-        <tbody>{{range .Deployments}}<tr><td><a class="link" href="/deployments/{{.ID}}" data-nav>{{.Name}}</a></td><td>{{.Kind}}</td><td>{{if .Report}}{{.Report.Instance.Health}}{{else}}never reported{{end}}</td></tr>{{end}}</tbody>
+        <thead><tr><th>Name</th><th>Kind</th><th>Status</th><th></th></tr></thead>
+        <tbody>{{range .Deployments}}<tr><td><a class="link" href="/deployments/{{.ID}}" data-nav>{{.Name}}</a></td><td>{{.Kind}}</td><td>{{if .Report}}{{.Report.Instance.Health}}{{else}}never reported{{end}}</td><td>{{if $.CanUndeploy}}<form class="key-action-form" method="post" action="/hosts/{{$.Host.ID}}/deployments/{{.ID}}/uninstall" onsubmit="return confirm('Stop and remove this deployment from the host? The orchestrator project stays until you delete it.');"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="confirm" value="yes"><button class="btn danger small" type="submit">Uninstall</button></form>{{end}}</td></tr>{{end}}</tbody>
       </table></div>
       {{else}}
       <div class="panel"><p class="muted">No deployments assigned to this host yet.</p>{{if .CanDeploy}}<p><a class="btn small primary" href="/hosts/{{.Host.ID}}/deploy" data-nav>Add deployment</a></p>{{end}}</div>

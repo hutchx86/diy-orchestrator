@@ -106,4 +106,7 @@ func TestHostDeployCatalog(t *testing.T) {
 	}); err == nil {
 		t.Fatal("unsupported integration was accepted")
 	}
+	if _, ok := Find("diy-host", "host.undeploy"); !ok {
+		t.Fatal("host.undeploy action missing")
+	}
 }
