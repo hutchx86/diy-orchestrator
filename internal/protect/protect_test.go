@@ -36,10 +36,10 @@ func TestCameras(t *testing.T) {
 
 func TestCameraEndpoint(t *testing.T) {
 	cases := map[string]string{
-		"192.0.2.10:7442":        "https://192.0.2.10/proxy/protect/integration/v1/cameras",
-		"console.example":             "https://console.example/proxy/protect/integration/v1/cameras",
-		"https://console.example":     "https://console.example/proxy/protect/integration/v1/cameras",
-		"https://192.0.2.10:443": "https://192.0.2.10:443/proxy/protect/integration/v1/cameras",
+		"192.0.2.10:7442":         "https://192.0.2.10/proxy/protect/integration/v1/cameras",
+		"console.example":         "https://console.example/proxy/protect/integration/v1/cameras",
+		"https://console.example": "https://console.example/proxy/protect/integration/v1/cameras",
+		"https://192.0.2.10:443":  "https://192.0.2.10:443/proxy/protect/integration/v1/cameras",
 	}
 	for in, want := range cases {
 		got, err := cameraEndpoint(in)
