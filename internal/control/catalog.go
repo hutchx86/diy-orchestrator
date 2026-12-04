@@ -29,15 +29,19 @@ type Action struct {
 	Description string
 	Destructive bool
 	Fields      []Field
+	// SecretResults names result keys that are shown once and then redacted:
+	// generated configs carry a private key.
+	SecretResults []string
 }
 
 var catalogs = map[string][]Action{
 	"diy-sdwan": {
 		{
-			Name:        "site.create",
-			Group:       "Sites",
-			Label:       "Add site to this hub",
-			Description: "Add a site to the enrolled diy-sdwan hub's inventory. Runs on the agent's host, not the orchestrator host.",
+			Name:          "site.create",
+			Group:         "Sites",
+			Label:         "Add site to this hub",
+			Description:   "Add a site to the enrolled diy-sdwan hub's inventory. Runs on the agent's host, not the orchestrator host.",
+			SecretResults: []string{"config"},
 			Fields: []Field{
 				{Name: "id", Label: "Site ID", Type: "text", Required: true, Help: "Stable slug, for example site-a."},
 				{Name: "name", Label: "Name", Type: "text", Required: true},
@@ -55,15 +59,13 @@ var catalogs = map[string][]Action{
 			Name:        "site.update",
 			Group:       "Sites",
 			Label:       "Update site",
-			Description: "Change an existing site. Only supplied fields change.",
+			Description: "Change an existing site. Only supplied fields change; role and kind are fixed at creation.",
 			Fields: []Field{
 				{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site"},
 				{Name: "name", Label: "Name", Type: "text"},
 				{Name: "console_addr", Label: "Console address", Type: "text"},
 				{Name: "api_key", Label: "Console API key", Type: "secret", Help: "Leave blank to keep the current key."},
 				{Name: "lan_subnets", Label: "LAN subnets", Type: "list"},
-				{Name: "role", Label: "Role", Type: "select", Options: []string{"spoke", "hub"}},
-				{Name: "kind", Label: "Kind", Type: "select", Options: []string{"unifi", "fritzbox"}},
 			},
 		},
 		{
@@ -85,11 +87,12 @@ var catalogs = map[string][]Action{
 			Fields:      []Field{{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site"}},
 		},
 		{
-			Name:        "site.config",
-			Group:       "Sites",
-			Label:       "Show WireGuard config",
-			Description: "Return the generated client config for one site.",
-			Fields:      []Field{{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site"}},
+			Name:          "site.config",
+			Group:         "Sites",
+			Label:         "Show WireGuard config",
+			Description:   "Return the generated client config for one site.",
+			SecretResults: []string{"config"},
+			Fields:        []Field{{Name: "site_id", Label: "Site", Type: "select", Required: true, OptionsFrom: "site"}},
 		},
 		{
 			Name:        "routes.set_enabled",

@@ -137,7 +137,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /deployments/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRevokeKeyForm))))
 	mux.Handle("POST /deployments/{id}/commands", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateCommandForm))))
 	mux.Handle("POST /deployments/{id}/commands/{cmdID}/cancel", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCancelCommandForm))))
+	mux.Handle("POST /deployments/{id}/commands/{cmdID}/reveal", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRevealResult))))
 	mux.Handle("GET /deployments/created/{token}", s.admin(http.HandlerFunc(s.handleCreated)))
+	mux.Handle("GET /deployments/results/{token}", s.admin(http.HandlerFunc(s.handleResultPage)))
 
 	mux.HandleFunc("GET /projects", redirectToDeployments)
 	mux.HandleFunc("GET /projects/{rest...}", redirectToDeployments)
@@ -339,6 +341,7 @@ type oneTimeItem struct {
 	GuideURL     string
 	Console      string
 	InstanceName string
+	ResultJSON   string
 	TokenExpires time.Time
 	Expires      time.Time
 }

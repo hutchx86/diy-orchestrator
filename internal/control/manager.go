@@ -23,32 +23,37 @@ const (
 
 // Command is one queued control action. Parameters are held in memory only.
 type Command struct {
-	ID          string         `json:"id"`
-	ProjectID   string         `json:"project_id"`
-	Action      string         `json:"action"`
-	Params      map[string]any `json:"params,omitempty"`
-	Status      Status         `json:"status"`
-	CreatedAt   time.Time      `json:"created_at"`
-	DeliveredAt *time.Time     `json:"delivered_at,omitempty"`
-	CompletedAt *time.Time     `json:"completed_at,omitempty"`
-	LeaseUntil  *time.Time     `json:"lease_until,omitempty"`
-	Attempts    int            `json:"attempts"`
-	Result      map[string]any `json:"result,omitempty"`
-	Error       string         `json:"error,omitempty"`
-	RequestedBy string         `json:"requested_by,omitempty"`
+	ID              string         `json:"id"`
+	ProjectID       string         `json:"project_id"`
+	Action          string         `json:"action"`
+	Params          map[string]any `json:"params,omitempty"`
+	Status          Status         `json:"status"`
+	CreatedAt       time.Time      `json:"created_at"`
+	DeliveredAt     *time.Time     `json:"delivered_at,omitempty"`
+	CompletedAt     *time.Time     `json:"completed_at,omitempty"`
+	LeaseUntil      *time.Time     `json:"lease_until,omitempty"`
+	Attempts        int            `json:"attempts"`
+	Result          map[string]any `json:"result,omitempty"`
+	Error           string         `json:"error,omitempty"`
+	RequestedBy     string         `json:"requested_by,omitempty"`
+	HasSecretResult bool           `json:"has_secret_result,omitempty"`
+	ResultRevealed  bool           `json:"result_revealed,omitempty"`
 
-	secretFields []string
+	secretFields  []string
+	secretResults []string
 }
 
 var (
-	ErrInvalidAction = errors.New("control: unknown action")
-	ErrInvalidParams = errors.New("control: invalid parameters")
-	ErrConfirmation  = errors.New("control: destructive action requires confirmation")
-	ErrQueueFull     = errors.New("control: command queue is full")
-	ErrNotFound      = errors.New("control: command not found")
-	ErrNotDelivered  = errors.New("control: command is not delivered")
-	ErrInFlight      = errors.New("control: command is already in flight")
-	ErrInvalidStatus = errors.New("control: result status must be succeeded or failed")
+	ErrInvalidAction   = errors.New("control: unknown action")
+	ErrInvalidParams   = errors.New("control: invalid parameters")
+	ErrConfirmation    = errors.New("control: destructive action requires confirmation")
+	ErrQueueFull       = errors.New("control: command queue is full")
+	ErrNotFound        = errors.New("control: command not found")
+	ErrNotDelivered    = errors.New("control: command is not delivered")
+	ErrInFlight        = errors.New("control: command is already in flight")
+	ErrInvalidStatus   = errors.New("control: result status must be succeeded or failed")
+	ErrNoSecretResult  = errors.New("control: command result has no secret")
+	ErrAlreadyRevealed = errors.New("control: secret result was already revealed")
 )
 
 // Manager owns the in-memory command queue. Nothing is persisted, so pending
@@ -114,14 +119,15 @@ func (m *Manager) Submit(projectID, kind, action string, raw map[string]any, con
 		return Command{}, err
 	}
 	cmd := &Command{
-		ID:           id,
-		ProjectID:    projectID,
-		Action:       action,
-		Params:       params,
-		Status:       StatusPending,
-		CreatedAt:    now,
-		RequestedBy:  requestedBy,
-		secretFields: SecretFields(a),
+		ID:            id,
+		ProjectID:     projectID,
+		Action:        action,
+		Params:        params,
+		Status:        StatusPending,
+		CreatedAt:     now,
+		RequestedBy:   requestedBy,
+		secretFields:  SecretFields(a),
+		secretResults: append([]string(nil), a.SecretResults...),
 	}
 	m.commands[id] = cmd
 	m.byProject[projectID] = append(m.byProject[projectID], id)
@@ -187,6 +193,7 @@ func (m *Manager) Result(projectID, commandID, status string, result map[string]
 	now := m.now()
 	cmd.Status = Status(status)
 	cmd.Result = cloneMap(result)
+	cmd.ResultRevealed = false
 	cmd.Error = errMsg
 	cmd.CompletedAt = &now
 	cmd.LeaseUntil = nil
@@ -198,6 +205,30 @@ func (m *Manager) Result(projectID, commandID, status string, result map[string]
 		"status": status,
 	})
 	return adminCopy(cmd), nil
+}
+
+// RevealResult returns the secret part of a result once, then replaces those
+// keys in the stored result with [redacted]. The caller gets the only copy.
+func (m *Manager) RevealResult(projectID, commandID string) (map[string]any, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cmd, ok := m.commands[commandID]
+	if !ok || cmd.ProjectID != projectID {
+		return nil, ErrNotFound
+	}
+	if !hasSecretKey(cmd.Result, cmd.secretResults) {
+		return nil, ErrNoSecretResult
+	}
+	if cmd.ResultRevealed {
+		return nil, ErrAlreadyRevealed
+	}
+	full := cloneMap(cmd.Result)
+	cmd.ResultRevealed = true
+	cmd.Result = redact(cmd.Result, cmd.secretResults)
+	m.log("command_result_revealed", map[string]any{
+		"project_id": projectID, "command_id": commandID, "action": cmd.Action,
+	})
+	return full, nil
 }
 
 // Cancel cancels a pending command. A delivered command cannot be cancelled.
@@ -302,8 +333,10 @@ func (m *Manager) log(event string, fields map[string]any) {
 func adminCopy(cmd *Command) Command {
 	out := *cmd
 	out.Params = redact(cmd.Params, cmd.secretFields)
-	out.Result = cloneMap(cmd.Result)
+	out.Result = redact(cmd.Result, cmd.secretResults)
+	out.HasSecretResult = hasSecretKey(cmd.Result, cmd.secretResults)
 	out.secretFields = nil
+	out.secretResults = nil
 	return out
 }
 
@@ -312,7 +345,17 @@ func fullCopy(cmd *Command) Command {
 	out.Params = cloneMap(cmd.Params)
 	out.Result = cloneMap(cmd.Result)
 	out.secretFields = nil
+	out.secretResults = nil
 	return out
+}
+
+func hasSecretKey(result map[string]any, secrets []string) bool {
+	for _, key := range secrets {
+		if _, ok := result[key]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func redact(params map[string]any, secrets []string) map[string]any {

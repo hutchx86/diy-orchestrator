@@ -84,6 +84,13 @@ or:
 `status` is `succeeded` or `failed`. A repeat result for the same command is
 idempotent: the orchestrator returns the stored terminal state.
 
+Some results carry generated secrets (`site.create` and `site.config` include
+the WireGuard config with its private key). Those keys are redacted in the
+command history and the admin API. The deployment page offers a one-time
+reveal; the result is shown on a dedicated page once and the stored copy is
+replaced with `[redacted]`. Re-run the action to generate a new key. The audit
+log records `command_result_revealed` without the value.
+
 Status codes:
 
 | Code | Meaning |
@@ -154,7 +161,7 @@ Cancels a pending command. A delivered command is already in flight and returns
 | Action | Destructive | Parameters |
 | --- | --- | --- |
 | `site.create` | no | `id`, `name`, `console_addr`, `api_key` (secret), `unifi_site_id`, `role` (hub or spoke), `kind` (unifi or fritzbox), `lan_subnets` (list), `endpoint`, `listen_port` |
-| `site.update` | no | `site_id`, plus any of `name`, `console_addr`, `api_key` (secret), `lan_subnets`, `role`, `kind` |
+| `site.update` | no | `site_id`, plus any of `name`, `console_addr`, `api_key` (secret), `lan_subnets` |
 | `site.delete` | yes | `site_id`, `confirm_name` |
 | `site.sync` | no | `site_id` |
 | `site.config` | no | `site_id` |
@@ -167,7 +174,9 @@ Cancels a pending command. A delivered command is already in flight and returns
 
 `site.create` adds the site to the inventory and generates its WireGuard
 config. It does not deploy or configure hardware. The result includes the
-generated config, which contains a private key and is shown once.
+generated config, which contains a private key and is shown once; run the
+action again for a new key. `site.update` cannot change `role` or `kind`; those
+are fixed at creation and are changed in the sdwand UI.
 
 `cert.pin` fetches the console's current certificate and pins it. The operator
 does not supply a fingerprint.
@@ -218,7 +227,8 @@ report.
 - One command per project in flight, so conflicting edits cannot race.
 - Leases and bounded retries prevent a lost command from hanging forever.
 - Audit events: `command_created`, `command_delivered`, `command_result`,
-  `command_cancelled`, `command_unauthorized`. No parameters or results.
+  `command_result_revealed`, `command_cancelled`, `command_unauthorized`. No
+  parameters or results.
 - The agent re-checks local preconditions before acting. The orchestrator check
   is an affordance, not the security boundary.
 

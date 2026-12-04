@@ -323,6 +323,67 @@ func TestDeploymentKeysOnDetailPage(t *testing.T) {
 	}
 }
 
+func TestSecretResultOneTimeReveal(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "hub", "diy-sdwan")
+	cmd, err := srv.cfg.Control.Submit(p.ID, "diy-sdwan", "site.config",
+		map[string]any{"site_id": "site-a"}, false, "admin")
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if _, ok := srv.cfg.Control.Next(p.ID); !ok {
+		t.Fatal("command was not delivered")
+	}
+	if _, err := srv.cfg.Control.Result(p.ID, cmd.ID, "succeeded",
+		map[string]any{"site_id": "site-a", "config": "SECRET-CONFIG"}, ""); err != nil {
+		t.Fatalf("Result: %v", err)
+	}
+	h := srv.Handler()
+
+	page := serve(h, httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	if page.Code != http.StatusOK {
+		t.Fatalf("page status = %d", page.Code)
+	}
+	body := page.Body.String()
+	if !strings.Contains(body, "Reveal result once") {
+		t.Fatal("page has no reveal control")
+	}
+	if strings.Contains(body, "SECRET-CONFIG") {
+		t.Fatal("secret is in the command history")
+	}
+
+	csrf, cookie := csrfPair(t, h)
+	form := url.Values{"csrf": {csrf}}
+	req := httptest.NewRequest(http.MethodPost, "/deployments/"+p.ID+"/commands/"+cmd.ID+"/reveal",
+		strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(h, req)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("reveal status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	loc := rr.Header().Get("Location")
+	if !strings.HasPrefix(loc, "/deployments/results/") {
+		t.Fatalf("location = %q", loc)
+	}
+	revealed := serve(h, httptest.NewRequest(http.MethodGet, loc, nil))
+	if !strings.Contains(revealed.Body.String(), "SECRET-CONFIG") {
+		t.Fatal("reveal page is missing the result")
+	}
+	again := serve(h, httptest.NewRequest(http.MethodGet, loc, nil))
+	if strings.Contains(again.Body.String(), "SECRET-CONFIG") {
+		t.Fatal("result was served twice")
+	}
+	if !strings.Contains(again.Body.String(), "already shown") {
+		t.Fatal("second visit does not explain the one-time link")
+	}
+	after := serve(h, httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	if !strings.Contains(after.Body.String(), "revealed and discarded") {
+		t.Fatal("history does not mark the result as revealed")
+	}
+}
+
 func TestProtectSettingsForm(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)

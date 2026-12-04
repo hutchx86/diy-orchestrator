@@ -1,0 +1,26 @@
+{{define "result_reveal"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <section class="panel key-reveal">
+        <h2>{{.Action}}</h2>
+        <p>Result for <b>{{.ProjectName}}</b>.</p>
+
+        <label class="field-label">Result</label>
+        <pre class="result-box">{{.Result}}</pre>
+
+        <div class="alert warn"><strong>Shown once.</strong> This result contains a generated private key and will not be shown again. Run the action again to generate a new one.</div>
+
+        <a class="btn" href="/deployments" data-nav>Done</a>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

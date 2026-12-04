@@ -13,6 +13,60 @@ func newTestManager() (*Manager, *time.Time) {
 	return m, &now
 }
 
+func TestSecretResultRevealedOnce(t *testing.T) {
+	m, _ := newTestManager()
+	cmd, err := m.Submit("p", "diy-sdwan", "site.config", map[string]any{"site_id": "site-a"}, false, "admin")
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	next, ok := m.Next("p")
+	if !ok || next.ID != cmd.ID {
+		t.Fatal("command was not delivered")
+	}
+	if _, err := m.Result("p", cmd.ID, "succeeded",
+		map[string]any{"site_id": "site-a", "config": "PRIVATE KEY"}, ""); err != nil {
+		t.Fatalf("Result: %v", err)
+	}
+
+	listed := m.List("p", 1)[0]
+	if !listed.HasSecretResult || listed.ResultRevealed {
+		t.Fatalf("listed = %+v", listed)
+	}
+	if listed.Result["config"] != "[redacted]" {
+		t.Fatalf("secret in history = %#v", listed.Result)
+	}
+	if listed.Result["site_id"] != "site-a" {
+		t.Fatalf("non-secret field lost: %#v", listed.Result)
+	}
+
+	revealed, err := m.RevealResult("p", cmd.ID)
+	if err != nil {
+		t.Fatalf("RevealResult: %v", err)
+	}
+	if revealed["config"] != "PRIVATE KEY" {
+		t.Fatalf("revealed = %#v", revealed)
+	}
+	if _, err := m.RevealResult("p", cmd.ID); !errors.Is(err, ErrAlreadyRevealed) {
+		t.Fatalf("second reveal = %v, want ErrAlreadyRevealed", err)
+	}
+	after := m.List("p", 1)[0]
+	if !after.ResultRevealed || after.Result["config"] != "[redacted]" {
+		t.Fatalf("after reveal = %+v", after)
+	}
+}
+
+func TestSiteUpdateOmitsRoleAndKind(t *testing.T) {
+	a, ok := Find("diy-sdwan", "site.update")
+	if !ok {
+		t.Fatal("site.update is missing")
+	}
+	for _, f := range a.Fields {
+		if f.Name == "role" || f.Name == "kind" {
+			t.Fatalf("site.update still offers %q", f.Name)
+		}
+	}
+}
+
 func TestSubmitNextResult(t *testing.T) {
 	m, _ := newTestManager()
 	cmd, err := m.Submit("9f2c1a44b7d8e310", "diy-key", "host.reboot", nil, true, "admin")

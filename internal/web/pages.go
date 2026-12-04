@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
@@ -80,6 +81,74 @@ func (s *Server) handleDeleteDeployment(w http.ResponseWriter, r *http.Request) 
 	s.cfg.Control.DeleteProject(project.ID)
 	s.invalidateProtect(project.ID)
 	http.Redirect(w, r, "/deployments", http.StatusSeeOther)
+}
+
+type resultRevealData struct {
+	baseData
+	Action      string
+	ProjectName string
+	Result      string
+}
+
+func (s *Server) handleRevealResult(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	commandID := r.PathValue("cmdID")
+	cmd, ok := s.cfg.Control.Get(project.ID, commandID)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	result, err := s.cfg.Control.RevealResult(project.ID, commandID)
+	if err != nil {
+		s.render(w, "deployment", s.deploymentPageData(w, r, project, "", revealError(err)))
+		return
+	}
+	token, err := s.oneTime.stash(oneTimeItem{
+		Action:      "Secret result: " + cmd.Action,
+		ProjectName: project.Name,
+		ResultJSON:  jsonText(result),
+	})
+	if err != nil {
+		http.Error(w, "could not prepare the result page", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/deployments/results/"+token, http.StatusSeeOther)
+}
+
+func (s *Server) handleResultPage(w http.ResponseWriter, r *http.Request) {
+	item, ok := s.oneTime.take(r.PathValue("token"))
+	if !ok {
+		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(),
+			"This result was already shown or the link expired. Run the action again for a new one."))
+		return
+	}
+	projects := s.cfg.Store.Snapshot()
+	_, _, _, alerts := s.buildDevices(projects)
+	base := s.newBase(w, r, item.Action, item.ProjectName, "deployments")
+	base.BackURL = "/deployments"
+	base.DevicesCount = len(projects)
+	base.AlertCount = alerts
+	s.render(w, "result_reveal", resultRevealData{
+		baseData:    base,
+		Action:      item.Action,
+		ProjectName: item.ProjectName,
+		Result:      item.ResultJSON,
+	})
+}
+
+func revealError(err error) string {
+	switch {
+	case errors.Is(err, control.ErrAlreadyRevealed):
+		return "This result was already revealed. Run the action again to generate a new one."
+	case errors.Is(err, control.ErrNoSecretResult):
+		return "This result has no secret to reveal."
+	default:
+		return "Could not reveal the result."
+	}
 }
 
 // renderDeploymentError keeps key form errors on the deployment page, where

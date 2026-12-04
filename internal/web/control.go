@@ -215,16 +215,18 @@ type fieldOption struct {
 }
 
 type commandView struct {
-	ID          string
-	Action      string
-	Status      string
-	StatusClass string
-	Created     string
-	Completed   string
-	Error       string
-	Params      string
-	Result      string
-	CanCancel   bool
+	ID              string
+	Action          string
+	Status          string
+	StatusClass     string
+	Created         string
+	Completed       string
+	Error           string
+	Params          string
+	Result          string
+	CanCancel       bool
+	HasSecretResult bool
+	ResultRevealed  bool
 }
 
 func (s *Server) handleDeployment(w http.ResponseWriter, r *http.Request) {
@@ -507,16 +509,18 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	commands := make([]commandView, 0)
 	for _, c := range s.cfg.Control.List(project.ID, 50) {
 		commands = append(commands, commandView{
-			ID:          c.ID,
-			Action:      c.Action,
-			Status:      string(c.Status),
-			StatusClass: commandStatusClass(c.Status),
-			Created:     c.CreatedAt.Format("2006-01-02 15:04:05"),
-			Completed:   formatOptionalTime(c.CompletedAt),
-			Error:       c.Error,
-			Params:      jsonText(c.Params),
-			Result:      jsonText(c.Result),
-			CanCancel:   c.Status == control.StatusPending,
+			ID:              c.ID,
+			Action:          c.Action,
+			Status:          string(c.Status),
+			StatusClass:     commandStatusClass(c.Status),
+			Created:         c.CreatedAt.Format("2006-01-02 15:04:05"),
+			Completed:       formatOptionalTime(c.CompletedAt),
+			Error:           c.Error,
+			Params:          jsonText(c.Params),
+			Result:          jsonText(c.Result),
+			CanCancel:       c.Status == control.StatusPending,
+			HasSecretResult: c.HasSecretResult,
+			ResultRevealed:  c.ResultRevealed,
 		})
 	}
 

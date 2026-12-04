@@ -120,6 +120,9 @@ report is written to an audit log without the key itself.
   an explicit confirmation.
 - **Command hygiene**: commands are in memory only, secret parameters are
   redacted in admin responses, and the audit log records metadata only.
+- **One-time secret results**: generated WireGuard configs are redacted in the
+  command history and revealed once on a dedicated page. Re-run the action to
+  generate a new key. Site role and kind are fixed at creation.
 
 ## Control plane
 

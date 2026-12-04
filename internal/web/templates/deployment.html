@@ -198,6 +198,17 @@
                 {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
                 {{if .Params}}<details><summary>params</summary><pre>{{.Params}}</pre></details>{{end}}
                 {{if .Result}}<details><summary>result</summary><pre>{{.Result}}</pre></details>{{end}}
+                {{if .HasSecretResult}}
+                  {{if .ResultRevealed}}
+                  <div class="hint">Secret result revealed and discarded. Run the action again for a new one.</div>
+                  {{else}}
+                  <form method="post" action="/deployments/{{$.Project.ID}}/commands/{{.ID}}/reveal" class="inline-form">
+                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                    <button class="btn small" type="submit">Reveal result once</button>
+                  </form>
+                  <div class="hint">Contains a private key; it is shown once.</div>
+                  {{end}}
+                {{end}}
                 {{if .CanCancel}}
                 <form method="post" action="/deployments/{{$.Project.ID}}/commands/{{.ID}}/cancel" class="inline-form">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
