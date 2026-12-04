@@ -100,8 +100,8 @@ report is written to an audit log without the key itself.
   one-command bootstrap exists.
 - **Site-first control for diy-sdwan**: pick a site first, then the action.
   Deployment-level settings stay on the deployment page.
-- **Category cards for deployment settings**: the remaining actions are grouped
-  as cards with a side submenu and a specific verb, not a generic Configure.
+- **Inline deployment management**: all advertised actions are in one panel with
+  their fields rendered inline and a specific verb, not a generic Configure.
 - **Host usage strip**: CPU, RAM and disk current values plus a sparkline from
   the last reports, derived from the report metrics. The host page also shows
   temperature and 1/5/15-minute load average when the agent reports them.
@@ -123,7 +123,9 @@ report is written to an audit log without the key itself.
   short MAC label.
 - **JSON admin API**: create projects, list them, add, rotate and revoke keys.
 - **Typed control channel**: the agent polls for catalogued actions, executes
-  one, and posts the result. No inbound connection, no shell strings.
+  one, and posts the result. No inbound connection and no caller-supplied
+  command strings; `host.deploy` runs the orchestrator's installer for a
+  supported integration.
 - **Capabilities and preconditions**: the agent advertises supported actions in
   its report; the UI only offers those, and the agent re-checks local
   preconditions such as a paired camera.
@@ -168,8 +170,8 @@ Disable button. Sync now is in the site header. A changed console certificate sh
 one-click re-pin. The site header shows role, sync, exposure, endpoint and
 certificate URL. The site actions below cover edit, WireGuard config, endpoint,
 certificate and delete. Project settings such as topology and hub apply stay on
-the deployment page. FRITZ!Box sites are monitored but have no control actions. The other kinds use category cards with a
-side submenu.
+the deployment page. FRITZ!Box sites are monitored but have no control actions.
+The other kinds use the same single inline action panel.
 
 Each action has a specific verb, and each form has labeled fields and hints.
 Destructive actions show a warning and require a confirmation checkbox. The
@@ -268,6 +270,27 @@ The payload and the admin flow are documented in [docs/api.md](docs/api.md).
 
 The systemd unit is in `packaging/systemd/`. It reads
 `/etc/diy-orchestrator/env` for secrets so they do not appear in the unit file.
+
+## Hosts
+
+**Hosts** in the UI records a machine running the `diy-host` agent. **Add host**
+issues a one-time enrollment token and gives you one root command:
+
+```
+curl -fsSL https://orchestrator.example/install/diy-host.sh | \
+  sudo sh -s -- --orchestrator https://orchestrator.example --token <token>
+```
+
+The installer writes `/etc/diy-host/env` at `0600` and installs
+`diy-host.service`. The orchestrator serves the Linux amd64, arm64 and armv7
+binary and checksum; a `v*` tag runs `.github/workflows/release.yml` to publish
+the same assets as a GitHub release. The host agent reports CPU, memory, disk,
+temperature, load average and OS facts, and implements `host.update`,
+`host.deploy` and `host.undeploy`.
+
+The host page can install a diy-port deployment, reinstall it with rotated keys,
+uninstall its unit and show its command history. macOS host support is not
+implemented.
 
 ## Configuration
 

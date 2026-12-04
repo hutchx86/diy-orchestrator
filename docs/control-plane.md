@@ -299,7 +299,7 @@ entities. Open a site to see its route table and site actions. Sync now is in
 the site header, below the health and route pills. The actions cover edit,
 WireGuard config, endpoint, certificate and delete. Project settings such as
 topology, FRITZ!Box and the hub apply stay on the deployment page. The other kinds
-use category cards with a side submenu.
+use the same single inline action panel.
 
 The site header mirrors the project header's height with a site stats strip
 (peers, throughput, handshake), so moving from the project to a site does not
