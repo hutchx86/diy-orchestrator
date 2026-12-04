@@ -1,0 +1,48 @@
+{{define "host"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="detail-card">
+        <div class="detail-row">
+          <div>
+            <span class="detail-label">Host</span>
+            <h1 class="detail-title">{{.Host.Name}}</h1>
+            <div class="sub">{{.Host.Hostname}}{{if .Host.Address}} · {{.Host.Address}}{{end}}</div>
+          </div>
+          <div class="actions"><span class="pill {{.Host.HealthClass}}">{{.Host.Health}}</span><a class="btn ghost" href="/hosts" data-nav>Back to hosts</a></div>
+        </div>
+        <div class="inference-grid">
+          <div class="inference-metric"><span>CPU</span><b>{{if .Host.CPU}}{{.Host.CPU}}{{else}}—{{end}}</b></div>
+          <div class="inference-metric"><span>Memory</span><b>{{if .Host.Memory}}{{.Host.Memory}}{{else}}—{{end}}</b></div>
+          <div class="inference-metric"><span>Disk</span><b>{{if .Host.Disk}}{{.Host.Disk}}{{else}}—{{end}}</b></div>
+          <div class="inference-metric"><span>Temperature</span><b>{{if .Host.Temperature}}{{.Host.Temperature}}{{else}}—{{end}}</b></div>
+        </div>
+        <div class="meta-row">
+          <span>OS <b>{{if .Host.OS}}{{.Host.OS}}{{else}}—{{end}}</b></span>
+          <span>Kernel <b>{{if .Host.Kernel}}{{.Host.Kernel}}{{else}}—{{end}}</b></span>
+          <span>Arch <b>{{if .Host.Arch}}{{.Host.Arch}}{{else}}—{{end}}</b></span>
+          <span>Agent <b>{{if .Host.Agent}}{{.Host.Agent}}{{else}}—{{end}}</b></span>
+          <span>Last report <b>{{.Host.LastReport}}</b></span>
+        </div>
+      </div>
+
+      <div class="section-head"><h2>Deployments on this host</h2><span class="hint">{{len .Deployments}}</span></div>
+      {{if .Deployments}}
+      <div class="panel flush"><table class="projects-table">
+        <thead><tr><th>Name</th><th>Kind</th><th>Status</th></tr></thead>
+        <tbody>{{range .Deployments}}<tr><td><a class="link" href="/deployments/{{.ID}}" data-nav>{{.Name}}</a></td><td>{{.Kind}}</td><td>{{if .Report}}{{.Report.Instance.Health}}{{else}}never reported{{end}}</td></tr>{{end}}</tbody>
+      </table></div>
+      {{else}}
+      <div class="panel"><p class="muted">No deployments assigned to this host yet.</p></div>
+      {{end}}
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

@@ -54,6 +54,7 @@ type Project struct {
 	ID           string       `json:"id"`
 	Name         string       `json:"name"`
 	Kind         string       `json:"kind,omitempty"`
+	HostID       string       `json:"host_id,omitempty"`
 	CreatedAt    time.Time    `json:"created_at"`
 	Keys         []apikey.Key `json:"keys"`
 	LastReportAt *time.Time   `json:"last_report_at,omitempty"`
@@ -73,6 +74,7 @@ type ProjectView struct {
 	ID           string               `json:"id"`
 	Name         string               `json:"name"`
 	Kind         string               `json:"kind,omitempty"`
+	HostID       string               `json:"host_id,omitempty"`
 	CreatedAt    time.Time            `json:"created_at"`
 	Keys         []apikey.PublicKey   `json:"keys"`
 	LastReportAt *time.Time           `json:"last_report_at,omitempty"`
@@ -667,6 +669,30 @@ ON CONFLICT(project_id, metric, collected_at) DO UPDATE SET value = excluded.val
 // Audit records a security event. Callers pass identifiers, never secrets.
 func (s *Store) Audit(event string, fields map[string]any) { s.audit.Log(event, fields) }
 
+// SetHost assigns or clears the host of a deployment. An empty host is valid
+// for manually imported deployments.
+func (s *Store) SetHost(projectID, hostID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	proj, ok := s.projects[projectID]
+	if !ok {
+		return ErrNotFound
+	}
+	if hostID != "" {
+		host, ok := s.projects[hostID]
+		if !ok || host.Kind != "diy-host" {
+			return fmt.Errorf("%w: host not found", ErrInvalid)
+		}
+	}
+	old := proj.HostID
+	proj.HostID = hostID
+	if err := s.saveLocked(); err != nil {
+		proj.HostID = old
+		return err
+	}
+	return nil
+}
+
 // KeyRenewWindow is the window before expiry in which a key is extended.
 func (s *Store) KeyRenewWindow() time.Duration { return s.opts.KeyRenewWindow }
 
@@ -944,6 +970,7 @@ func (p *Project) view() ProjectView {
 		ID:           p.ID,
 		Name:         p.Name,
 		Kind:         kind,
+		HostID:       p.HostID,
 		CreatedAt:    p.CreatedAt,
 		Keys:         keys,
 		LastReportAt: p.LastReportAt,

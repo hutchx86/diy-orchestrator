@@ -13,7 +13,7 @@ import (
 )
 
 func (s *Server) handleFleet(w http.ResponseWriter, r *http.Request) {
-	projects := s.cfg.Store.Snapshot()
+	projects := integrationProjects(s.cfg.Store.Snapshot())
 	devices, healthy, degraded, alerts := s.buildDevices(projects)
 	base := s.newBase(w, r, "Fleet overview", fmt.Sprintf("%d deployments enrolled", len(projects)), "fleet")
 	base.DevicesCount = len(projects)

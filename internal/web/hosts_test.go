@@ -1,0 +1,51 @@
+package web
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestHostsPageAndCreate(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	h := srv.Handler()
+
+	rr := serve(h, httptest.NewRequest(http.MethodGet, "/hosts", nil))
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "No hosts yet") {
+		t.Fatalf("empty hosts page = %d: %s", rr.Code, rr.Body.String())
+	}
+
+	csrf, cookie := csrfPair(t, h)
+	form := url.Values{"csrf": {csrf}, "name": {"lab-host"}}
+	req := httptest.NewRequest(http.MethodPost, "/hosts/new", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr = serve(h, req)
+	if rr.Code != http.StatusSeeOther || !strings.HasPrefix(rr.Header().Get("Location"), "/deployments/created/") {
+		t.Fatalf("create host = %d location=%q", rr.Code, rr.Header().Get("Location"))
+	}
+	host, ok := st.Get("lab-host")
+	if !ok {
+		// Project IDs are generated; find by the name instead.
+		for _, p := range st.Snapshot() {
+			if p.Name == "lab-host" && p.Kind == "diy-host" {
+				host, ok = p, true
+			}
+		}
+	}
+	if !ok || host.Kind != "diy-host" {
+		t.Fatalf("host not created: %+v", host)
+	}
+
+	rr = serve(h, httptest.NewRequest(http.MethodGet, "/hosts", nil))
+	if !strings.Contains(rr.Body.String(), "lab-host") {
+		t.Error("hosts page does not list the new host")
+	}
+	if strings.Contains(serve(h, httptest.NewRequest(http.MethodGet, "/", nil)).Body.String(), "lab-host") {
+		t.Error("host appeared as a deployment in the fleet")
+	}
+}

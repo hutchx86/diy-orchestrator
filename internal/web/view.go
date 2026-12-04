@@ -115,6 +115,9 @@ func (s *Server) buildDevices(projects []store.ProjectView) ([]deviceView, int, 
 	devices := make([]deviceView, 0, len(projects))
 	healthy, degraded, alerts := 0, 0, 0
 	for _, p := range projects {
+		if isHostProject(p) {
+			continue
+		}
 		v := s.deviceView(p, now)
 		if v.Health == "ok" && !v.Stale {
 			healthy++

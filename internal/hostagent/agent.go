@@ -1,0 +1,523 @@
+// Package hostagent implements the diy-host monitoring report and the control
+// command poller.
+package hostagent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hutchx86/diy-orchestrator/internal/info"
+)
+
+const (
+	maxRememberedCommands = 128
+	maxResponseBytes      = 1 << 20
+)
+
+// Config is the runtime configuration for one host agent.
+type Config struct {
+	Endpoint        string
+	ReportKey       string
+	ControlKey      string
+	Hostname        string
+	Version         string
+	Address         string
+	Interval        time.Duration
+	ControlInterval time.Duration
+	StateDir        string
+	MaxBackoff      time.Duration
+
+	HTTPClient *http.Client
+	Collector  *Collector
+	Logger     *log.Logger
+	Now        func() time.Time
+}
+
+// Agent reports host statistics and executes typed control commands.
+type Agent struct {
+	reportURL   string
+	commandsURL string
+	reportKey   string
+	controlKey  string
+	hostname    string
+	version     string
+	address     string
+	interval    time.Duration
+	control     time.Duration
+	maxBackoff  time.Duration
+
+	client    *http.Client
+	collector *Collector
+	logger    *log.Logger
+	now       func() time.Time
+	outage    *outageTracker
+
+	done  map[string]commandResult
+	order []string
+}
+
+type command struct {
+	ID     string `json:"id"`
+	Action string `json:"action"`
+}
+
+type commandResult struct {
+	Status string         `json:"status"`
+	Result map[string]any `json:"result,omitempty"`
+	Error  string         `json:"error,omitempty"`
+}
+
+// New validates the configuration and builds an agent.
+func New(cfg Config) (*Agent, error) {
+	endpoint := strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("endpoint: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, fmt.Errorf("endpoint: scheme must be http or https, got %q", u.Scheme)
+	}
+	if u.Host == "" {
+		return nil, errors.New("endpoint: host is empty")
+	}
+	if u.User != nil {
+		return nil, errors.New("endpoint: must not contain credentials")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("endpoint: must not contain a query or fragment")
+	}
+	if strings.TrimSpace(cfg.ReportKey) == "" {
+		return nil, errors.New("report key is required")
+	}
+	if strings.TrimSpace(cfg.Hostname) == "" {
+		return nil, errors.New("hostname is required")
+	}
+
+	interval := cfg.Interval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	controlInterval := cfg.ControlInterval
+	if controlInterval <= 0 {
+		controlInterval = 5 * time.Second
+	}
+	maxBackoff := cfg.MaxBackoff
+	if maxBackoff <= 0 {
+		maxBackoff = 5 * time.Minute
+	}
+	version := cfg.Version
+	if version == "" {
+		version = "dev"
+	}
+
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	collector := cfg.Collector
+	if collector == nil {
+		collector = NewCollector()
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = log.Default()
+	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+
+	outage, err := newOutageTracker(cfg.StateDir, logger)
+	if err != nil {
+		return nil, fmt.Errorf("outage state: %w", err)
+	}
+
+	return &Agent{
+		reportURL:   endpoint + "/api/v1/report",
+		commandsURL: endpoint + "/api/v1/commands",
+		reportKey:   strings.TrimSpace(cfg.ReportKey),
+		controlKey:  strings.TrimSpace(cfg.ControlKey),
+		hostname:    strings.TrimSpace(cfg.Hostname),
+		version:     version,
+		address:     cfg.Address,
+		interval:    interval,
+		control:     controlInterval,
+		maxBackoff:  maxBackoff,
+		client:      client,
+		collector:   collector,
+		logger:      logger,
+		now:         now,
+		outage:      outage,
+		done:        make(map[string]commandResult),
+	}, nil
+}
+
+// Run reports and polls until ctx is cancelled.
+func (a *Agent) Run(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		a.reportLoop(ctx)
+	}()
+	if a.controlKey != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.controlLoop(ctx)
+		}()
+	}
+	<-ctx.Done()
+	wg.Wait()
+	return nil
+}
+
+func (a *Agent) reportLoop(ctx context.Context) {
+	failures := 0
+	for {
+		err := a.reportOnce(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		var delay time.Duration
+		if err == nil {
+			failures = 0
+			delay = a.interval
+		} else {
+			failures++
+			delay = backoff(a.interval, failures, a.maxBackoff)
+			if retry := retryAfter(err); retry > 0 {
+				delay = retry
+			}
+			a.logf("report failed: %v; retrying in %s", err, delay)
+		}
+		if !sleep(ctx, delay) {
+			return
+		}
+	}
+}
+
+func (a *Agent) controlLoop(ctx context.Context) {
+	failures := 0
+	for {
+		err := a.pollOnce(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		var delay time.Duration
+		if err == nil {
+			failures = 0
+			delay = a.control
+		} else {
+			failures++
+			delay = backoff(a.control, failures, a.maxBackoff)
+			if retry := retryAfter(err); retry > 0 {
+				delay = retry
+			}
+			a.logf("control poll failed: %v; retrying in %s", err, delay)
+		}
+		if !sleep(ctx, delay) {
+			return
+		}
+	}
+}
+
+func (a *Agent) reportOnce(ctx context.Context) error {
+	now := a.now().UTC()
+	stats, collectErr := a.collector.Collect()
+	report := a.buildReport(now, stats, collectErr)
+	if err := report.Validate(); err != nil {
+		err = fmt.Errorf("report: validate: %w", err)
+		a.outage.fail(now, err)
+		return err
+	}
+	body, err := json.Marshal(report)
+	if err != nil {
+		err = fmt.Errorf("report: encode: %w", err)
+		a.outage.fail(now, err)
+		return err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.reportURL, bytes.NewReader(body))
+	if err != nil {
+		err = fmt.Errorf("report: request: %w", err)
+		a.outage.fail(now, err)
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.reportKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "diy-host/"+a.version)
+
+	resp, err := a.client.Do(req)
+	if err != nil {
+		err = fmt.Errorf("report: %w", err)
+		a.outage.fail(now, err)
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+
+	if resp.StatusCode != http.StatusAccepted {
+		err := &statusError{Op: "report", Code: resp.StatusCode, RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), a.now())}
+		a.outage.fail(now, err)
+		return err
+	}
+	a.outage.succeed()
+	return nil
+}
+
+func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.DeviceInfo {
+	health := "ok"
+	metrics := make([]info.Metric, 0, 6)
+	states := make([]info.State, 0, 6)
+
+	if stats.CPUPercent != nil {
+		metrics = append(metrics, info.Metric{
+			Key: "cpu.percent", Label: "CPU", Unit: "percent", Value: *stats.CPUPercent,
+		})
+	}
+	if stats.MemTotal > 0 {
+		metrics = append(metrics,
+			info.Metric{Key: "mem.used.bytes", Label: "Memory used", Unit: "bytes", Value: stats.MemUsed},
+			info.Metric{Key: "mem.total.bytes", Label: "Memory total", Unit: "bytes", Value: stats.MemTotal},
+		)
+	}
+	if stats.DiskTotal > 0 {
+		metrics = append(metrics,
+			info.Metric{Key: "disk.used.bytes", Label: "Disk used", Unit: "bytes", Value: stats.DiskUsed},
+			info.Metric{Key: "disk.total.bytes", Label: "Disk total", Unit: "bytes", Value: stats.DiskTotal},
+		)
+	}
+	if stats.TempCelsius != nil {
+		metrics = append(metrics, info.Metric{
+			Key: "temp.celsius", Label: "Temperature", Unit: "celsius", Value: *stats.TempCelsius,
+		})
+	}
+
+	if stats.OS != "" {
+		states = append(states, info.State{Key: "os.distribution", Label: "OS", Value: stats.OS, Severity: "ok"})
+	}
+	if stats.Kernel != "" {
+		states = append(states, info.State{Key: "kernel", Label: "Kernel", Value: stats.Kernel, Severity: "ok"})
+	}
+	if stats.Arch != "" {
+		states = append(states, info.State{Key: "arch", Label: "Architecture", Value: stats.Arch, Severity: "ok"})
+	}
+	states = append(states,
+		info.State{Key: "agent.version", Label: "Agent version", Value: a.version, Severity: "ok"},
+		info.State{Key: "hostname", Label: "Hostname", Value: a.hostname, Severity: "ok"},
+	)
+	if collectErr != nil {
+		health = "error"
+		states = append(states, info.State{
+			Key: "collection", Label: "Collection", Value: collectErr.Error(), Severity: "error",
+		})
+	}
+
+	return info.DeviceInfo{
+		Schema:      info.SchemaV1,
+		CollectedAt: now,
+		Kind:        "diy-host",
+		Instance: info.Instance{
+			ID:            a.hostname,
+			Name:          a.hostname,
+			Model:         "Host agent",
+			Version:       a.version,
+			Address:       a.address,
+			UptimeSeconds: stats.Uptime,
+			Health:        health,
+		},
+		Metrics:  metrics,
+		States:   states,
+		Entities: []info.Entity{},
+		Outage:   a.outage.pending(now),
+	}
+}
+
+func (a *Agent) pollOnce(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.commandsURL, nil)
+	if err != nil {
+		return fmt.Errorf("commands: request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+a.controlKey)
+	req.Header.Set("User-Agent", "diy-host/"+a.version)
+
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("commands: %w", err)
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusNoContent:
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		return nil
+	case http.StatusOK:
+	default:
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		return &statusError{Op: "commands", Code: resp.StatusCode, RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), a.now())}
+	}
+
+	var payload struct {
+		Command command `json:"command"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&payload); err != nil {
+		return fmt.Errorf("commands: decode: %w", err)
+	}
+	if payload.Command.ID == "" {
+		return errors.New("commands: response has no command id")
+	}
+
+	if result, ok := a.done[payload.Command.ID]; ok {
+		return a.postResult(ctx, payload.Command.ID, result)
+	}
+	result := a.execute(payload.Command)
+	a.remember(payload.Command.ID, result)
+	return a.postResult(ctx, payload.Command.ID, result)
+}
+
+// execute handles only the fixed actions this agent implements. There are none
+// yet, so every delivered action fails without running a shell or any local
+// side effect.
+func (a *Agent) execute(cmd command) commandResult {
+	return commandResult{
+		Status: "failed",
+		Result: map[string]any{"action": cmd.Action},
+		Error:  fmt.Sprintf("unsupported action %q", cmd.Action),
+	}
+}
+
+func (a *Agent) postResult(ctx context.Context, id string, result commandResult) error {
+	body, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Errorf("result: encode: %w", err)
+	}
+	target := a.commandsURL + "/" + url.PathEscape(id) + "/result"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("result: request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+a.controlKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "diy-host/"+a.version)
+
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("result: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	if resp.StatusCode != http.StatusOK {
+		return &statusError{Op: "result", Code: resp.StatusCode, RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), a.now())}
+	}
+	return nil
+}
+
+func (a *Agent) remember(id string, result commandResult) {
+	a.done[id] = result
+	a.order = append(a.order, id)
+	if len(a.order) > maxRememberedCommands {
+		oldest := a.order[0]
+		a.order = a.order[1:]
+		delete(a.done, oldest)
+	}
+}
+
+func (a *Agent) logf(format string, args ...any) {
+	if a.logger != nil {
+		a.logger.Printf(format, args...)
+	}
+}
+
+type statusError struct {
+	Op         string
+	Code       int
+	RetryAfter time.Duration
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("%s: HTTP %d", e.Op, e.Code)
+}
+
+func retryAfter(err error) time.Duration {
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.RetryAfter
+	}
+	return 0
+}
+
+func parseRetryAfter(value string, now time.Time) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(value); err == nil {
+		if seconds <= 0 {
+			return 0
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	if when, err := http.ParseTime(value); err == nil {
+		if d := when.Sub(now); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+func backoff(base time.Duration, failures int, max time.Duration) time.Duration {
+	if base <= 0 {
+		base = time.Second
+	}
+	if max <= 0 {
+		max = 5 * time.Minute
+	}
+	if failures < 1 {
+		failures = 1
+	}
+	d := base
+	for i := 1; i < failures; i++ {
+		if d >= max/2 {
+			return max
+		}
+		d *= 2
+	}
+	if d > max {
+		return max
+	}
+	return d
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		select {
+		case <-ctx.Done():
+			return false
+		default:
+			return true
+		}
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}

@@ -1,0 +1,41 @@
+{{define "hosts"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="section-head">
+        <h2>Hosts</h2>
+        <span class="hint">{{len .Hosts}} host{{if ne (len .Hosts) 1}}s{{end}} with the diy host agent</span>
+        <div class="right"><a class="btn small primary" href="/hosts/new" data-nav>Add host</a></div>
+      </div>
+      {{if .Hosts}}
+      <div class="site-grid">
+        {{range .Hosts}}
+        <a class="site-card" href="/hosts/{{.ID}}" data-nav>
+          <div class="site-top">
+            <div><h3>{{.Name}}</h3><div class="sub">{{.Hostname}}{{if .Arch}} · {{.Arch}}{{end}}</div></div>
+            <span class="pill {{.HealthClass}}">{{.Health}}</span>
+          </div>
+          <div class="site-meta">
+            <span>OS <b>{{if .OS}}{{.OS}}{{else}}—{{end}}</b></span>
+            <span>CPU <b>{{if .CPU}}{{.CPU}}{{else}}—{{end}}</b></span>
+            <span>Memory <b>{{if .Memory}}{{.Memory}}{{else}}—{{end}}</b></span>
+            <span>Deployments <b>{{.Deployments}}</b></span>
+          </div>
+          <div class="site-foot"><span>{{if .LastReport}}last report {{.LastReport}}{{else}}never reported{{end}}</span><span class="link">Open</span></div>
+        </a>
+        {{end}}
+      </div>
+      {{else}}
+      <div class="empty"><h3>No hosts yet</h3><p>Install the host agent on a machine, then add it here.</p><a class="btn" href="/hosts/new" data-nav>Add host</a></div>
+      {{end}}
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

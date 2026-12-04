@@ -17,6 +17,17 @@
         <div class="copy-row"><code class="key cmd">{{.Command}}</code><button class="btn small" type="button" data-copy="{{.Command}}">Copy</button></div>
 
         <div class="alert warn"><strong>Single use.</strong> The token expires {{.TokenExpires}} and can be redeemed once. If the page is lost, import the deployment or create it again. Console <b>{{.Console}}</b>, instance <b>{{.InstanceName}}</b>.</div>
+        {{else if eq .Mode "host"}}
+        <p>Install the <b>diy-host</b> agent on this machine and give it the endpoint and both keys below. Run it as root with a state directory such as <code>/var/lib/diy-host</code> and a systemd unit. It will report host health and statistics to the orchestrator.</p>
+
+        <label class="field-label">Report endpoint</label>
+        <div class="copy-row"><code>{{.Endpoint}}</code></div>
+
+        <label class="field-label">Report key</label>
+        <div class="copy-row"><code class="key">{{.APIKey}}</code><button class="btn small" type="button" data-copy="{{.APIKey}}">Copy</button></div>
+
+        <label class="field-label">Control key</label>
+        <div class="copy-row"><code class="key">{{.ControlKey}}</code><button class="btn small" type="button" data-copy="{{.ControlKey}}">Copy</button></div>
         {{else}}
         <p>Hand these values to <b>{{.ProjectName}}</b>. The keys are shown once and cannot be recovered.</p>
 
@@ -38,7 +49,7 @@
 
         {{if .GuideURL}}<p class="hint"><a href="{{.GuideURL}}" target="_blank" rel="noopener">{{if .Kind}}Open the {{.Kind}} setup guide{{else}}Open the setup guide{{end}}</a></p>{{end}}
 
-        <a class="btn" href="/deployments" data-nav>Done</a>
+        <a class="btn" href="{{if eq .Mode "host"}}/hosts{{else}}/deployments{{end}}" data-nav>Done</a>
       </section>
     </div>
   </main>

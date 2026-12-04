@@ -97,7 +97,7 @@ type deploymentFormData struct {
 }
 
 func (s *Server) handleDeployments(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(), ""))
+	s.render(w, "deployments", s.deploymentsData(w, r, integrationProjects(s.cfg.Store.Snapshot()), ""))
 }
 
 func (s *Server) handleDeploymentTypes(w http.ResponseWriter, r *http.Request) {
@@ -110,7 +110,7 @@ func (s *Server) handleDeploymentTypes(w http.ResponseWriter, r *http.Request) {
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, "New deployment", "Choose the diy-suite project to deploy", "deployments")
 	base.BackURL = "/deployments"
-	base.DevicesCount = len(snapshot)
+	base.DevicesCount = len(integrationProjects(snapshot))
 	base.AlertCount = alerts
 	s.render(w, "deployment_types", deploymentTypesData{baseData: base, Types: types})
 }
@@ -129,7 +129,7 @@ func (s *Server) handleDeploymentType(w http.ResponseWriter, r *http.Request) {
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, typ.Name, typ.Summary, "deployments")
 	base.BackURL = "/deployments/new"
-	base.DevicesCount = len(snapshot)
+	base.DevicesCount = len(integrationProjects(snapshot))
 	base.AlertCount = alerts
 	s.render(w, "deployment_type", deploymentTypePage{baseData: base, Type: typ})
 }
@@ -288,7 +288,7 @@ func (s *Server) renderDeploymentForm(w http.ResponseWriter, r *http.Request, da
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, title, subtitle, "deployments")
 	base.BackURL = "/setup/" + data.Type.Path
-	base.DevicesCount = len(snapshot)
+	base.DevicesCount = len(integrationProjects(snapshot))
 	base.AlertCount = alerts
 	data.baseData = base
 	s.render(w, "deployment_form", data)
@@ -319,6 +319,9 @@ func deploymentCounts(projects []store.ProjectView) map[string]int {
 	}
 	counts := make(map[string]int, len(deploymentTypes))
 	for _, p := range projects {
+		if isHostProject(p) {
+			continue
+		}
 		kind := projectKind(p)
 		if known[kind] {
 			counts[kind]++

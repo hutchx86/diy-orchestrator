@@ -1,0 +1,416 @@
+package hostagent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hutchx86/diy-orchestrator/internal/info"
+)
+
+const (
+	reportKey  = "diyo_aaaaaaaaaaaaaaaa_report-secret"
+	controlKey = "diyo_bbbbbbbbbbbbbbbb_control-secret"
+)
+
+type fakeOrchestrator struct {
+	mu sync.Mutex
+
+	reports    []info.DeviceInfo
+	reportRaw  [][]byte
+	reportAuth []string
+
+	commandAuth []string
+	queue       []command
+
+	resultAuth []string
+	resultIDs  []string
+	results    []commandResult
+
+	reportStatus int
+	resultStatus int
+}
+
+func newFakeOrchestrator(t *testing.T) (*fakeOrchestrator, *httptest.Server) {
+	t.Helper()
+	f := &fakeOrchestrator{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/report", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		var d info.DeviceInfo
+		decodeErr := json.Unmarshal(body, &d)
+		f.mu.Lock()
+		f.reportAuth = append(f.reportAuth, r.Header.Get("Authorization"))
+		f.reportRaw = append(f.reportRaw, body)
+		if decodeErr == nil {
+			f.reports = append(f.reports, d)
+		}
+		status := f.reportStatus
+		f.mu.Unlock()
+		if status == 0 {
+			status = http.StatusAccepted
+		}
+		if status != http.StatusAccepted {
+			w.WriteHeader(status)
+			fmt.Fprintf(w, "auth=%s report=%s", r.Header.Get("Authorization"), body)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		io.WriteString(w, `{"accepted":true}`)
+	})
+	mux.HandleFunc("GET /api/v1/commands", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.commandAuth = append(f.commandAuth, r.Header.Get("Authorization"))
+		var cmd command
+		if len(f.queue) > 0 {
+			cmd = f.queue[0]
+			f.queue = f.queue[1:]
+		}
+		f.mu.Unlock()
+		if cmd.ID == "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"command": cmd})
+	})
+	mux.HandleFunc("POST /api/v1/commands/{id}/result", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		var result commandResult
+		json.Unmarshal(body, &result)
+		f.mu.Lock()
+		f.resultAuth = append(f.resultAuth, r.Header.Get("Authorization"))
+		f.resultIDs = append(f.resultIDs, r.PathValue("id"))
+		f.results = append(f.results, result)
+		status := f.resultStatus
+		f.mu.Unlock()
+		if status == 0 {
+			status = http.StatusOK
+		}
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			fmt.Fprintf(w, "auth=%s result=%s", r.Header.Get("Authorization"), body)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"ok":true}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return f, srv
+}
+
+func fixedNow() time.Time {
+	return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+}
+
+func newTestAgent(t *testing.T, srv *httptest.Server, collector *Collector, logger *log.Logger) *Agent {
+	t.Helper()
+	if collector == nil {
+		collector = testCollector(t)
+	}
+	if logger == nil {
+		logger = log.New(io.Discard, "", 0)
+	}
+	a, err := New(Config{
+		Endpoint:        srv.URL,
+		ReportKey:       reportKey,
+		ControlKey:      controlKey,
+		Hostname:        "host-a",
+		Version:         "1.2.3",
+		Address:         "192.0.2.10",
+		Interval:        10 * time.Millisecond,
+		ControlInterval: 5 * time.Millisecond,
+		StateDir:        t.TempDir(),
+		MaxBackoff:      50 * time.Millisecond,
+		HTTPClient:      srv.Client(),
+		Collector:       collector,
+		Logger:          logger,
+		Now:             fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return a
+}
+
+func metric(t *testing.T, d info.DeviceInfo, key string) info.Metric {
+	t.Helper()
+	for _, m := range d.Metrics {
+		if m.Key == key {
+			return m
+		}
+	}
+	t.Fatalf("metric %q is missing from %v", key, d.Metrics)
+	return info.Metric{}
+}
+
+func state(t *testing.T, d info.DeviceInfo, key string) info.State {
+	t.Helper()
+	for _, s := range d.States {
+		if s.Key == key {
+			return s
+		}
+	}
+	t.Fatalf("state %q is missing from %v", key, d.States)
+	return info.State{}
+}
+
+func TestReportOnceShape(t *testing.T) {
+	f, srv := newFakeOrchestrator(t)
+	c := testCollector(t)
+	if _, err := c.Collect(); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, c.ProcStat, "cpu  200 0 200 1400 0 0 0 0 0 0\n")
+	a := newTestAgent(t, srv, c, nil)
+
+	if err := a.reportOnce(context.Background()); err != nil {
+		t.Fatalf("reportOnce: %v", err)
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.reports) != 1 {
+		t.Fatalf("reports = %d, want 1", len(f.reports))
+	}
+	if got := f.reportAuth[0]; got != "Bearer "+reportKey {
+		t.Fatalf("Authorization = %q", got)
+	}
+	d := f.reports[0]
+	if err := d.Validate(); err != nil {
+		t.Fatalf("report does not validate: %v", err)
+	}
+	if d.Schema != info.SchemaV1 || d.Kind != "diy-host" {
+		t.Fatalf("schema/kind = %q/%q", d.Schema, d.Kind)
+	}
+	if d.Instance.ID != "host-a" || d.Instance.Name != "host-a" {
+		t.Fatalf("instance = %+v", d.Instance)
+	}
+	if d.Instance.Model != "Host agent" || d.Instance.Version != "1.2.3" {
+		t.Fatalf("model/version = %q/%q", d.Instance.Model, d.Instance.Version)
+	}
+	if d.Instance.Address != "192.0.2.10" {
+		t.Fatalf("address = %q", d.Instance.Address)
+	}
+	if d.Instance.UptimeSeconds != 12345 || d.Instance.Health != "ok" {
+		t.Fatalf("uptime/health = %d/%q", d.Instance.UptimeSeconds, d.Instance.Health)
+	}
+	if d.Outage != nil {
+		t.Fatalf("outage = %+v, want nil", d.Outage)
+	}
+
+	cpu := metric(t, d, "cpu.percent")
+	if v, ok := info.Number(cpu.Value); !ok || v != 25 {
+		t.Fatalf("cpu = %v", cpu.Value)
+	}
+	memUsed := metric(t, d, "mem.used.bytes")
+	if v, ok := info.Number(memUsed.Value); !ok || v != 600*1024 {
+		t.Fatalf("mem used = %v", memUsed.Value)
+	}
+	diskTotal := metric(t, d, "disk.total.bytes")
+	if v, ok := info.Number(diskTotal.Value); !ok || v != 1000*4096 {
+		t.Fatalf("disk total = %v", diskTotal.Value)
+	}
+	temp := metric(t, d, "temp.celsius")
+	if v, ok := info.Number(temp.Value); !ok || v != 45 {
+		t.Fatalf("temp = %v", temp.Value)
+	}
+
+	for key, want := range map[string]string{
+		"os.distribution": "Debian GNU/Linux 13 (trixie)",
+		"kernel":          "6.12.0-test",
+		"agent.version":   "1.2.3",
+		"hostname":        "host-a",
+	} {
+		s := state(t, d, key)
+		if s.Value != want || s.Severity != "ok" {
+			t.Fatalf("state %q = %+v", key, s)
+		}
+	}
+	if _, ok := state(t, d, "arch").Value.(string); !ok {
+		t.Fatalf("arch state is not a string: %+v", state(t, d, "arch"))
+	}
+}
+
+func TestUnsupportedActionResult(t *testing.T) {
+	f, srv := newFakeOrchestrator(t)
+	f.queue = []command{{ID: "cmd_1", Action: "host.reboot"}}
+	a := newTestAgent(t, srv, nil, nil)
+
+	if err := a.pollOnce(context.Background()); err != nil {
+		t.Fatalf("pollOnce: %v", err)
+	}
+
+	f.mu.Lock()
+	if len(f.results) != 1 {
+		t.Fatalf("results = %d, want 1", len(f.results))
+	}
+	if got := f.resultAuth[0]; got != "Bearer "+controlKey {
+		t.Fatalf("result Authorization = %q", got)
+	}
+	if f.resultIDs[0] != "cmd_1" {
+		t.Fatalf("result id = %q", f.resultIDs[0])
+	}
+	res := f.results[0]
+	f.mu.Unlock()
+
+	if res.Status != "failed" {
+		t.Fatalf("status = %q", res.Status)
+	}
+	if !strings.Contains(res.Error, "host.reboot") {
+		t.Fatalf("error %q does not name the action", res.Error)
+	}
+	if got := res.Result["action"]; got != "host.reboot" {
+		t.Fatalf("result action = %v", got)
+	}
+
+	// A redelivery is answered with the remembered result, not re-executed.
+	f.mu.Lock()
+	f.queue = []command{{ID: "cmd_1", Action: "host.reboot"}}
+	f.mu.Unlock()
+	if err := a.pollOnce(context.Background()); err != nil {
+		t.Fatalf("second pollOnce: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.results) != 2 {
+		t.Fatalf("results after redelivery = %d, want 2", len(f.results))
+	}
+	if f.results[1].Status != "failed" || !strings.Contains(f.results[1].Error, "host.reboot") {
+		t.Fatalf("redelivered result = %+v", f.results[1])
+	}
+}
+
+func TestRunReportsAndPolls(t *testing.T) {
+	f, srv := newFakeOrchestrator(t)
+	f.queue = []command{{ID: "cmd_2", Action: "host.reboot"}}
+	a := newTestAgent(t, srv, nil, nil)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	if err := a.Run(ctx); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.reports) == 0 {
+		t.Fatal("no reports were sent")
+	}
+	if len(f.commandAuth) == 0 {
+		t.Fatal("no command polls were sent")
+	}
+	if len(f.results) != 1 {
+		t.Fatalf("results = %d, want 1", len(f.results))
+	}
+}
+
+func TestReportOutageAfterFailure(t *testing.T) {
+	f, srv := newFakeOrchestrator(t)
+	f.reportStatus = http.StatusInternalServerError
+	a := newTestAgent(t, srv, nil, nil)
+
+	if err := a.reportOnce(context.Background()); err == nil {
+		t.Fatal("expected the 500 report to fail")
+	}
+	statePath := filepath.Join(a.outage.path)
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("outage state was not written: %v", err)
+	}
+
+	f.mu.Lock()
+	f.reportStatus = 0
+	f.mu.Unlock()
+	if err := a.reportOnce(context.Background()); err != nil {
+		t.Fatalf("successful report: %v", err)
+	}
+
+	f.mu.Lock()
+	d := f.reports[len(f.reports)-1]
+	f.mu.Unlock()
+	if d.Outage == nil {
+		t.Fatal("outage is missing from the first successful report")
+	}
+	if d.Outage.Failures != 1 || !strings.Contains(d.Outage.LastError, "HTTP 500") {
+		t.Fatalf("outage = %+v", d.Outage)
+	}
+	if d.Outage.Restarted {
+		t.Fatal("outage was marked restarted without a restart")
+	}
+	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+		t.Fatalf("outage state remained after success: %v", err)
+	}
+}
+
+func TestKeyAndBodyRedaction(t *testing.T) {
+	f, srv := newFakeOrchestrator(t)
+	f.reportStatus = http.StatusUnauthorized
+	f.resultStatus = http.StatusBadRequest
+	f.queue = []command{{ID: "cmd_3", Action: "host.reboot"}}
+
+	var logs bytes.Buffer
+	a := newTestAgent(t, srv, nil, log.New(&logs, "", 0))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	if err := a.Run(ctx); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	got := logs.String()
+	if !strings.Contains(got, "HTTP 401") {
+		t.Fatalf("log does not contain the report failure: %q", got)
+	}
+	for _, secret := range []string{reportKey, controlKey, `"diy.info/v1"`, `"metrics"`, "auth=Bearer"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("log leaked %q: %s", secret, got)
+		}
+	}
+}
+
+func TestBackoff(t *testing.T) {
+	cases := []struct {
+		base     time.Duration
+		failures int
+		max      time.Duration
+		want     time.Duration
+	}{
+		{10 * time.Millisecond, 1, 50 * time.Millisecond, 10 * time.Millisecond},
+		{10 * time.Millisecond, 2, 50 * time.Millisecond, 20 * time.Millisecond},
+		{10 * time.Millisecond, 3, 30 * time.Millisecond, 30 * time.Millisecond},
+		{10 * time.Millisecond, 10, 50 * time.Millisecond, 50 * time.Millisecond},
+		{0, 1, 0, time.Second},
+	}
+	for _, c := range cases {
+		if got := backoff(c.base, c.failures, c.max); got != c.want {
+			t.Errorf("backoff(%s, %d, %s) = %s, want %s", c.base, c.failures, c.max, got, c.want)
+		}
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := fixedNow()
+	if got := parseRetryAfter("5", now); got != 5*time.Second {
+		t.Fatalf("seconds = %s", got)
+	}
+	future := now.Add(7 * time.Second).Format(http.TimeFormat)
+	if got := parseRetryAfter(future, now); got != 7*time.Second {
+		t.Fatalf("HTTP date = %s", got)
+	}
+	if got := parseRetryAfter("nonsense", now); got != 0 {
+		t.Fatalf("invalid = %s", got)
+	}
+}
