@@ -26,7 +26,7 @@
   <div class="meta-row">
     <span>Role <b>{{if .Site.Role}}{{.Site.Role}}{{else}}n/a{{end}}</b></span>
     <span>Sync <b>{{if .Site.Sync}}{{.Site.Sync}}{{else}}n/a{{end}}</b></span>
-    <span>Exposure <b>{{if .Site.Exposure}}{{.Site.Exposure}}{{else}}n/a{{end}}</b></span>
+    {{if not .Site.Hub}}<span>Exposure <b>{{if .Site.Exposure}}{{.Site.Exposure}}{{else}}n/a{{end}}</b></span>{{end}}
     <span>Subnets <b>{{if .Site.Subnets}}{{.Site.Subnets}}{{else}}n/a{{end}}</b></span>
     {{if .Site.Endpoint}}<span>Endpoint <b>{{.Site.Endpoint}}</b></span>{{end}}
     {{if .Site.ConsoleCertURL}}<span>Cert URL <b>{{.Site.ConsoleCertURL}}</b></span>{{end}}

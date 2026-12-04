@@ -37,6 +37,7 @@ type siteView struct {
 	Endpoint       string
 	Kind           string
 	Fritz          bool
+	Hub            bool
 }
 
 type peerExposure struct {
@@ -75,6 +76,7 @@ func siteViews(project store.ProjectView) []siteView {
 			switch st.Key {
 			case "role":
 				v.Role = fmt.Sprint(st.Value)
+				v.Hub = strings.EqualFold(v.Role, "hub")
 			case "sync":
 				v.Sync = fmt.Sprint(st.Value)
 			case "lan_subnets":
@@ -264,6 +266,10 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if site.Hub {
+		http.Redirect(w, r, "/deployments/"+project.ID, http.StatusSeeOther)
+		return
+	}
 
 	snapshot := s.cfg.Store.Snapshot()
 	_, _, _, alerts := s.buildDevices(snapshot)
@@ -320,10 +326,10 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 		RoutesKnown:     site.RoutesKnown,
 		Notice:          notice,
 		Error:           errMsg,
-		CanSync:         caps["site.sync"] && !site.Fritz,
-		CanPinCert:      caps["cert.pin"] && !site.Fritz,
+		CanSync:         caps["site.sync"] && !site.Fritz && !site.Hub,
+		CanPinCert:      caps["cert.pin"] && !site.Fritz && !site.Hub,
 		Exposure:        exposureEditor(project, site),
-		CanEditExposure: caps["site.update"] && !site.Fritz,
+		CanEditExposure: caps["site.update"] && !site.Fritz && !site.Hub,
 	})
 }
 

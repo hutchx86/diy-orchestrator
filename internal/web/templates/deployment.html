@@ -19,6 +19,7 @@
           </div>
           <div class="actions">
             {{if .Kind}}<span class="kind {{.KindClass}}">{{.Kind}}</span>{{end}}
+            {{if .IsHub}}<span class="pill ok">hub</span>{{end}}
             <a class="btn ghost" href="/deployments" data-nav>Back to deployments</a>
           </div>
         </div>
@@ -29,6 +30,7 @@
           <span>Capabilities <b>{{len .Capabilities}}</b></span>
         </div>
 
+        {{if .IsHub}}<p class="hint">Hub resources from <b>{{.HubName}}</b></p>{{end}}
         <div class="usage-grid">
           {{range .Usage}}
           <div class="usage {{.Class}}">
@@ -80,7 +82,7 @@
 
       {{if .SiteFirst}}
       <div class="section-head">
-        <h2>Sites</h2><span class="hint">{{len .Sites}} reported</span>
+        <h2>Sites</h2><span class="hint">{{if .IsHub}}{{len .Sites}} spoke sites{{else}}{{len .Sites}} reported{{end}}</span>
         {{if .AddSite}}<div class="right"><a class="btn small" href="/deployments/{{.Project.ID}}/actions/site.create" data-nav>Add site</a></div>{{end}}
       </div>
       <div class="alert warn"><strong>FRITZ!Box sites are not yet implemented.</strong> Only UniFi consoles can be added or managed from the orchestrator.</div>

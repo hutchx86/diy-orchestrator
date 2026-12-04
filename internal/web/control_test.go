@@ -538,6 +538,23 @@ func TestSiteExposureEditor(t *testing.T) {
 		t.Error("the hub must not be an exposure peer")
 	}
 
+	hub := serve(h, httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID+"/sites/hub", nil))
+	if hub.Code != http.StatusSeeOther || hub.Header().Get("Location") != "/deployments/"+p.ID {
+		t.Fatalf("hub page = %d %q", hub.Code, hub.Header().Get("Location"))
+	}
+
+	deployment := serve(h, httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	depBody := deployment.Body.String()
+	if !strings.Contains(depBody, "Hub resources from <b>Hub</b>") {
+		t.Error("deployment page does not label the hub resources")
+	}
+	if strings.Contains(depBody, `/deployments/`+p.ID+`/sites/hub`) {
+		t.Error("the hub must not be a navigable site card")
+	}
+	if !strings.Contains(depBody, "spoke sites") {
+		t.Error("deployment page does not count spoke sites")
+	}
+
 	csrf, cookie := csrfPair(t, h)
 	form := url.Values{
 		"csrf":           {csrf},

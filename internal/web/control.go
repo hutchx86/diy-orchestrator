@@ -155,6 +155,8 @@ type deploymentPage struct {
 	ControlKeys      int
 	SiteFirst        bool
 	Sites            []siteView
+	IsHub            bool
+	HubName          string
 	AddSite          bool
 	CameraFirst      bool
 	Cameras          []cameraView
@@ -439,6 +441,15 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	kind := projectKind(project)
 	siteFirst := kind == "diy-sdwan"
 	sites := siteViews(project)
+	spokes := make([]siteView, 0, len(sites))
+	isHub, hubName := false, ""
+	for _, site := range sites {
+		if site.Hub {
+			isHub, hubName = true, site.Name
+			continue
+		}
+		spokes = append(spokes, site)
+	}
 	cameraFirst := kind == "diy-port"
 	cameras := cameraViews(project)
 	protectState := protectView{}
@@ -547,7 +558,9 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		EntityCount:      entityCount,
 		ControlKeys:      activeControlKeys(project, s.now()),
 		SiteFirst:        siteFirst,
-		Sites:            sites,
+		Sites:            spokes,
+		IsHub:            isHub,
+		HubName:          hubName,
 		AddSite:          addSite,
 		CameraFirst:      cameraFirst,
 		Cameras:          cameras,
