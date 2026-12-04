@@ -412,7 +412,7 @@ func groupSummary(name string) string {
 	case "Routing":
 		return "Enable or disable routes per peer."
 	case "Settings":
-		return "Topology, endpoint, certificate, FRITZ!Box."
+		return "Endpoint, certificate, FRITZ!Box."
 	case "Advanced":
 		return "Apply the hub config."
 	case "Instances":
