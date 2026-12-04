@@ -41,6 +41,10 @@ jobs:
             dist/diy-host-linux-arm64.sha256
             dist/diy-host-linux-armv7
             dist/diy-host-linux-armv7.sha256
+            dist/diy-host-darwin-amd64
+            dist/diy-host-darwin-amd64.sha256
+            dist/diy-host-darwin-arm64
+            dist/diy-host-darwin-arm64.sha256
             dist/diyorchestrator-linux-amd64
             dist/diyorchestrator-linux-arm64
             dist/diyorchestrator-relay-linux-amd64

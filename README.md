@@ -281,16 +281,18 @@ curl -fsSL https://orchestrator.example/install/diy-host.sh | \
   sudo sh -s -- --orchestrator https://orchestrator.example --token <token>
 ```
 
-The installer writes `/etc/diy-host/env` at `0600` and installs
-`diy-host.service`. The orchestrator serves the Linux amd64, arm64 and armv7
-binary and checksum; a `v*` tag runs `.github/workflows/release.yml` to publish
-the same assets as a GitHub release. The host agent reports CPU, memory, disk,
-temperature, load average and OS facts, and implements `host.update`,
-`host.deploy` and `host.undeploy`.
+The installer writes `/etc/diy-host/env` at `0600`, installs
+`diy-host.service` on Linux or a launchd daemon on macOS, and starts it. The
+orchestrator serves Linux amd64, arm64 and armv7 and macOS amd64 and arm64
+binaries with checksums; a `v*` tag runs `.github/workflows/release.yml` to
+publish the same assets as a GitHub release. The host agent reports CPU, memory,
+disk, temperature where available, load average and OS facts, and implements
+`host.update`, `host.deploy` and `host.undeploy`.
 
 The host page can install a diy-port deployment, reinstall it with rotated keys,
-uninstall its unit and show its command history. macOS host support is not
-implemented.
+uninstall its unit and show its command history. Integration deploy and
+uninstall are Linux/systemd only; the macOS agent supports monitoring and
+self-update.
 
 ## Configuration
 

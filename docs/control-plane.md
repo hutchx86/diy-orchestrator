@@ -342,6 +342,7 @@ orchestrator host.
 - No orchestrator-side retry after the lease is exhausted. The admin must queue
   the action again.
 - The agent is trusted to honour its capability list and preconditions.
-- `host.deploy` is Linux/systemd only and currently supports diy-port. It runs
-  the installer as root, so the orchestrator and its TLS path are part of the
-  host's trusted computing base.
+- `host.deploy` and `host.undeploy` are Linux/systemd only and currently support
+  diy-port. They run the installer as root, so the orchestrator and its TLS path
+  are part of the host's trusted computing base. The macOS agent supports
+  monitoring and `host.update` but not integration deploy or uninstall.

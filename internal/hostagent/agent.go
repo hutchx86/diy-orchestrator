@@ -466,7 +466,7 @@ func (a *Agent) update() commandResult {
 	if arch == "arm" {
 		arch = "armv7"
 	}
-	asset := "diy-host-linux-" + arch
+	asset := "diy-host-" + runtime.GOOS + "-" + arch
 	base := a.endpoint + "/install/diy-host/" + asset
 	body, err := a.download(base, 32<<20)
 	if err != nil {

@@ -95,12 +95,16 @@ func (s *Server) handleHostInstall(w http.ResponseWriter, _ *http.Request) {
 }
 
 var hostAssets = map[string]string{
-	"diy-host-linux-amd64":        "application/octet-stream",
-	"diy-host-linux-amd64.sha256": "text/plain; charset=utf-8",
-	"diy-host-linux-arm64":        "application/octet-stream",
-	"diy-host-linux-arm64.sha256": "text/plain; charset=utf-8",
-	"diy-host-linux-armv7":        "application/octet-stream",
-	"diy-host-linux-armv7.sha256": "text/plain; charset=utf-8",
+	"diy-host-linux-amd64":         "application/octet-stream",
+	"diy-host-linux-amd64.sha256":  "text/plain; charset=utf-8",
+	"diy-host-linux-arm64":         "application/octet-stream",
+	"diy-host-linux-arm64.sha256":  "text/plain; charset=utf-8",
+	"diy-host-linux-armv7":         "application/octet-stream",
+	"diy-host-linux-armv7.sha256":  "text/plain; charset=utf-8",
+	"diy-host-darwin-amd64":        "application/octet-stream",
+	"diy-host-darwin-amd64.sha256": "text/plain; charset=utf-8",
+	"diy-host-darwin-arm64":        "application/octet-stream",
+	"diy-host-darwin-arm64.sha256": "text/plain; charset=utf-8",
 }
 
 func (s *Server) handleHostAsset(w http.ResponseWriter, r *http.Request) {

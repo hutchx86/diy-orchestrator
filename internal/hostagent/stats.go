@@ -84,6 +84,10 @@ func (c *Collector) Collect() (Stats, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if runtime.GOOS == "darwin" {
+		return c.collectDarwin()
+	}
+
 	var errs []error
 	st := Stats{Arch: runtime.GOARCH}
 
