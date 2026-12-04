@@ -8,7 +8,7 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${DIY_ORCH_BIN:-$ROOT/build/diyorchestrator-live}"
 STATE="${DIY_ORCH_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/diy-orchestrator/live}"
-LISTEN="${DIY_ORCH_LISTEN:-127.0.0.1:8098}"
+LISTEN="${DIY_ORCH_LISTEN:-127.0.0.1:8097}"
 RELAY="${DIY_ORCH_RELAY:-0.0.0.0:8099}"
 PUBLIC_URL="${DIY_ORCH_PUBLIC_URL:-http://127.0.0.1:8099}"
 LOG="$STATE/supervisor.log"
