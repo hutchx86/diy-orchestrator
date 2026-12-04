@@ -60,7 +60,7 @@
         {{range .Cameras}}
         <div class="site-card">
           <div class="site-top">
-            <div><h3>{{.Name}}</h3><div class="sub">{{.ID}}</div></div>
+            <div><h3>{{.Name}}</h3><div class="sub">{{if .MAC}}{{.MAC}}{{else}}{{.ID}}{{end}}</div></div>
             <div class="actions"><span class="pill {{.HealthClass}}">{{.HealthLabel}}</span></div>
           </div>
           <div class="site-meta">

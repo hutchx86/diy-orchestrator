@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -10,6 +11,7 @@ import (
 type cameraView struct {
 	ID          string
 	Name        string
+	MAC         string
 	Health      string
 	HealthLabel string
 	HealthClass string
@@ -32,12 +34,19 @@ func cameraViews(project store.ProjectView) []cameraView {
 		v := cameraView{
 			ID:          entity.ID,
 			Name:        entity.Name,
+			MAC:         formatMAC(entity.ID),
 			Health:      entity.Health,
 			HealthLabel: healthLabel(entity.Health),
 			HealthClass: healthClass(entity.Health),
 		}
-		if v.Name == "" {
-			v.Name = entity.ID
+		// The reporter currently sends the MAC as both id and name. Do not print
+		// it twice: use a short label until the agent reports a real name.
+		if v.Name == "" || strings.EqualFold(v.Name, entity.ID) {
+			if v.MAC == "" {
+				v.Name = entity.ID
+			} else {
+				v.Name = "Camera " + entity.ID[len(entity.ID)-4:]
+			}
 		}
 		for _, m := range entity.Metrics {
 			switch m.Key {
@@ -60,6 +69,27 @@ func cameraViews(project store.ProjectView) []cameraView {
 		out = append(out, v)
 	}
 	return out
+}
+
+// formatMAC renders a 12-hex-digit device ID as AA:BB:CC:DD:EE:FF. Anything
+// else (a demo slug, an ONVIF UUID) is left to the caller's ID fallback.
+func formatMAC(id string) string {
+	if len(id) != 12 {
+		return ""
+	}
+	var b strings.Builder
+	for i := 0; i < 12; i += 2 {
+		if i > 0 {
+			b.WriteByte(':')
+		}
+		for _, r := range id[i : i+2] {
+			if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+				return ""
+			}
+			b.WriteRune(r)
+		}
+	}
+	return strings.ToUpper(b.String())
 }
 
 // camerasConnected counts cameras that are neither failed nor reported

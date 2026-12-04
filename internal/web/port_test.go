@@ -8,7 +8,29 @@ import (
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/info"
+	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
+
+func TestCameraViewsMACAndName(t *testing.T) {
+	report := &info.DeviceInfo{Entities: []info.Entity{
+		{ID: "020000000001", Kind: "camera", Name: "020000000001", Health: "ok"}, // leak-allow: documentation MAC
+		{ID: "020000000002", Kind: "camera", Name: "Driveway", Health: "ok"},     // leak-allow: documentation MAC
+		{ID: "front-door", Kind: "camera", Name: "front-door", Health: "ok"},
+	}}
+	cams := cameraViews(store.ProjectView{Report: report})
+	if len(cams) != 3 {
+		t.Fatalf("cameras = %d, want 3", len(cams))
+	}
+	if cams[0].Name != "Camera 0001" || cams[0].MAC != "02:00:00:00:00:01" { // leak-allow: documentation MAC
+		t.Errorf("mac-only camera = %+v", cams[0])
+	}
+	if cams[1].Name != "Driveway" || cams[1].MAC != "02:00:00:00:00:02" { // leak-allow: documentation MAC
+		t.Errorf("named camera = %+v", cams[1])
+	}
+	if cams[2].Name != "front-door" || cams[2].MAC != "" {
+		t.Errorf("non-mac camera = %+v", cams[2])
+	}
+}
 
 func TestPortProjectShowsCamerasAndInstanceAction(t *testing.T) {
 	now := time.Now().UTC()
