@@ -165,8 +165,6 @@ type deploymentPage struct {
 	AddInstance      bool
 	ManageTitle      string
 	Groups           []actionGroup
-	SelectedGroup    string
-	Selected         *actionGroup
 	Usage            []usageView
 	Keys             []keyRow
 	Commands         []commandView
@@ -499,25 +497,6 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		groups = append(groups, actionGroup{Name: name, Summary: groupSummary(name), Count: len(grouped[name]), Actions: grouped[name]})
 	}
 
-	selectedName := r.URL.Query().Get("group")
-	selectedIndex := -1
-	for i := range groups {
-		if groups[i].Name == selectedName {
-			selectedIndex = i
-			break
-		}
-	}
-	if selectedIndex < 0 && len(groups) > 0 {
-		selectedIndex = 0
-	}
-	var selected *actionGroup
-	if selectedIndex >= 0 {
-		selected = &groups[selectedIndex]
-		selectedName = groups[selectedIndex].Name
-	} else {
-		selectedName = ""
-	}
-
 	commands := make([]commandView, 0)
 	for _, c := range s.cfg.Control.List(project.ID, 50) {
 		commands = append(commands, commandView{
@@ -570,8 +549,6 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		AddInstance:      addInstance,
 		ManageTitle:      manageTitle,
 		Groups:           groups,
-		SelectedGroup:    selectedName,
-		Selected:         selected,
 		Usage:            s.buildUsage(project),
 		Keys:             keyRows(project, s.now(), s.cfg.Store.KeyRenewWindow()),
 		Commands:         commands,

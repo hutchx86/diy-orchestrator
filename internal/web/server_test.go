@@ -457,6 +457,30 @@ func TestDeploymentShowsGapAndOutage(t *testing.T) {
 	}
 }
 
+func TestDeploymentIntervalIsInline(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	d := infoFrom(reportBody("diy-key", now))
+	d.Capabilities = []string{"settings.set_interval"}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"Set report interval", `name="param_seconds"`, `action="/deployments/` + p.ID + `/commands"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("deployment page missing inline interval control %q", want)
+		}
+	}
+	if strings.Contains(body, "?group=") {
+		t.Error("deployment page still uses the group submenu")
+	}
+}
+
 func TestSecretResultOneTimeReveal(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)

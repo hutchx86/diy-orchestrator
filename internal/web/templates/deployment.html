@@ -116,36 +116,54 @@
       {{end}}
 
       {{if or .Groups (not .SiteFirst)}}
-      <div class="section-head"><h2>{{.ManageTitle}}</h2><span class="hint">Choose a category, then an action.</span></div>
+      <div class="section-head"><h2>{{.ManageTitle}}</h2><span class="hint">Actions run on the agent host when it next polls.</span></div>
       {{end}}
 
       {{if .Groups}}
-      <div class="split">
-        <div class="category-stack">
-          {{range .Groups}}
-          <a class="category-card {{if eq .Name $.SelectedGroup}}on{{end}}" href="/deployments/{{$.Project.ID}}?group={{.Name}}" data-nav>
-            <div class="category-top"><h3>{{.Name}}</h3><span class="count">{{.Count}}</span></div>
-            <p>{{.Summary}}</p>
-          </a>
-          {{end}}
-        </div>
-
-        {{with .Selected}}
-        <section class="submenu">
-          <div class="submenu-head"><h3>{{.Name}}</h3><span class="count">{{.Count}} actions</span></div>
+      <section class="panel management">
+        {{range .Groups}}
+        <div class="manage-group">
+          <div class="manage-head"><h3>{{.Name}}</h3><span>{{.Summary}}</span></div>
           {{range .Actions}}
-          <div class="action-row">
-            <span class="action-dot {{if .Destructive}}bad{{end}}"></span>
-            <div class="body">
+          <div class="manage-action">
+            <div class="manage-copy">
               <h4>{{.Label}}{{if .Destructive}} <span class="pill bad">destructive</span>{{end}}{{if .Blocked}} <span class="pill warn">blocked</span>{{end}}</h4>
               <p>{{.Description}}</p>
             </div>
-            <a class="btn small {{if .Destructive}}danger{{end}}" href="/deployments/{{$.Project.ID}}/actions/{{.Name}}" data-nav>{{.Verb}}</a>
+            <form method="post" action="/deployments/{{$.Project.ID}}/commands" class="manage-form">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="action" value="{{.Name}}">
+              {{range .Fields}}
+              <div class="manage-field">
+                <label>{{.Label}}{{if .Required}} <span class="req">required</span>{{end}}</label>
+                {{if eq .Type "select"}}
+                <select name="param_{{.Name}}">
+                  {{range .Options}}<option value="{{.Value}}" data-name="{{.Label}}">{{.Label}}</option>{{end}}
+                </select>
+                {{else if eq .Type "bool"}}
+                <label class="check"><input type="checkbox" name="param_{{.Name}}" value="true"> Enabled</label>
+                {{else if eq .Type "list"}}
+                <textarea name="param_{{.Name}}" rows="3" placeholder="one per line"></textarea>
+                {{else if eq .Type "secret"}}
+                <input type="password" name="param_{{.Name}}" autocomplete="new-password">
+                {{else if eq .Type "number"}}
+                <input type="number" step="any" name="param_{{.Name}}">
+                {{else}}
+                <input type="text" name="param_{{.Name}}"{{if .ConfirmSource}} data-confirm-source="param_{{.ConfirmSource}}"{{end}}>
+                {{end}}
+                {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
+              </div>
+              {{end}}
+              {{if .Destructive}}
+              <label class="check manage-confirm"><input type="checkbox" name="confirm" value="yes" required> Confirm this destructive action</label>
+              {{end}}
+              <button class="btn small {{if .Destructive}}danger{{else}}primary{{end}}" type="submit"{{if .Blocked}} disabled{{end}}>{{if .SubmitLabel}}{{.SubmitLabel}}{{else}}Run{{end}}</button>
+            </form>
           </div>
           {{end}}
-        </section>
+        </div>
         {{end}}
-      </div>
+      </section>
       {{else if not .SiteFirst}}
       <div class="empty">
         <h3>No control actions</h3>
