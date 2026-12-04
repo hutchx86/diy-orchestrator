@@ -9,12 +9,16 @@ package oidcauth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -35,6 +39,15 @@ type Config struct {
 }
 
 const stateCookieName = "diyo_oauth_state"
+
+type loginState struct {
+	State    string    `json:"state"`
+	Nonce    string    `json:"nonce"`
+	Verifier string    `json:"verifier"`
+	Expires  time.Time `json:"expires"`
+}
+
+var errInvalidLoginState = errors.New("oidcauth: invalid login state")
 
 // Authenticator is the relying party.
 type Authenticator struct {
@@ -71,35 +84,61 @@ func New(ctx context.Context, cfg Config) (*Authenticator, error) {
 	}, nil
 }
 
-// LoginHandler starts the authorization-code flow with a random state value.
+// LoginHandler starts the authorization-code flow with state, nonce and PKCE.
 func (a *Authenticator) LoginHandler(w http.ResponseWriter, r *http.Request) {
-	state, err := randomState()
+	state, err := randomToken()
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	nonce, err := randomToken()
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	verifier, err := randomToken()
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	value, err := a.signLoginState(loginState{
+		State: state, Nonce: nonce, Verifier: verifier,
+		Expires: time.Now().Add(10 * time.Minute),
+	})
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     stateCookieName,
-		Value:    state,
+		Value:    value,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   a.cfg.CookieSecure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int((10 * time.Minute).Seconds()),
 	})
-	http.Redirect(w, r, a.oauth2.AuthCodeURL(state), http.StatusFound)
+	http.Redirect(w, r, a.oauth2.AuthCodeURL(state,
+		oauth2.SetAuthURLParam("nonce", nonce),
+		oauth2.S256ChallengeOption(verifier),
+	), http.StatusFound)
 }
 
 // CallbackHandler validates the state, exchanges the code and mints a session.
 func (a *Authenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) {
 	stateCookie, err := r.Cookie(stateCookieName)
-	if err != nil || r.URL.Query().Get("state") != stateCookie.Value {
+	if err != nil {
+		http.Error(w, "invalid OAuth state", http.StatusBadRequest)
+		return
+	}
+	login, err := a.parseLoginState(stateCookie.Value)
+	if err != nil || r.URL.Query().Get("state") != login.State {
 		http.Error(w, "invalid OAuth state", http.StatusBadRequest)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: stateCookieName, Path: "/", MaxAge: -1})
 
-	token, err := a.oauth2.Exchange(r.Context(), r.URL.Query().Get("code"))
+	token, err := a.oauth2.Exchange(r.Context(), r.URL.Query().Get("code"), oauth2.VerifierOption(login.Verifier))
 	if err != nil {
 		log.Printf("oidcauth: token exchange failed: %v", err)
 		http.Error(w, "token exchange failed", http.StatusBadGateway)
@@ -115,6 +154,11 @@ func (a *Authenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		log.Printf("oidcauth: id_token verification failed: %v", err)
 		http.Error(w, "id_token verification failed", http.StatusUnauthorized)
+		return
+	}
+	if idToken.Nonce != login.Nonce {
+		log.Printf("oidcauth: id_token nonce mismatch")
+		http.Error(w, "id_token nonce mismatch", http.StatusUnauthorized)
 		return
 	}
 
@@ -205,10 +249,49 @@ func SessionFromContext(ctx context.Context) (websession.Session, bool) {
 	return s, ok
 }
 
-func randomState() (string, error) {
+func randomToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+func (a *Authenticator) signLoginState(s loginState) (string, error) {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, a.cfg.SessionKey)
+	mac.Write(data)
+	return base64.RawURLEncoding.EncodeToString(data) + "." +
+		base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+}
+
+func (a *Authenticator) parseLoginState(value string) (loginState, error) {
+	dataPart, sigPart, ok := strings.Cut(value, ".")
+	if !ok {
+		return loginState{}, errInvalidLoginState
+	}
+	data, err := base64.RawURLEncoding.DecodeString(dataPart)
+	if err != nil {
+		return loginState{}, errInvalidLoginState
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(sigPart)
+	if err != nil {
+		return loginState{}, errInvalidLoginState
+	}
+	mac := hmac.New(sha256.New, a.cfg.SessionKey)
+	mac.Write(data)
+	if !hmac.Equal(sig, mac.Sum(nil)) {
+		return loginState{}, errInvalidLoginState
+	}
+	var s loginState
+	if err := json.Unmarshal(data, &s); err != nil {
+		return loginState{}, errInvalidLoginState
+	}
+	if s.State == "" || s.Nonce == "" || s.Verifier == "" || time.Now().After(s.Expires) {
+		return loginState{}, errInvalidLoginState
+	}
+	return s, nil
 }
