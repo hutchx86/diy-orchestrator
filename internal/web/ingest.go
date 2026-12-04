@@ -195,6 +195,14 @@ func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": true})
 }
 
+func (s *Server) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
+	if err := s.cfg.Store.DeleteKey(r.PathValue("id"), r.PathValue("keyID")); err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
 type rotateKeyRequest struct {
 	TTLSeconds int `json:"ttl_seconds"`
 }

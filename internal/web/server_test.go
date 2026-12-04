@@ -323,6 +323,43 @@ func TestDeploymentKeysOnDetailPage(t *testing.T) {
 	}
 }
 
+func TestRevokedKeyCanBeDeleted(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	keyID := p.Keys[0].ID
+	csrf, cookie := csrfPair(t, srv.Handler())
+
+	active := httptest.NewRequest(http.MethodDelete,
+		"/api/v1/admin/projects/"+p.ID+"/keys/"+keyID, nil)
+	active.Header.Set("X-CSRF-Token", csrf)
+	active.AddCookie(cookie)
+	if rr := serve(srv.Handler(), active); rr.Code != http.StatusBadRequest {
+		t.Fatalf("deleting an active key = %d, want 400", rr.Code)
+	}
+
+	if err := st.RevokeKey(p.ID, keyID); err != nil {
+		t.Fatal(err)
+	}
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	if !strings.Contains(page.Body.String(), "/keys/"+keyID+"/delete") {
+		t.Fatal("revoked key has no delete control")
+	}
+
+	form := url.Values{"csrf": {csrf}}
+	req := httptest.NewRequest(http.MethodPost,
+		"/deployments/"+p.ID+"/keys/"+keyID+"/delete", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusSeeOther {
+		t.Fatalf("delete form = %d, want 303", rr.Code)
+	}
+	got, ok := st.Get(p.ID)
+	if !ok || len(got.Keys) != 0 {
+		t.Fatalf("keys after delete = %+v", got.Keys)
+	}
+}
+
 func TestSecretResultOneTimeReveal(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)

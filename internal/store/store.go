@@ -444,6 +444,42 @@ func (s *Store) RevokeKey(projectID, keyID string) error {
 	return nil
 }
 
+// DeleteKey removes a revoked key from the project's key list. Active keys
+// must be revoked first, so this cannot silently cut off an agent.
+func (s *Store) DeleteKey(projectID, keyID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	proj, ok := s.projects[projectID]
+	if !ok {
+		return ErrNotFound
+	}
+	idx := -1
+	for i := range proj.Keys {
+		if proj.Keys[i].ID == keyID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return ErrNotFound
+	}
+	if proj.Keys[idx].RevokedAt == nil {
+		return fmt.Errorf("%w: only revoked keys can be deleted", ErrInvalid)
+	}
+
+	original := proj.Keys
+	proj.Keys = append(append([]apikey.Key{}, original[:idx]...), original[idx+1:]...)
+	delete(s.keyIndex, keyID)
+	if err := s.saveLocked(); err != nil {
+		proj.Keys = original
+		s.keyIndex[keyID] = projectID
+		return err
+	}
+	s.audit.Log("key_deleted", map[string]any{"project_id": projectID, "key_id": keyID})
+	return nil
+}
+
 // RotateKey revokes keyID and issues a replacement with the same name and
 // scopes in one write.
 func (s *Store) RotateKey(projectID, keyID string, ttl time.Duration) (ProjectView, string, error) {

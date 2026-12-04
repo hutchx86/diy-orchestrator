@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,6 +123,34 @@ func TestRevoke(t *testing.T) {
 	}
 	if err := s.RevokeKey(project.ID, project.Keys[0].ID); err != nil {
 		t.Fatalf("second revoke should be idempotent: %v", err)
+	}
+}
+
+func TestDeleteKeyRequiresRevoked(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	project, token, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyID := project.Keys[0].ID
+	if err := s.DeleteKey(project.ID, keyID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("deleting an active key = %v, want ErrInvalid", err)
+	}
+	if _, _, err := s.Authenticate(token, time.Now(), apikey.ScopeReport); err != nil {
+		t.Fatalf("active key stopped working: %v", err)
+	}
+	if err := s.RevokeKey(project.ID, keyID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteKey(project.ID, keyID); err != nil {
+		t.Fatalf("DeleteKey: %v", err)
+	}
+	got, ok := s.Get(project.ID)
+	if !ok || len(got.Keys) != 0 {
+		t.Fatalf("keys after delete = %+v", got.Keys)
+	}
+	if err := s.DeleteKey(project.ID, keyID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second delete = %v, want ErrNotFound", err)
 	}
 }
 

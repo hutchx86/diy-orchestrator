@@ -63,6 +63,14 @@ func (s *Server) handleRevokeKeyForm(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/deployments/"+r.PathValue("id"), http.StatusSeeOther)
 }
 
+func (s *Server) handleDeleteKeyForm(w http.ResponseWriter, r *http.Request) {
+	if err := s.cfg.Store.DeleteKey(r.PathValue("id"), r.PathValue("keyID")); err != nil {
+		s.renderDeploymentError(w, r, formError(err))
+		return
+	}
+	http.Redirect(w, r, "/deployments/"+r.PathValue("id"), http.StatusSeeOther)
+}
+
 func (s *Server) handleDeleteDeployment(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok {

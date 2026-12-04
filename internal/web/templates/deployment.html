@@ -169,6 +169,11 @@
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <button class="btn danger small" type="submit">Revoke</button>
                 </form>
+                {{else if eq .Status "revoked"}}
+                <form method="post" action="/deployments/{{$.Project.ID}}/keys/{{.ID}}/delete">
+                  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                  <button class="btn danger small" type="submit">Delete</button>
+                </form>
                 {{end}}
               </td>
             </tr>
