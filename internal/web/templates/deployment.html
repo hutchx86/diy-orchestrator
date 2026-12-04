@@ -169,7 +169,7 @@
       {{end}}
 
       <div class="section-head"><h2>Access keys</h2><span class="hint">The agent reports with a report key and polls commands with a control key.</span></div>
-      <div class="panel">
+      <div class="panel" id="access-keys">
         {{if .Keys}}
         <table class="projects-table">
           <thead><tr><th>Name</th><th>Key ID</th><th>Scope</th><th>Status</th><th>Expires</th><th></th></tr></thead>
@@ -183,12 +183,12 @@
               <td>{{.Expires}}{{if .Renewal}}<div class="sub">{{.Renewal}}</div>{{end}}</td>
               <td>
                 {{if .Active}}
-                <form method="post" action="/deployments/{{$.Project.ID}}/keys/{{.ID}}/revoke">
+                <form class="key-action-form" method="post" action="/deployments/{{$.Project.ID}}/keys/{{.ID}}/revoke">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <button class="btn danger small" type="submit">Revoke</button>
                 </form>
                 {{else if eq .Status "revoked"}}
-                <form method="post" action="/deployments/{{$.Project.ID}}/keys/{{.ID}}/delete">
+                <form class="key-action-form" method="post" action="/deployments/{{$.Project.ID}}/keys/{{.ID}}/delete">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <button class="btn danger small" type="submit">Delete</button>
                 </form>

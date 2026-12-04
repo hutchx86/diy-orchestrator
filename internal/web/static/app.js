@@ -138,11 +138,43 @@
     });
   }
 
+  function initKeyActions() {
+    if (!window.fetch || !window.DOMParser) return;
+    document.querySelectorAll('form.key-action-form').forEach(function (form) {
+      if (form.dataset.bound) return;
+      form.dataset.bound = '1';
+      form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        var button = form.querySelector('button[type="submit"]');
+        if (button) button.disabled = true;
+        try {
+          var resp = await fetch(form.action, {
+            method: form.method || 'POST',
+            body: new FormData(form),
+            credentials: 'same-origin',
+            headers: { Accept: 'text/html' }
+          });
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          var doc = new DOMParser().parseFromString(await resp.text(), 'text/html');
+          var fresh = doc.querySelector('#access-keys');
+          var current = document.querySelector('#access-keys');
+          if (!fresh || !current) throw new Error('key panel missing');
+          current.replaceWith(fresh);
+          initKeyActions();
+        } catch (e) {
+          if (button) button.disabled = false;
+          form.submit();
+        }
+      });
+    });
+  }
+
   function initPage() {
     initTheme();
     initAccent();
     initConfirm();
     initCopy();
+    initKeyActions();
   }
 
   async function navigate(url, push) {

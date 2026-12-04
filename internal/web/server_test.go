@@ -471,7 +471,7 @@ func TestDeploymentIntervalIsInline(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{"Set report interval", `name="param_seconds"`, `action="/deployments/` + p.ID + `/commands"`} {
+	for _, want := range []string{"Set report interval", `name="param_seconds"`, `action="/deployments/` + p.ID + `/commands"`, `id="access-keys"`, `key-action-form`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("deployment page missing inline interval control %q", want)
 		}
