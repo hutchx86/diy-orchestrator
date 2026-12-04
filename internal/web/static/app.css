@@ -390,6 +390,13 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .site-meta b { color: var(--ink); }
 .site-foot { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 8px; font-size: 10.5px; color: var(--muted); }
 .site-foot .link { color: var(--accent); font-weight: 600; }
+.confirm-dialog { width: min(440px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 0; box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
+.confirm-dialog::backdrop { background: rgba(0, 0, 0, .68); backdrop-filter: blur(2px); }
+.confirm-dialog form { padding: 20px; }
+.confirm-dialog h2 { margin: 0 0 8px; font-size: 17px; }
+.confirm-dialog label { display: flex; flex-direction: column; gap: 6px; margin: 16px 0; font-size: 11px; color: var(--muted); font-weight: 600; }
+.confirm-dialog input { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; color: var(--ink); font: inherit; font-size: 13px; }
+.confirm-dialog .actions { margin-top: 18px; justify-content: flex-end; }
 .management { padding: 4px 18px 14px; }
 .manage-action { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 1fr); gap: 18px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line-2); }
 .manage-copy h4 { margin: 0; font-size: 12.5px; }

@@ -77,9 +77,9 @@ func (s *Server) handleDeleteDeployment(w http.ResponseWriter, r *http.Request) 
 		http.NotFound(w, r)
 		return
 	}
-	if r.PostFormValue("confirm") != "1" {
+	if r.PostFormValue("confirm") != "1" || r.PostFormValue("confirm_text") != "Delete" {
 		s.render(w, "deployment", s.deploymentPageData(w, r, project, "",
-			"Tick the confirmation box before deleting this deployment."))
+			"Type Delete before deleting this deployment."))
 		return
 	}
 	if err := s.cfg.Store.DeleteProject(project.ID); err != nil {

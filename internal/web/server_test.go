@@ -596,10 +596,11 @@ func TestDeleteUnfinishedDeployment(t *testing.T) {
 	}
 
 	csrf, cookie := csrfPair(t, h)
-	post := func(confirm string) *httptest.ResponseRecorder {
+	post := func(text string) *httptest.ResponseRecorder {
 		form := url.Values{"csrf": {csrf}}
-		if confirm != "" {
-			form.Set("confirm", confirm)
+		if text != "" {
+			form.Set("confirm", "1")
+			form.Set("confirm_text", text)
 		}
 		req := httptest.NewRequest(http.MethodPost, "/deployments/"+p.ID+"/delete", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -613,8 +614,11 @@ func TestDeleteUnfinishedDeployment(t *testing.T) {
 	if _, ok := st.Get(p.ID); !ok {
 		t.Fatal("unconfirmed delete removed the project")
 	}
+	if rr := post("delete"); rr.Code != http.StatusOK {
+		t.Fatalf("wrong confirmation status = %d", rr.Code)
+	}
 
-	rr := post("1")
+	rr := post("Delete")
 	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/deployments" {
 		t.Fatalf("delete status = %d, location = %q", rr.Code, rr.Header().Get("Location"))
 	}

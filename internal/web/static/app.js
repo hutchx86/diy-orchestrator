@@ -169,12 +169,44 @@
     });
   }
 
+  function initDeleteDialog() {
+    var dialog = document.getElementById('delete-deployment-dialog');
+    var open = document.querySelector('[data-open-delete]');
+    if (!dialog || !open) return;
+    var input = document.getElementById('delete-confirm');
+    var submit = document.getElementById('delete-deployment-submit');
+    var close = dialog.querySelector('[data-close-delete]');
+    var reset = function () {
+      if (input) input.value = '';
+      if (submit) submit.disabled = true;
+    };
+    if (!open.dataset.bound) {
+      open.dataset.bound = '1';
+      open.addEventListener('click', function () {
+        reset();
+        if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '');
+        if (input) input.focus();
+      });
+    }
+    if (close && !close.dataset.bound) {
+      close.dataset.bound = '1';
+      close.addEventListener('click', function () { dialog.close(); });
+    }
+    if (input && !input.dataset.bound) {
+      input.dataset.bound = '1';
+      input.addEventListener('input', function () {
+        if (submit) submit.disabled = input.value.trim() !== 'Delete';
+      });
+    }
+  }
+
   function initPage() {
     initTheme();
     initAccent();
     initConfirm();
     initCopy();
     initKeyActions();
+    initDeleteDialog();
   }
 
   async function navigate(url, push) {

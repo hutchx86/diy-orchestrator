@@ -274,12 +274,32 @@
       <div class="section-head"><h2>Danger zone</h2></div>
       <section class="panel">
         <p class="hint">Deleting the deployment revokes its keys and removes its report and command history. This works even when the agent never reported or finished setup.</p>
-        <form method="post" action="/deployments/{{.Project.ID}}/delete" class="inline-form">
-          <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <label class="check"><input type="checkbox" name="confirm" value="1" required> I understand the keys stop working.</label>
-          <button class="btn danger" type="submit">Delete deployment</button>
-        </form>
+        <button class="btn danger" type="button" data-open-delete>Delete deployment</button>
+        <noscript>
+          <form method="post" action="/deployments/{{.Project.ID}}/delete" class="inline-form">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <input type="hidden" name="confirm" value="1">
+            <input name="confirm_text" placeholder="Type Delete" required>
+            <button class="btn danger" type="submit">Delete deployment</button>
+          </form>
+        </noscript>
       </section>
+
+      <dialog class="confirm-dialog" id="delete-deployment-dialog">
+        <form method="post" action="/deployments/{{.Project.ID}}/delete">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="confirm" value="1">
+          <h2>Delete {{.Project.Name}}?</h2>
+          <p class="hint">This revokes every key and removes the report and command history. It cannot be undone.</p>
+          <label>Type <code>Delete</code> to confirm
+            <input id="delete-confirm" name="confirm_text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+          </label>
+          <div class="actions">
+            <button class="btn ghost" type="button" data-close-delete>Cancel</button>
+            <button class="btn danger" type="submit" id="delete-deployment-submit" disabled>Delete deployment</button>
+          </div>
+        </form>
+      </dialog>
     </div>
   </main>
 </div>
