@@ -118,6 +118,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/report", s.handleReport)
 	mux.HandleFunc("POST /api/v1/enroll", s.handleEnroll)
 	mux.HandleFunc("GET /install/diy-port.sh", s.handleQuickInstall)
+	mux.HandleFunc("GET /install/diy-host.sh", s.handleHostInstall)
 	mux.HandleFunc("GET /api/v1/commands", s.handleCommandNext)
 	mux.HandleFunc("POST /api/v1/commands/{id}/result", s.handleCommandResult)
 

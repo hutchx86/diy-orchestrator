@@ -9,6 +9,15 @@ import (
 	"time"
 )
 
+func TestHostInstallCommand(t *testing.T) {
+	cmd := hostInstallCommand("https://orchestrator.example", "diyo_enroll_test")
+	for _, want := range []string{"/install/diy-host.sh", "--orchestrator", "--token", "sudo sh"} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("host install command missing %q: %s", want, cmd)
+		}
+	}
+}
+
 func TestHostsPageAndCreate(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)

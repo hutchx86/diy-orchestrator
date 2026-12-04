@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
@@ -184,14 +185,35 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 			"The host was created, but its control key could not be issued."))
 		return
 	}
-	s.cfg.Store.Audit("host_created", map[string]any{"project_id": project.ID, "name": project.Name})
-	s.finishKey(w, r, oneTimeItem{
-		Action:      "Host created",
-		ProjectName: project.Name,
-		Kind:        "diy-host",
-		Endpoint:    s.reportEndpoint(r),
-		APIKey:      reportKey,
-		ControlKey:  controlKey,
-		Mode:        "host",
+	token, err := s.cfg.Enroll.Issue(enroll.Record{
+		ProjectID:      project.ID,
+		ProjectName:    project.Name,
+		Kind:           "diy-host",
+		ReportKey:      reportKey,
+		ControlKey:     controlKey,
+		ReportInterval: defaultReportInterval,
 	})
+	if err != nil {
+		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(),
+			"The host was created, but its enrollment token could not be issued."))
+		return
+	}
+	s.cfg.Store.Audit("host_created", map[string]any{"project_id": project.ID, "name": project.Name})
+	s.cfg.Store.Audit("enroll_issued", map[string]any{"project_id": project.ID, "remote": remoteHost(r)})
+	base := s.baseURL(r)
+	s.finishKey(w, r, oneTimeItem{
+		Action:       "Host install ready",
+		ProjectName:  project.Name,
+		Kind:         "diy-host",
+		Endpoint:     s.reportEndpoint(r),
+		Mode:         "host",
+		Command:      hostInstallCommand(base, token),
+		TokenExpires: s.cfg.Enroll.ExpiresAt(s.now()),
+	})
+}
+
+func hostInstallCommand(base, token string) string {
+	return "curl -fsSL " + shellQuote(base+"/install/diy-host.sh") +
+		" | sudo sh -s -- --orchestrator " + shellQuote(base) +
+		" --token " + shellQuote(token)
 }

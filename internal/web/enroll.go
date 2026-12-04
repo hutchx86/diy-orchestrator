@@ -14,6 +14,9 @@ import (
 //go:embed install/diy-port.sh
 var diyPortInstall []byte
 
+//go:embed install/diy-host.sh
+var diyHostInstall []byte
+
 const defaultReportInterval = 30
 
 var (
@@ -80,6 +83,13 @@ func (s *Server) handleQuickInstall(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", `inline; filename="diy-port-quick-install.sh"`)
 	_, _ = w.Write(diyPortInstall)
+}
+
+func (s *Server) handleHostInstall(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", `inline; filename="diy-host-install.sh"`)
+	_, _ = w.Write(diyHostInstall)
 }
 
 // quickInstallCommand builds the one line an operator runs on the target host.
