@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
@@ -17,6 +18,9 @@ type cameraView struct {
 	HealthClass string
 	FPS         string
 	Inference   string
+	Detections  string
+	Plates      string
+	Faces       string
 	Stream      string
 	IP          string
 	Offline     string
@@ -48,13 +52,28 @@ func cameraViews(project store.ProjectView) []cameraView {
 				v.Name = "Camera " + entity.ID[len(entity.ID)-4:]
 			}
 		}
+		detections := 0
+		hasDetections := false
 		for _, m := range entity.Metrics {
 			switch m.Key {
 			case "fps":
 				v.FPS = formatMetric(m)
 			case "inference_ms":
 				v.Inference = formatMetric(m) + " ms"
+			case "detections.person", "detections.vehicle", "detections.animal",
+				"detections.face", "detections.license_plate":
+				if n, ok := info.Number(m.Value); ok {
+					detections += int(n)
+					hasDetections = true
+				}
+			case "plates.read":
+				v.Plates = formatMetric(m)
+			case "faces.matched":
+				v.Faces = formatMetric(m)
 			}
+		}
+		if hasDetections {
+			v.Detections = fmt.Sprintf("%d", detections)
 		}
 		for _, st := range entity.States {
 			switch st.Key {

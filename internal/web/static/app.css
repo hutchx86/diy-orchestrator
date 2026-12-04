@@ -390,6 +390,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fo
 .site-meta b { color: var(--ink); }
 .site-foot { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 8px; font-size: 10.5px; color: var(--muted); }
 .site-foot .link { color: var(--accent); font-weight: 600; }
+.inference-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.inference-metric { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 9px; padding: 10px 12px; }
+.inference-metric span { display: block; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+.inference-metric b { display: block; font-size: 20px; margin-top: 3px; letter-spacing: -.02em; }
 .activity-filters { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
 .activity-list { padding: 0 18px; }
 .activity-row { display: grid; grid-template-columns: 138px 82px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--line); }

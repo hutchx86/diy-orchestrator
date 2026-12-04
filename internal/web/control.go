@@ -166,6 +166,7 @@ type deploymentPage struct {
 	ManageTitle      string
 	Groups           []actionGroup
 	Usage            []usageView
+	Inference        *inferenceView
 	Keys             []keyRow
 	Commands         []commandView
 	Outage           *outageView
@@ -562,6 +563,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		ManageTitle:      manageTitle,
 		Groups:           groups,
 		Usage:            s.buildUsage(project),
+		Inference:        s.buildInference(project),
 		Keys:             keyRows(project, s.now(), s.cfg.Store.KeyRenewWindow()),
 		Commands:         commands,
 		Outage:           s.activeOutageView(project, s.now()),

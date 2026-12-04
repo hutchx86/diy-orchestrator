@@ -55,6 +55,17 @@
         {{if eq .ControlKeys 0}}<div class="alert warn">No active control key. Issue one under Access keys below.</div>{{end}}
       </section>
 
+      {{with .Inference}}
+      <div class="section-head"><h2>{{.Title}}</h2><span class="hint">{{.Sub}}</span></div>
+      <section class="panel">
+        <div class="inference-grid">
+          {{range .Metrics}}
+          <div class="inference-metric"><span>{{.Label}}</span><b>{{.Value}}</b></div>
+          {{end}}
+        </div>
+      </section>
+      {{end}}
+
       {{if .CameraFirst}}
       <div class="section-head">
         <h2>Cameras</h2><span class="hint">{{.CamerasConnected}} of {{len .Cameras}} connected</span>
@@ -71,6 +82,9 @@
           <div class="site-meta">
             <span>FPS <b>{{if .FPS}}{{.FPS}}{{else}}—{{end}}</b></span>
             <span>Inference <b>{{if .Inference}}{{.Inference}}{{else}}—{{end}}</b></span>
+            {{if .Detections}}<span>Detections <b>{{.Detections}}</b></span>{{end}}
+            {{if .Plates}}<span>Plates read <b>{{.Plates}}</b></span>{{end}}
+            {{if .Faces}}<span>Faces matched <b>{{.Faces}}</b></span>{{end}}
             <span>Stream <b>{{if .Stream}}{{.Stream}}{{else}}—{{end}}</b></span>
             <span>IP <b>{{if .IP}}{{.IP}}{{else}}—{{end}}</b></span>
           </div>
