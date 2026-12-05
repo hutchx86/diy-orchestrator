@@ -62,6 +62,47 @@ func TestRegistryFallsBackToCoreCatalog(t *testing.T) {
 	}
 }
 
+func TestDisableHidesIntegration(t *testing.T) {
+	reg, err := New(fake{
+		meta: Metadata{Kind: "a", Path: "a", Name: "A", Class: "k-a"},
+		install: Install{
+			ScriptName: "a.sh",
+			Script:     []byte("#!/bin/sh\n"),
+			Host:       HostInstall{Installer: "/install/a.sh"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetEnabled("a", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reg.Get("a"); ok {
+		t.Fatal("disabled integration is still returned by Get")
+	}
+	if len(reg.Types()) != 0 {
+		t.Fatal("disabled integration is still in the catalog")
+	}
+	if _, ok := reg.Install("a"); ok {
+		t.Fatal("disabled integration still has an installer")
+	}
+	if len(reg.Installs()) != 0 || len(reg.HostDeployKinds()) != 0 || len(reg.KindOrder()) != 0 {
+		t.Fatal("disabled integration is still offered to the host or group order")
+	}
+	if got := reg.Class("a"); got != "k-other" {
+		t.Fatalf("class = %q, want k-other", got)
+	}
+	if err := reg.SetEnabled("missing", false); err == nil {
+		t.Fatal("unknown kind was accepted")
+	}
+	if err := reg.SetEnabled("a", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reg.Get("a"); !ok {
+		t.Fatal("reenabled integration is missing")
+	}
+}
+
 func TestKindOrderAndClassFallback(t *testing.T) {
 	reg, err := New(
 		fake{meta: Metadata{Kind: "low", Path: "low", Name: "Low", Class: "k-low", GroupOrder: 20}},

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
@@ -102,19 +103,23 @@ type EntityMetaProvider interface {
 	EntityMeta(store.ProjectView) (label string, count int)
 }
 
-// Registry resolves a kind to its integration.
+// Registry resolves a kind to its integration. Disabling a kind hides it from
+// the catalog and every provider lookup without changing the validated set.
 type Registry struct {
-	items  []Integration
-	byKind map[string]Integration
-	byPath map[string]Integration
+	mu      sync.RWMutex
+	items   []Integration
+	byKind  map[string]Integration
+	byPath  map[string]Integration
+	enabled map[string]bool
 }
 
 // New validates the integration set. A bad catalog is a startup error, not a
 // runtime surprise.
 func New(items ...Integration) (*Registry, error) {
 	r := &Registry{
-		byKind: make(map[string]Integration, len(items)),
-		byPath: make(map[string]Integration, len(items)),
+		byKind:  make(map[string]Integration, len(items)),
+		byPath:  make(map[string]Integration, len(items)),
+		enabled: make(map[string]bool, len(items)),
 	}
 	installers := make(map[string]string)
 	for _, item := range items {
@@ -150,6 +155,7 @@ func New(items ...Integration) (*Registry, error) {
 		r.items = append(r.items, item)
 		r.byKind[meta.Kind] = item
 		r.byPath[meta.Path] = item
+		r.enabled[meta.Kind] = true
 	}
 	sort.SliceStable(r.items, func(i, j int) bool {
 		a, b := r.items[i].Metadata(), r.items[j].Metadata()
@@ -161,16 +167,49 @@ func New(items ...Integration) (*Registry, error) {
 	return r, nil
 }
 
-// Get returns the integration for a kind.
-func (r *Registry) Get(kind string) (Integration, bool) {
-	item, ok := r.byKind[kind]
-	return item, ok
+// SetEnabled hides or restores an integration without rebuilding the registry.
+func (r *Registry) SetEnabled(kind string, enabled bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.byKind[kind]; !ok {
+		return fmt.Errorf("unknown integration %q", kind)
+	}
+	r.enabled[kind] = enabled
+	return nil
 }
 
-// Types returns the deployment catalog in display order.
+// Enabled reports whether a kind is currently visible.
+func (r *Registry) Enabled(kind string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.enabled[kind]
+}
+
+func (r *Registry) enabledLocked(kind string) bool {
+	_, known := r.byKind[kind]
+	return known && r.enabled[kind]
+}
+
+// Get returns the integration for a kind.
+func (r *Registry) Get(kind string) (Integration, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	item, ok := r.byKind[kind]
+	if !ok || !r.enabled[kind] {
+		return nil, false
+	}
+	return item, true
+}
+
+// Types returns the enabled deployment catalog in display order.
 func (r *Registry) Types() []Metadata {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]Metadata, 0, len(r.items))
 	for _, item := range r.items {
+		if !r.enabled[item.Metadata().Kind] {
+			continue
+		}
 		out = append(out, item.Metadata())
 	}
 	return out
@@ -178,8 +217,10 @@ func (r *Registry) Types() []Metadata {
 
 // ByPath returns the deployment type for a setup path.
 func (r *Registry) ByPath(path string) (Metadata, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	item, ok := r.byPath[path]
-	if !ok {
+	if !ok || !r.enabled[item.Metadata().Kind] {
 		return Metadata{}, false
 	}
 	return item.Metadata(), true
@@ -188,9 +229,14 @@ func (r *Registry) ByPath(path string) (Metadata, bool) {
 // Actions returns a copy of the kind's action catalog, falling back to the
 // core catalog for integrations the registry does not own, such as diy-host.
 func (r *Registry) Actions(kind string) []control.Action {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	item, ok := r.byKind[kind]
 	if !ok {
 		return control.Actions(kind)
+	}
+	if !r.enabled[kind] {
+		return nil
 	}
 	actions := item.Actions()
 	return append([]control.Action(nil), actions...)
@@ -198,10 +244,16 @@ func (r *Registry) Actions(kind string) []control.Action {
 
 // FindAction returns one action from a kind's catalog.
 func (r *Registry) FindAction(kind, name string) (control.Action, bool) {
-	if _, ok := r.byKind[kind]; !ok {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	item, ok := r.byKind[kind]
+	if !ok {
 		return control.Find(kind, name)
 	}
-	for _, action := range r.Actions(kind) {
+	if !r.enabled[kind] {
+		return control.Action{}, false
+	}
+	for _, action := range item.Actions() {
 		if action.Name == name {
 			return action, true
 		}
@@ -211,18 +263,25 @@ func (r *Registry) FindAction(kind, name string) (control.Action, bool) {
 
 // Install returns the install surface for a kind.
 func (r *Registry) Install(kind string) (Install, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	item, ok := r.byKind[kind]
-	if !ok {
+	if !ok || !r.enabled[kind] {
 		return Install{}, false
 	}
 	return item.Install(), true
 }
 
-// Installs returns every non-empty installer so the web layer can register the
-// /install routes.
+// Installs returns every enabled non-empty installer so the web layer can
+// register the /install routes.
 func (r *Registry) Installs() []Install {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]Install, 0, len(r.items))
 	for _, item := range r.items {
+		if !r.enabled[item.Metadata().Kind] {
+			continue
+		}
 		if install := item.Install(); install.ScriptName != "" {
 			out = append(out, install)
 		}
@@ -230,10 +289,15 @@ func (r *Registry) Installs() []Install {
 	return out
 }
 
-// HostDeployKinds returns the integrations the host agent can install.
+// HostDeployKinds returns the enabled integrations the host agent can install.
 func (r *Registry) HostDeployKinds() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]string, 0, len(r.items))
 	for _, item := range r.items {
+		if !r.enabled[item.Metadata().Kind] {
+			continue
+		}
 		if item.Install().Host.Installer != "" {
 			out = append(out, item.Metadata().Kind)
 		}
@@ -241,9 +305,16 @@ func (r *Registry) HostDeployKinds() []string {
 	return out
 }
 
-// KindOrder returns kinds in deployment-group order.
+// KindOrder returns enabled kinds in deployment-group order.
 func (r *Registry) KindOrder() []string {
-	items := append([]Integration(nil), r.items...)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	items := make([]Integration, 0, len(r.items))
+	for _, item := range r.items {
+		if r.enabled[item.Metadata().Kind] {
+			items = append(items, item)
+		}
+	}
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i].Metadata(), items[j].Metadata()
 		if a.GroupOrder != b.GroupOrder {
@@ -260,32 +331,42 @@ func (r *Registry) KindOrder() []string {
 
 // Class returns the CSS class for a kind.
 func (r *Registry) Class(kind string) string {
-	if item, ok := r.byKind[kind]; ok {
-		return item.Metadata().Class
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.enabledLocked(kind) {
+		return r.byKind[kind].Metadata().Class
 	}
 	return "k-other"
 }
 
 // PrimaryMetric returns the metric shown in the fleet sparkline.
 func (r *Registry) PrimaryMetric(kind string) string {
-	if item, ok := r.byKind[kind]; ok {
-		return item.PrimaryMetric()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.enabledLocked(kind) {
+		return r.byKind[kind].PrimaryMetric()
 	}
 	return ""
 }
 
 // GroupSummary returns the one-line summary above an action group.
 func (r *Registry) GroupSummary(kind, group string) string {
-	if item, ok := r.byKind[kind]; ok {
-		return item.GroupSummary(group)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.enabledLocked(kind) {
+		return r.byKind[kind].GroupSummary(group)
 	}
 	return DefaultGroupSummary(group)
 }
 
 // GuideURL returns the setup guide for a kind.
 func (r *Registry) GuideURL(kind string) string {
-	if item, ok := r.byKind[kind]; ok && item.Metadata().GuideURL != "" {
-		return item.Metadata().GuideURL
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.enabledLocked(kind) {
+		if guide := r.byKind[kind].Metadata().GuideURL; guide != "" {
+			return guide
+		}
 	}
 	if strings.HasPrefix(kind, "diy-") {
 		return "https://github.com/hutchx86/" + kind
@@ -295,41 +376,45 @@ func (r *Registry) GuideURL(kind string) string {
 
 // Sites returns the site provider for a kind.
 func (r *Registry) Sites(kind string) (SiteProvider, bool) {
-	item, ok := r.byKind[kind]
-	if !ok {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if !r.enabledLocked(kind) {
 		return nil, false
 	}
-	provider, ok := item.(SiteProvider)
+	provider, ok := r.byKind[kind].(SiteProvider)
 	return provider, ok
 }
 
 // Cameras returns the camera provider for a kind.
 func (r *Registry) Cameras(kind string) (CameraProvider, bool) {
-	item, ok := r.byKind[kind]
-	if !ok {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if !r.enabledLocked(kind) {
 		return nil, false
 	}
-	provider, ok := item.(CameraProvider)
+	provider, ok := r.byKind[kind].(CameraProvider)
 	return provider, ok
 }
 
 // InferenceFor returns the inference provider for a kind.
 func (r *Registry) InferenceFor(kind string) (InferenceProvider, bool) {
-	item, ok := r.byKind[kind]
-	if !ok {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if !r.enabledLocked(kind) {
 		return nil, false
 	}
-	provider, ok := item.(InferenceProvider)
+	provider, ok := r.byKind[kind].(InferenceProvider)
 	return provider, ok
 }
 
 // EntityMetaFor returns the entity label provider for a kind.
 func (r *Registry) EntityMetaFor(kind string) (EntityMetaProvider, bool) {
-	item, ok := r.byKind[kind]
-	if !ok {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if !r.enabledLocked(kind) {
 		return nil, false
 	}
-	provider, ok := item.(EntityMetaProvider)
+	provider, ok := r.byKind[kind].(EntityMetaProvider)
 	return provider, ok
 }
 
