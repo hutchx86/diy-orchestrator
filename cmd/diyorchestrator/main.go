@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations"
+	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
@@ -41,32 +43,33 @@ func main() {
 
 func run() error {
 	var (
-		stateDirFlag    = flag.String("state-dir", "", "state directory (default: $XDG_STATE_HOME/diy-orchestrator)")
-		hostBinDir      = flag.String("host-bin-dir", "", "directory of diy-host release assets (or DIY_HOST_BIN_DIR)")
-		listen          = flag.String("listen", "127.0.0.1:8095", "HTTP listen address")
-		publicURL       = flag.String("public-url", "", "external base URL used in issued endpoints")
-		staleAfter      = flag.Duration("stale-after", 5*time.Minute, "age after which a report is stale")
-		reportRate      = flag.Int("report-rate", 60, "reports per minute per key")
-		keyTTL          = flag.Duration("key-ttl", 90*24*time.Hour, "default API key lifetime")
-		keyRenewWindow  = flag.Duration("key-renew-window", 30*24*time.Hour, "renew a key's expiry when it is within this window before expiry")
-		sampleRetention = flag.Duration("sample-retention", 7*24*time.Hour, "how long raw metric samples stay in SQLite")
-		auditMaxBytes   = flag.Int64("audit-max-bytes", 16<<20, "rotate audit.jsonl at this size (one previous file is kept)")
-		tlsCert         = flag.String("tls-cert", "", "TLS certificate path")
-		tlsKey          = flag.String("tls-key", "", "TLS key path")
-		behindTLSProxy  = flag.Bool("behind-tls-proxy", false, "TLS is terminated by a trusted reverse proxy")
-		trustedProxies  = flag.String("trusted-proxy", "", "comma-separated CIDRs allowed to supply X-Forwarded-For / X-Real-IP")
-		allowPlaintext  = flag.Bool("allow-plaintext", false, "allow plaintext HTTP on a non-loopback listen address or -public-url (trusted lab networks only)")
-		devNoAuth       = flag.Bool("dev-insecure-no-auth", false, "deprecated and ignored: the local administrator login is always required")
-		resetLocal      = flag.Bool("reset-local-password", false, "clear the local admin password and show first-run setup")
-		mockMode        = flag.Bool("mock", false, "seed synthetic projects in a temporary state directory")
-		oidcIssuer      = flag.String("oidc-issuer", "", "Authentik issuer URL")
-		oidcClientID    = flag.String("oidc-client-id", "", "Authentik client ID")
-		oidcSecret      = flag.String("oidc-client-secret", "", "Authentik client secret (or DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET)")
-		oidcRedirect    = flag.String("oidc-redirect-url", "", "OIDC callback URL")
-		oidcEmails      = flag.String("oidc-allowed-emails", "", "comma-separated OIDC email allowlist")
-		oidcDomains     = flag.String("oidc-allowed-domains", "", "comma-separated OIDC email domain allowlist")
-		oidcUnverified  = flag.Bool("oidc-allow-unverified-email", false, "accept allowlisted emails the provider does not mark email_verified (or DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL=1)")
-		alertWebhook    = flag.String("alert-webhook", "", "URL for alert lifecycle webhook events")
+		stateDirFlag        = flag.String("state-dir", "", "state directory (default: $XDG_STATE_HOME/diy-orchestrator)")
+		hostBinDir          = flag.String("host-bin-dir", "", "directory of diy-host release assets (or DIY_HOST_BIN_DIR)")
+		listen              = flag.String("listen", "127.0.0.1:8095", "HTTP listen address")
+		publicURL           = flag.String("public-url", "", "external base URL used in issued endpoints")
+		staleAfter          = flag.Duration("stale-after", 5*time.Minute, "age after which a report is stale")
+		reportRate          = flag.Int("report-rate", 60, "reports per minute per key")
+		keyTTL              = flag.Duration("key-ttl", 90*24*time.Hour, "default API key lifetime")
+		keyRenewWindow      = flag.Duration("key-renew-window", 30*24*time.Hour, "renew a key's expiry when it is within this window before expiry")
+		sampleRetention     = flag.Duration("sample-retention", 7*24*time.Hour, "how long raw metric samples stay in SQLite")
+		auditMaxBytes       = flag.Int64("audit-max-bytes", 16<<20, "rotate audit.jsonl at this size (one previous file is kept)")
+		tlsCert             = flag.String("tls-cert", "", "TLS certificate path")
+		tlsKey              = flag.String("tls-key", "", "TLS key path")
+		behindTLSProxy      = flag.Bool("behind-tls-proxy", false, "TLS is terminated by a trusted reverse proxy")
+		trustedProxies      = flag.String("trusted-proxy", "", "comma-separated CIDRs allowed to supply X-Forwarded-For / X-Real-IP")
+		allowPlaintext      = flag.Bool("allow-plaintext", false, "allow plaintext HTTP on a non-loopback listen address or -public-url (trusted lab networks only)")
+		devNoAuth           = flag.Bool("dev-insecure-no-auth", false, "deprecated and ignored: the local administrator login is always required")
+		resetLocal          = flag.Bool("reset-local-password", false, "clear the local admin password and show first-run setup")
+		mockMode            = flag.Bool("mock", false, "seed synthetic projects in a temporary state directory")
+		oidcIssuer          = flag.String("oidc-issuer", "", "Authentik issuer URL")
+		oidcClientID        = flag.String("oidc-client-id", "", "Authentik client ID")
+		oidcSecret          = flag.String("oidc-client-secret", "", "Authentik client secret (or DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET)")
+		oidcRedirect        = flag.String("oidc-redirect-url", "", "OIDC callback URL")
+		oidcEmails          = flag.String("oidc-allowed-emails", "", "comma-separated OIDC email allowlist")
+		oidcDomains         = flag.String("oidc-allowed-domains", "", "comma-separated OIDC email domain allowlist")
+		oidcUnverified      = flag.Bool("oidc-allow-unverified-email", false, "accept allowlisted emails the provider does not mark email_verified (or DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL=1)")
+		alertWebhook        = flag.String("alert-webhook", "", "URL for alert lifecycle webhook events")
+		disableIntegrations = flag.String("disable-integrations", "", `comma-separated integration kinds to hide, or "all"`)
 	)
 	flag.Parse()
 
@@ -102,6 +105,9 @@ func run() error {
 	}
 	if *alertWebhook == "" {
 		*alertWebhook = os.Getenv("DIY_ORCHESTRATOR_ALERT_WEBHOOK")
+	}
+	if *disableIntegrations == "" {
+		*disableIntegrations = os.Getenv("DIY_ORCH_DISABLE_INTEGRATIONS")
 	}
 	if !*resetLocal && envBool("DIY_ORCHESTRATOR_RESET_LOCAL_PASSWORD") {
 		*resetLocal = true
@@ -222,11 +228,24 @@ func run() error {
 		}
 	}
 
+	integrationRegistry, err := builtin.New()
+	if err != nil {
+		return fmt.Errorf("integrations: %w", err)
+	}
+	disabled, err := applyDisabledIntegrations(integrationRegistry, *disableIntegrations)
+	if err != nil {
+		return err
+	}
+	if len(disabled) > 0 {
+		log.Printf("diy-orchestrator: disabled integrations: %s", strings.Join(disabled, ", "))
+	}
+
 	srv, err := web.New(web.Config{
 		Store:            st,
 		AuditPath:        filepath.Join(stateDir, "audit.jsonl"),
 		HostBinDir:       *hostBinDir,
 		Control:          control.New(st.Audit),
+		Integrations:     integrationRegistry,
 		PublicURL:        *publicURL,
 		StaleAfter:       *staleAfter,
 		ReportsPerMinute: *reportRate,
@@ -355,6 +374,25 @@ func splitList(value string) []string {
 		}
 	}
 	return out
+}
+
+// applyDisabledIntegrations hides the named kinds, or every kind when the spec
+// is "all". It returns the kinds it disabled so startup can log them.
+func applyDisabledIntegrations(registry *integrations.Registry, spec string) ([]string, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil, nil
+	}
+	kinds := splitList(spec)
+	if strings.EqualFold(spec, "all") {
+		kinds = registry.Kinds()
+	}
+	for _, kind := range kinds {
+		if err := registry.SetEnabled(kind, false); err != nil {
+			return nil, err
+		}
+	}
+	return kinds, nil
 }
 
 // loadPepper refuses to generate a replacement pepper when the state already

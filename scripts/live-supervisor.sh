@@ -58,7 +58,11 @@ while true; do
   if [ -n "${DIY_ORCH_HOST_BIN_DIR:-}" ]; then
     host_args=(-host-bin-dir "$DIY_ORCH_HOST_BIN_DIR")
   fi
-  "$BIN" "${plain_args[@]}" "${host_args[@]}" -listen "$LISTEN" -state-dir "$STATE" \
+  disable_args=()
+  if [ -n "${DIY_ORCH_DISABLE_INTEGRATIONS:-}" ]; then
+    disable_args=(-disable-integrations "$DIY_ORCH_DISABLE_INTEGRATIONS")
+  fi
+  "$BIN" "${plain_args[@]}" "${host_args[@]}" "${disable_args[@]}" -listen "$LISTEN" -state-dir "$STATE" \
     -public-url "$PUBLIC_URL" >>"$LOG" 2>&1 &
   app=$!
 

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 )
 
 func TestLoadPepperRefusesToReplaceExistingState(t *testing.T) {
@@ -73,5 +75,39 @@ func TestValidatePosturePlaintextPublicURL(t *testing.T) {
 		if (err != nil) != tc.wantErr {
 			t.Errorf("%s: err = %v, wantErr %v", tc.name, err, tc.wantErr)
 		}
+	}
+}
+
+func TestApplyDisabledIntegrations(t *testing.T) {
+	reg, err := builtin.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled, err := applyDisabledIntegrations(reg, "diy-port, diy-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(disabled) != 2 || reg.Enabled("diy-port") || reg.Enabled("diy-key") {
+		t.Fatalf("disabled = %v, port=%v key=%v", disabled, reg.Enabled("diy-port"), reg.Enabled("diy-key"))
+	}
+	if !reg.Enabled("diy-sdwan") {
+		t.Fatal("diy-sdwan was disabled unexpectedly")
+	}
+
+	all, err := builtin.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyDisabledIntegrations(all, "all"); err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Types()) != 0 {
+		t.Fatalf("all types = %v", all.Types())
+	}
+	if all.ReferencesNode("deployments") {
+		t.Fatal("disabled integrations still reference deployments")
+	}
+	if _, err := applyDisabledIntegrations(all, "missing"); err == nil {
+		t.Fatal("unknown integration was accepted")
 	}
 }

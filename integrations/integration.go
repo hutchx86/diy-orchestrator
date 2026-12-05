@@ -222,6 +222,17 @@ func (r *Registry) Get(kind string) (Integration, bool) {
 	return item, true
 }
 
+// Kinds returns every registered kind, enabled or not.
+func (r *Registry) Kinds() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]string, 0, len(r.items))
+	for _, item := range r.items {
+		out = append(out, item.Metadata().Kind)
+	}
+	return out
+}
+
 // Types returns the enabled deployment catalog in display order.
 func (r *Registry) Types() []Metadata {
 	r.mu.RLock()
