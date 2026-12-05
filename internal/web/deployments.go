@@ -37,6 +37,32 @@ func (s *Server) integrationTypes() []deploymentType {
 	return append(s.integrations.Types(), otherDeploymentType)
 }
 
+type deploymentDisabledData struct {
+	baseData
+	Project store.ProjectView
+	Kind    string
+}
+
+func (s *Server) renderDeploymentDisabled(w http.ResponseWriter, r *http.Request, project store.ProjectView, kind string) {
+	base := s.newBase(w, r, project.Name, "Integration disabled", "deployments")
+	base.BackURL = "/deployments"
+	s.render(w, "deployment_disabled", deploymentDisabledData{
+		baseData: base,
+		Project:  project,
+		Kind:     kind,
+	})
+}
+
+// integrationDisabled reports whether a kind is registered but not loaded.
+// Unknown and empty kinds are not considered disabled.
+func (s *Server) integrationDisabled(kind string) bool {
+	return kind != "" && s.integrations.Registered(kind) && !s.integrations.Enabled(kind)
+}
+
+func (s *Server) kindLoaded(kind string) bool {
+	return !s.integrationDisabled(kind)
+}
+
 type deploymentTypeView struct {
 	deploymentType
 	Count int
@@ -356,6 +382,9 @@ func (s *Server) deploymentCounts(projects []store.ProjectView) map[string]int {
 			continue
 		}
 		kind := projectKind(p)
+		if !s.kindLoaded(kind) {
+			continue
+		}
 		if known[kind] {
 			counts[kind]++
 		} else {

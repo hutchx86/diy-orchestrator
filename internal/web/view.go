@@ -237,6 +237,7 @@ type deploymentRow struct {
 	Kind       string
 	LastReport string
 	Stale      bool
+	Disabled   bool
 	Keys       []keyRow
 }
 
@@ -280,6 +281,7 @@ func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, project
 		if p.Kind == "" && p.Report != nil {
 			row.Kind = p.Report.Kind
 		}
+		row.Disabled = s.integrationDisabled(row.Kind)
 		if p.LastReportAt != nil {
 			age := now.Sub(*p.LastReportAt)
 			if age < 0 {

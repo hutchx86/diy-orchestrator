@@ -242,20 +242,23 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /deployments/new", s.admin(http.HandlerFunc(s.handleDeploymentTypes)))
 	mux.Handle("GET /setup/{kind}", s.admin(http.HandlerFunc(s.handleDeploymentType)))
 	mux.Handle("POST /setup/{kind}", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateDeployment))))
-	mux.Handle("GET /deployments/{id}", s.admin(http.HandlerFunc(s.handleDeployment)))
-	mux.Handle("GET /deployments/{id}/sites/{siteID}", s.admin(http.HandlerFunc(s.handleSite)))
-	mux.Handle("GET /deployments/{id}/sites/{siteID}/routes", s.admin(http.HandlerFunc(s.handleSiteRoutes)))
-	mux.Handle("POST /deployments/{id}/sites/{siteID}/exposure", s.admin(s.csrfHTML(http.HandlerFunc(s.handleExposureForm))))
-	mux.Handle("GET /deployments/{id}/actions/{action}", s.admin(http.HandlerFunc(s.handleActionPage)))
-	mux.Handle("POST /deployments/{id}/host", s.admin(s.csrfHTML(http.HandlerFunc(s.handleAssignDeploymentHost))))
-	mux.Handle("POST /deployments/{id}/delete", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeleteDeployment))))
-	mux.Handle("POST /deployments/{id}/protect", s.admin(s.csrfHTML(http.HandlerFunc(s.handleProtectSettings))))
-	mux.Handle("POST /deployments/{id}/keys", s.admin(s.csrfHTML(http.HandlerFunc(s.handleAddKeyForm))))
-	mux.Handle("POST /deployments/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRevokeKeyForm))))
-	mux.Handle("POST /deployments/{id}/keys/{keyID}/delete", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeleteKeyForm))))
-	mux.Handle("POST /deployments/{id}/commands", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateCommandForm))))
-	mux.Handle("POST /deployments/{id}/commands/{cmdID}/cancel", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCancelCommandForm))))
-	mux.Handle("POST /deployments/{id}/commands/{cmdID}/reveal", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRevealResult))))
+	deployment := func(handler http.HandlerFunc) http.Handler {
+		return s.requireLoadedDeployment(handler)
+	}
+	mux.Handle("GET /deployments/{id}", s.admin(deployment(s.handleDeployment)))
+	mux.Handle("GET /deployments/{id}/sites/{siteID}", s.admin(deployment(s.handleSite)))
+	mux.Handle("GET /deployments/{id}/sites/{siteID}/routes", s.admin(deployment(s.handleSiteRoutes)))
+	mux.Handle("POST /deployments/{id}/sites/{siteID}/exposure", s.admin(s.csrfHTML(deployment(s.handleExposureForm))))
+	mux.Handle("GET /deployments/{id}/actions/{action}", s.admin(deployment(s.handleActionPage)))
+	mux.Handle("POST /deployments/{id}/host", s.admin(s.csrfHTML(deployment(s.handleAssignDeploymentHost))))
+	mux.Handle("POST /deployments/{id}/delete", s.admin(s.csrfHTML(deployment(s.handleDeleteDeployment))))
+	mux.Handle("POST /deployments/{id}/protect", s.admin(s.csrfHTML(deployment(s.handleProtectSettings))))
+	mux.Handle("POST /deployments/{id}/keys", s.admin(s.csrfHTML(deployment(s.handleAddKeyForm))))
+	mux.Handle("POST /deployments/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(deployment(s.handleRevokeKeyForm))))
+	mux.Handle("POST /deployments/{id}/keys/{keyID}/delete", s.admin(s.csrfHTML(deployment(s.handleDeleteKeyForm))))
+	mux.Handle("POST /deployments/{id}/commands", s.admin(s.csrfHTML(deployment(s.handleCreateCommandForm))))
+	mux.Handle("POST /deployments/{id}/commands/{cmdID}/cancel", s.admin(s.csrfHTML(deployment(s.handleCancelCommandForm))))
+	mux.Handle("POST /deployments/{id}/commands/{cmdID}/reveal", s.admin(s.csrfHTML(deployment(s.handleRevealResult))))
 	mux.Handle("GET /deployments/created/{token}", s.admin(http.HandlerFunc(s.handleCreated)))
 	mux.Handle("GET /deployments/results/{token}", s.admin(http.HandlerFunc(s.handleResultPage)))
 
@@ -263,8 +266,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{rest...}", redirectToDeployments)
 
 	mux.Handle("GET /settings", s.admin(http.HandlerFunc(s.handleSettings)))
-	mux.Handle("GET /device-settings/{id}", s.admin(http.HandlerFunc(s.handleDeviceSettings)))
-	mux.Handle("POST /device-settings/{id}", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeviceSettingsForm))))
+	mux.Handle("GET /device-settings/{id}", s.admin(deployment(s.handleDeviceSettings)))
+	mux.Handle("POST /device-settings/{id}", s.admin(s.csrfHTML(deployment(s.handleDeviceSettingsForm))))
 	mux.Handle("POST /settings/security/password", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityPassword))))
 	mux.Handle("POST /settings/security/oidc", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityOIDC))))
 	mux.Handle("POST /settings/security/local", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityLocalLogin))))
@@ -352,6 +355,28 @@ func (s *Server) trustedProxy(ip net.IP) bool {
 		}
 	}
 	return false
+}
+
+// requireLoadedDeployment keeps a deployment page closed while its integration
+// is disabled. It shows a warning page for GETs and refuses mutations.
+func (s *Server) requireLoadedDeployment(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		project, ok := s.cfg.Store.Get(r.PathValue("id"))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		kind := projectKind(project)
+		if !s.integrationDisabled(kind) {
+			next(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			http.Error(w, "the integration for this deployment is disabled", http.StatusConflict)
+			return
+		}
+		s.renderDeploymentDisabled(w, r, project, kind)
+	})
 }
 
 // requireIntegration closes a module's routes while the module is disabled,

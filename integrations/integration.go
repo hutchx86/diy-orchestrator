@@ -191,6 +191,14 @@ func (r *Registry) Enabled(kind string) bool {
 	return r.enabled[kind]
 }
 
+// Registered reports whether a kind exists in the registry, enabled or not.
+func (r *Registry) Registered(kind string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.byKind[kind]
+	return ok
+}
+
 func (r *Registry) enabledLocked(kind string) bool {
 	_, known := r.byKind[kind]
 	return known && r.enabled[kind]

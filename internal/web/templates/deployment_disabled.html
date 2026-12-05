@@ -1,0 +1,30 @@
+{{define "deployment_disabled"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="page-head">
+        <span class="detail-label">Deployment</span>
+        <h1>{{.Project.Name}}</h1>
+        <p class="hint">ID: {{.Project.ID}}</p>
+      </div>
+
+      <section class="panel narrow">
+        <div class="alert warn">
+          The <b>{{.Kind}}</b> integration is disabled, so this deployment is not shown.
+          Enable the integration and restart the orchestrator to view its stats and controls.
+        </div>
+        <div class="actions">
+          <a class="btn ghost" href="/deployments" data-nav>Back to deployments</a>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

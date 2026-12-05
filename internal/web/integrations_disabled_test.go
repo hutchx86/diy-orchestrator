@@ -67,17 +67,37 @@ func TestUIRespondsWithIntegrationsDisabled(t *testing.T) {
 		t.Error("Hosts nav disappeared while the host manager is enabled")
 	}
 
+	projects := make(map[string]store.ProjectView, len(disabled))
 	for _, kind := range disabled {
 		project, _, err := st.CreateProject("disabled-"+strings.TrimPrefix(kind, "diy-"), kind, 0)
 		if err != nil {
 			t.Fatalf("create %s: %v", kind, err)
 		}
+		projects[kind] = project
 		rec := get(t, srv, "/deployments/"+project.ID)
 		if rec.Code != http.StatusOK {
 			t.Errorf("GET /deployments/%s for %s = %d", project.ID, kind, rec.Code)
 		}
-		if body := rec.Body.String(); strings.Contains(body, "That action is not available") {
-			t.Errorf("%s deployment page reported an unavailable action:\n%s", kind, body)
+		body := rec.Body.String()
+		if !strings.Contains(body, "integration is disabled") {
+			t.Errorf("%s deployment page did not show the disabled notice", kind)
+		}
+		if strings.Contains(body, "AI workload") || strings.Contains(body, "No control actions") {
+			t.Errorf("%s deployment page rendered integration content:\n%s", kind, body)
+		}
+	}
+
+	list := get(t, srv, "/deployments").Body.String()
+	for _, kind := range disabled {
+		project := projects[kind]
+		if !strings.Contains(list, project.Name) {
+			t.Errorf("disabled deployment %s is missing from the list", project.Name)
+		}
+		if !strings.Contains(list, "Enable the "+kind+" integration") {
+			t.Errorf("disabled deployment %s has no enable hint", project.Name)
+		}
+		if strings.Contains(list, `href="/deployments/`+project.ID+`"`) {
+			t.Errorf("disabled deployment %s is still a link", project.Name)
 		}
 	}
 
