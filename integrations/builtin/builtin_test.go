@@ -69,17 +69,22 @@ func TestHostDeployKinds(t *testing.T) {
 			t.Fatalf("HostDeployKinds = %v, want %v", got, want)
 		}
 	}
-	if _, ok := reg.Install("diy-switch"); ok {
-		install, _ := reg.Install("diy-switch")
-		if install.Host.Installer != "" {
-			t.Fatal("diy-switch should not have a host installer")
+	if install, ok := reg.Install("diy-switch"); !ok || install.Host.Installer != "" {
+		t.Fatal("diy-switch should exist without a host installer")
+	}
+	if !reg.ReferencesNode("hosts") {
+		t.Fatal("the host manager should contribute the hosts nav node")
+	}
+	for _, meta := range reg.Types() {
+		if meta.Kind == "diy-host" {
+			t.Fatal("the host manager must not appear in the deployment catalog")
 		}
 	}
 }
 
 func TestInstallScripts(t *testing.T) {
 	reg := MustNew()
-	for _, kind := range []string{"diy-port", "diy-key", "diy-sdwan"} {
+	for _, kind := range []string{"diy-port", "diy-key", "diy-sdwan", "diy-host"} {
 		install, ok := reg.Install(kind)
 		if !ok || len(install.Script) == 0 {
 			t.Errorf("%s has no installer script", kind)

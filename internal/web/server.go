@@ -198,7 +198,6 @@ func (s *Server) Handler() http.Handler {
 			_, _ = w.Write(install.Script)
 		})
 	}
-	mux.HandleFunc("GET /install/diy-host.sh", s.handleHostInstall)
 	mux.HandleFunc("GET /install/diy-host/{asset}", s.handleHostAsset)
 	mux.HandleFunc("GET /api/v1/commands", s.handleCommandNext)
 	mux.HandleFunc("POST /api/v1/commands/{id}/result", s.handleCommandResult)
@@ -219,18 +218,21 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /", s.admin(http.HandlerFunc(s.handleFleet)))
 
-	mux.Handle("GET /hosts", s.admin(http.HandlerFunc(s.handleHosts)))
-	mux.Handle("GET /hosts/new", s.admin(http.HandlerFunc(s.handleNewHostForm)))
-	mux.Handle("POST /hosts/new", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateHost))))
-	mux.Handle("GET /hosts/{id}", s.admin(http.HandlerFunc(s.handleHost)))
-	mux.Handle("POST /hosts/{id}/update", s.admin(s.csrfHTML(http.HandlerFunc(s.handleUpdateHost))))
-	mux.Handle("GET /hosts/{id}/rename", s.admin(http.HandlerFunc(s.handleHostRenameForm)))
-	mux.Handle("POST /hosts/{id}/rename", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRenameHost))))
-	mux.Handle("POST /hosts/{id}/delete", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeleteHost))))
-	mux.Handle("GET /hosts/{id}/deploy", s.admin(http.HandlerFunc(s.handleHostDeployForm)))
-	mux.Handle("POST /hosts/{id}/deploy", s.admin(s.csrfHTML(http.HandlerFunc(s.handleHostDeploy))))
-	mux.Handle("POST /hosts/{id}/deployments/{projectID}/uninstall", s.admin(s.csrfHTML(http.HandlerFunc(s.handleUndeployHost))))
-	mux.Handle("POST /hosts/{id}/deployments/{projectID}/retry", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRetryHostDeploy))))
+	hosts := func(handler http.HandlerFunc) http.Handler {
+		return s.requireIntegration("diy-host", handler)
+	}
+	mux.Handle("GET /hosts", s.admin(hosts(s.handleHosts)))
+	mux.Handle("GET /hosts/new", s.admin(hosts(s.handleNewHostForm)))
+	mux.Handle("POST /hosts/new", s.admin(s.csrfHTML(hosts(s.handleCreateHost))))
+	mux.Handle("GET /hosts/{id}", s.admin(hosts(s.handleHost)))
+	mux.Handle("POST /hosts/{id}/update", s.admin(s.csrfHTML(hosts(s.handleUpdateHost))))
+	mux.Handle("GET /hosts/{id}/rename", s.admin(hosts(s.handleHostRenameForm)))
+	mux.Handle("POST /hosts/{id}/rename", s.admin(s.csrfHTML(hosts(s.handleRenameHost))))
+	mux.Handle("POST /hosts/{id}/delete", s.admin(s.csrfHTML(hosts(s.handleDeleteHost))))
+	mux.Handle("GET /hosts/{id}/deploy", s.admin(hosts(s.handleHostDeployForm)))
+	mux.Handle("POST /hosts/{id}/deploy", s.admin(s.csrfHTML(hosts(s.handleHostDeploy))))
+	mux.Handle("POST /hosts/{id}/deployments/{projectID}/uninstall", s.admin(s.csrfHTML(hosts(s.handleUndeployHost))))
+	mux.Handle("POST /hosts/{id}/deployments/{projectID}/retry", s.admin(s.csrfHTML(hosts(s.handleRetryHostDeploy))))
 
 	mux.Handle("GET /activity", s.admin(http.HandlerFunc(s.handleActivity)))
 	mux.Handle("GET /alerts", s.admin(http.HandlerFunc(s.handleAlerts)))
@@ -350,6 +352,18 @@ func (s *Server) trustedProxy(ip net.IP) bool {
 		}
 	}
 	return false
+}
+
+// requireIntegration closes a module's routes while the module is disabled,
+// matching the nav gate.
+func (s *Server) requireIntegration(kind string, next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.integrations == nil || !s.integrations.Enabled(kind) {
+			http.NotFound(w, r)
+			return
+		}
+		next(w, r)
+	})
 }
 
 func (s *Server) admin(h http.Handler) http.Handler {

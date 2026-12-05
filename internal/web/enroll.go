@@ -1,7 +1,6 @@
 package web
 
 import (
-	_ "embed"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,9 +14,6 @@ import (
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 )
-
-//go:embed install/diy-host.sh
-var diyHostInstall []byte
 
 const defaultReportInterval = 30
 
@@ -76,13 +72,6 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 func (s *Server) enrollDenied(w http.ResponseWriter, r *http.Request) {
 	s.cfg.Store.Audit("enroll_denied", map[string]any{"remote": remoteHost(r)})
 	writeJSONError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired enrollment token")
-}
-
-func (s *Server) handleHostInstall(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Disposition", `inline; filename="diy-host-install.sh"`)
-	_, _ = w.Write(diyHostInstall)
 }
 
 var hostAssets = map[string]string{

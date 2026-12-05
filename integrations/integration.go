@@ -35,6 +35,9 @@ type Metadata struct {
 	Quick        bool
 	Order        int
 	GroupOrder   int
+	// Hidden modules own UI and actions but are not deployment types, such as
+	// the host manager.
+	Hidden bool
 }
 
 // HostInstall describes what the host agent needs to install a deployment.
@@ -239,10 +242,11 @@ func (r *Registry) Types() []Metadata {
 	defer r.mu.RUnlock()
 	out := make([]Metadata, 0, len(r.items))
 	for _, item := range r.items {
-		if !r.enabled[item.Metadata().Kind] {
+		meta := item.Metadata()
+		if meta.Hidden || !r.enabled[meta.Kind] {
 			continue
 		}
-		out = append(out, item.Metadata())
+		out = append(out, meta)
 	}
 	return out
 }
@@ -255,19 +259,19 @@ func (r *Registry) ByPath(path string) (Metadata, bool) {
 	if !ok || !r.enabled[item.Metadata().Kind] {
 		return Metadata{}, false
 	}
-	return item.Metadata(), true
+	meta := item.Metadata()
+	if meta.Hidden {
+		return Metadata{}, false
+	}
+	return meta, true
 }
 
-// Actions returns a copy of the kind's action catalog, falling back to the
-// core catalog for integrations the registry does not own, such as diy-host.
+// Actions returns a copy of the kind's action catalog.
 func (r *Registry) Actions(kind string) []control.Action {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	item, ok := r.byKind[kind]
-	if !ok {
-		return control.Actions(kind)
-	}
-	if !r.enabled[kind] {
+	if !ok || !r.enabled[kind] {
 		return nil
 	}
 	actions := item.Actions()
@@ -279,10 +283,7 @@ func (r *Registry) FindAction(kind, name string) (control.Action, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	item, ok := r.byKind[kind]
-	if !ok {
-		return control.Find(kind, name)
-	}
-	if !r.enabled[kind] {
+	if !ok || !r.enabled[kind] {
 		return control.Action{}, false
 	}
 	for _, action := range item.Actions() {
@@ -343,9 +344,11 @@ func (r *Registry) KindOrder() []string {
 	defer r.mu.RUnlock()
 	items := make([]Integration, 0, len(r.items))
 	for _, item := range r.items {
-		if r.enabled[item.Metadata().Kind] {
-			items = append(items, item)
+		meta := item.Metadata()
+		if meta.Hidden || !r.enabled[meta.Kind] {
+			continue
 		}
+		items = append(items, item)
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i].Metadata(), items[j].Metadata()

@@ -87,7 +87,8 @@ func TestSecretFields(t *testing.T) {
 }
 
 func TestHostDeployCatalog(t *testing.T) {
-	a, ok := control.Find("diy-host", "host.deploy")
+	reg := builtin.MustNew()
+	a, ok := reg.FindAction("diy-host", "host.deploy")
 	if !ok {
 		t.Fatal("host.deploy action missing")
 	}
@@ -112,10 +113,9 @@ func TestHostDeployCatalog(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("dynamic kind was rejected: %v", err)
 	}
-	if _, ok := control.Find("diy-host", "host.undeploy"); !ok {
+	if _, ok := reg.FindAction("diy-host", "host.undeploy"); !ok {
 		t.Fatal("host.undeploy action missing")
 	}
-	reg := builtin.MustNew()
 	kinds := reg.HostDeployKinds()
 	for _, want := range []string{"diy-port", "diy-key", "diy-sdwan"} {
 		found := false

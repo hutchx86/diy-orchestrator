@@ -40,60 +40,6 @@ type Action struct {
 	LongRunning bool
 }
 
-var catalogs = map[string][]Action{
-	"diy-host": {
-		{
-			Name:         "host.update",
-			Group:        "Host",
-			Label:        "Update host agent",
-			Description:  "Download the orchestrator's current diy-host binary, verify it and restart the agent.",
-			Interruptive: true,
-		},
-		{
-			Name:         "host.deploy",
-			Group:        "Host",
-			Label:        "Deploy integration",
-			Description:  "Install and enroll an integration on this host.",
-			Interruptive: true,
-			LongRunning:  true,
-			Fields: []Field{
-				{Name: "project_id", Label: "Deployment ID", Type: "text", Required: true},
-				{Name: "project_name", Label: "Deployment name", Type: "text", Required: true},
-				{Name: "kind", Label: "Integration", Type: "select", Required: true, OptionsFrom: "integration"},
-				{Name: "token", Label: "Enrollment token", Type: "secret", Required: true},
-				{Name: "console", Label: "Protect console", Type: "text", Help: "Console IP or hostname, optionally with a port."},
-				{Name: "instance_name", Label: "Instance name", Type: "text", Help: "1 to 12 letters, digits, '-' or '_'."},
-				{Name: "parent_iface", Label: "Parent interface", Type: "text"},
-				{Name: "accel", Label: "Detector backend", Type: "select", Options: []string{"auto", "rknn", "edgetpu", "openvino", "cpu", "none"}},
-				{Name: "force", Label: "Reinstall even if already deployed", Type: "bool"},
-			},
-		},
-		{
-			Name:         "host.undeploy",
-			Group:        "Host",
-			Label:        "Uninstall deployment",
-			Description:  "Stop and remove a deployment that this host installed.",
-			Interruptive: true,
-			Fields:       []Field{{Name: "project_id", Label: "Deployment ID", Type: "text", Required: true}},
-		},
-	},
-}
-
-// Actions returns the catalog for a kind.
-func Actions(kind string) []Action {
-	return catalogs[kind]
-}
-
-// Find returns one action from a kind's catalog.
-func Find(kind, name string) (Action, bool) {
-	for _, a := range catalogs[kind] {
-		if a.Name == name {
-			return a, true
-		}
-	}
-	return Action{}, false
-}
-
 // Normalize validates raw parameters against the action and returns a typed
 // map. Unknown fields are rejected.
 func Normalize(a Action, raw map[string]any) (map[string]any, error) {

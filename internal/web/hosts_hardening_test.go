@@ -232,8 +232,8 @@ func TestInstallCommandsOptIntoPlaintextOnlyWhenAllowed(t *testing.T) {
 
 func TestInstallerScriptFixes(t *testing.T) {
 	reg := builtin.MustNew()
-	scripts := map[string]string{"diy-host": string(diyHostInstall)}
-	for _, kind := range []string{"diy-port", "diy-key", "diy-sdwan"} {
+	scripts := map[string]string{}
+	for _, kind := range []string{"diy-port", "diy-key", "diy-sdwan", "diy-host"} {
 		install, ok := reg.Install(kind)
 		if !ok {
 			t.Fatalf("integration %s missing", kind)

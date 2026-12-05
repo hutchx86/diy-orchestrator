@@ -3,6 +3,7 @@ package builtin
 
 import (
 	"github.com/hutchx86/diy-orchestrator/integrations"
+	"github.com/hutchx86/diy-orchestrator/integrations/diyhost"
 	"github.com/hutchx86/diy-orchestrator/integrations/diykey"
 	"github.com/hutchx86/diy-orchestrator/integrations/diyphone"
 	"github.com/hutchx86/diy-orchestrator/integrations/diyport"
@@ -13,6 +14,7 @@ import (
 // New returns the built-in integration registry.
 func New() (*integrations.Registry, error) {
 	return integrations.New(
+		diyhost.New(),
 		diyport.New(),
 		diykey.New(),
 		diyswitch.New(),

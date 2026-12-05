@@ -107,6 +107,9 @@ func TestApplyDisabledIntegrations(t *testing.T) {
 	if all.ReferencesNode("deployments") {
 		t.Fatal("disabled integrations still reference deployments")
 	}
+	if all.ReferencesNode("hosts") {
+		t.Fatal("disabled host manager still references hosts")
+	}
 	if _, err := applyDisabledIntegrations(all, "missing"); err == nil {
 		t.Fatal("unknown integration was accepted")
 	}

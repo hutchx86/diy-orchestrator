@@ -51,16 +51,16 @@ func TestNewRejectsEmptyInstaller(t *testing.T) {
 	}
 }
 
-func TestRegistryFallsBackToCoreCatalog(t *testing.T) {
+func TestUnknownKindHasNoActions(t *testing.T) {
 	reg, err := New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := reg.FindAction("diy-host", "host.update"); !ok {
-		t.Fatal("core diy-host action is not reachable through the registry")
+	if _, ok := reg.FindAction("diy-host", "host.update"); ok {
+		t.Fatal("an empty registry returned a host action")
 	}
-	if len(reg.Actions("diy-host")) == 0 {
-		t.Fatal("core diy-host catalog is empty")
+	if len(reg.Actions("diy-host")) != 0 {
+		t.Fatal("an empty registry returned a host catalog")
 	}
 }
 

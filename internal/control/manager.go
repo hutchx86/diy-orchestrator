@@ -109,10 +109,10 @@ func (m *Manager) find(kind, action string) (Action, bool) {
 	m.mu.Lock()
 	catalog := m.catalog
 	m.mu.Unlock()
-	if catalog != nil {
-		return catalog.FindAction(kind, action)
+	if catalog == nil {
+		return Action{}, false
 	}
-	return Find(kind, action)
+	return catalog.FindAction(kind, action)
 }
 
 // Submit validates and queues a command.

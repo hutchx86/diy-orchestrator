@@ -11,10 +11,7 @@ import (
 type testCatalog struct{}
 
 func (testCatalog) Actions(kind string) []Action {
-	if actions, ok := testActions[kind]; ok {
-		return actions
-	}
-	return Actions(kind)
+	return testActions[kind]
 }
 
 func (testCatalog) FindAction(kind, name string) (Action, bool) {
@@ -23,10 +20,27 @@ func (testCatalog) FindAction(kind, name string) (Action, bool) {
 			return action, true
 		}
 	}
-	return Find(kind, name)
+	return Action{}, false
 }
 
 var testActions = map[string][]Action{
+	"diy-host": {
+		{Name: "host.update", Interruptive: true},
+		{
+			Name: "host.deploy", Interruptive: true, LongRunning: true,
+			Fields: []Field{
+				{Name: "project_id", Type: "text", Required: true},
+				{Name: "project_name", Type: "text", Required: true},
+				{Name: "kind", Type: "select", Required: true, OptionsFrom: "integration"},
+				{Name: "token", Type: "secret", Required: true},
+				{Name: "instance_name", Type: "text"},
+			},
+		},
+		{
+			Name: "host.undeploy", Interruptive: true,
+			Fields: []Field{{Name: "project_id", Type: "text", Required: true}},
+		},
+	},
 	"diy-key": {
 		{Name: "host.reboot", Interruptive: true},
 		{
@@ -255,6 +269,7 @@ func TestSecretRedaction(t *testing.T) {
 
 func TestFinishedCommandsDropSecretsAndAreCapped(t *testing.T) {
 	m := New(nil)
+	m.SetCatalog(testCatalog{})
 	cmd, err := m.Submit("host", "diy-host", "host.deploy", map[string]any{
 		"project_id": "p1", "project_name": "one", "kind": "diy-port", "token": "diyoe_secret",
 	}, true, "admin")

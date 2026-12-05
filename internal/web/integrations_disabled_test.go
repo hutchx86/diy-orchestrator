@@ -14,6 +14,7 @@ import (
 )
 
 const deploymentsNav = `href="/deployments"><span class="dot"></span>Deployments`
+const hostsNav = `href="/hosts"><span class="dot"></span>Hosts`
 
 func TestUIRespondsWithIntegrationsDisabled(t *testing.T) {
 	st, err := store.Open(t.TempDir(), bytes.Repeat([]byte{9}, 32), store.Options{
@@ -62,6 +63,9 @@ func TestUIRespondsWithIntegrationsDisabled(t *testing.T) {
 	if rec := get(t, srv, "/"); !strings.Contains(rec.Body.String(), deploymentsNav) {
 		t.Error("Deployments nav disappeared while switch and phone still contribute")
 	}
+	if rec := get(t, srv, "/"); !strings.Contains(rec.Body.String(), hostsNav) {
+		t.Error("Hosts nav disappeared while the host manager is enabled")
+	}
 
 	for _, kind := range disabled {
 		project, _, err := st.CreateProject("disabled-"+strings.TrimPrefix(kind, "diy-"), kind, 0)
@@ -100,7 +104,7 @@ func TestNavigationFollowsIntegrationContributions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("builtin.New: %v", err)
 	}
-	for _, kind := range []string{"diy-port", "diy-key", "diy-sdwan", "diy-switch", "diy-phone"} {
+	for _, kind := range reg.Kinds() {
 		if err := reg.SetEnabled(kind, false); err != nil {
 			t.Fatalf("disable %s: %v", kind, err)
 		}
@@ -120,10 +124,28 @@ func TestNavigationFollowsIntegrationContributions(t *testing.T) {
 	if body := get(t, srv, "/").Body.String(); strings.Contains(body, deploymentsNav) {
 		t.Fatal("Deployments nav is present with every integration disabled")
 	}
+	if body := get(t, srv, "/").Body.String(); strings.Contains(body, hostsNav) {
+		t.Fatal("Hosts nav is present with the host manager disabled")
+	}
+	if rec := get(t, srv, "/hosts"); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET /hosts with the host manager disabled = %d, want 404", rec.Code)
+	}
 	if err := reg.SetEnabled("diy-port", true); err != nil {
 		t.Fatal(err)
 	}
 	if body := get(t, srv, "/").Body.String(); !strings.Contains(body, deploymentsNav) {
 		t.Fatal("Deployments nav did not return when an integration was re-enabled")
+	}
+	if body := get(t, srv, "/").Body.String(); strings.Contains(body, hostsNav) {
+		t.Fatal("Hosts nav returned without the host manager")
+	}
+	if err := reg.SetEnabled("diy-host", true); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(t, srv, "/").Body.String(); !strings.Contains(body, hostsNav) {
+		t.Fatal("Hosts nav did not return when the host manager was re-enabled")
+	}
+	if rec := get(t, srv, "/hosts"); rec.Code != http.StatusOK {
+		t.Fatalf("GET /hosts with the host manager enabled = %d, want 200", rec.Code)
 	}
 }
