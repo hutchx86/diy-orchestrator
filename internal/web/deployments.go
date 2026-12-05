@@ -247,7 +247,7 @@ func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request, typ d
 		Type: typ, Mode: "quick", HostID: hostID, Name: strings.TrimSpace(r.PostFormValue("name")),
 		Console: console, Instance: instance, Parent: parent, Accel: accel,
 	}
-	if err := validateQuickForm(console, instance, parent, accel); err != nil {
+	if err := validateQuickForm("diy-port", console, instance, parent, accel); err != nil {
 		data.Error = err.Error()
 		s.renderDeploymentForm(w, r, data)
 		return
@@ -313,7 +313,7 @@ func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request, typ d
 		ProjectName:  project.Name,
 		Kind:         project.Kind,
 		Mode:         "quick",
-		Command:      quickInstallCommand(s.baseURL(r), token, console, instance, parent, accel),
+		Command:      quickInstallCommand(s.baseURL(r), token, console, instance, parent, accel, s.cfg.AllowPlaintext),
 		GuideURL:     setupGuideURL(project.Kind),
 		Console:      console,
 		InstanceName: instance,

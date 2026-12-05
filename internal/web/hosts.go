@@ -346,22 +346,36 @@ func (s *Server) handleRetryHostDeploy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not update the install settings", http.StatusInternalServerError)
 		return
 	}
-	reportKey, err := s.retryKey(project, apikey.ScopeReport, "retry-report")
+	// Issue new keys first. The replaced keys stay active until the host
+	// reports a successful install, so a failed or expired retry leaves the
+	// running deployment connected.
+	oldKeys := make([]string, 0)
+	for _, key := range project.Keys {
+		if key.RevokedAt == nil {
+			oldKeys = append(oldKeys, key.ID)
+		}
+	}
+	reportKey, reportID, err := s.addRetryKey(project.ID, apikey.ScopeReport, "retry-report")
 	if err != nil {
-		http.Error(w, "could not issue a report key for the retry", http.StatusInternalServerError)
+		http.Error(w, "could not issue a report key for the retry: "+formError(err), http.StatusConflict)
 		return
 	}
-	controlKey, err := s.retryKey(project, apikey.ScopeControl, "retry-control")
+	controlKey, controlID, err := s.addRetryKey(project.ID, apikey.ScopeControl, "retry-control")
 	if err != nil {
-		http.Error(w, "could not issue a control key for the retry", http.StatusInternalServerError)
+		s.dropKeys(project.ID, reportID)
+		http.Error(w, "could not issue a control key for the retry: "+formError(err), http.StatusConflict)
 		return
 	}
-	if err := s.queueHostInstall(host, project, &install, reportKey, controlKey, true, requestActor(r)); err != nil {
+	actor := requestActor(r)
+	cmdID, err := s.queueHostInstall(host, project, &install, reportKey, controlKey, true, actor)
+	if err != nil {
+		s.dropKeys(project.ID, reportID, controlID)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.rememberRetryKeys(cmdID, project.ID, oldKeys, actor)
 	s.cfg.Store.Audit("host_deploy_retried", map[string]any{
-		"project_id": project.ID, "host_id": host.ID, "actor": requestActor(r),
+		"project_id": project.ID, "host_id": host.ID, "actor": actor,
 	})
 	http.Redirect(w, r, "/hosts/"+host.ID+"?queued=host.deploy", http.StatusSeeOther)
 }
@@ -459,7 +473,10 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 		s.renderHostDeployPage(w, r, p, data)
 		return
 	}
-	if err := validateQuickForm(data.Console, data.Instance, data.Parent, data.Accel); err != nil {
+	if data.Kind == "diy-sdwan" {
+		data.Console = ""
+	}
+	if err := validateQuickForm(data.Kind, data.Console, data.Instance, data.Parent, data.Accel); err != nil {
 		data.Error = err.Error()
 		s.renderHostDeployPage(w, r, p, data)
 		return
@@ -474,9 +491,18 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) queueHostDeploy(host store.ProjectView, data hostDeployData, actor string) (store.ProjectView, error) {
+	s.hostDeployMu.Lock()
+	defer s.hostDeployMu.Unlock()
 	for _, p := range s.cfg.Store.Snapshot() {
-		if p.HostID == host.ID && p.HostInstall != nil &&
-			p.HostInstall.Kind == data.Kind && p.HostInstall.Instance == data.Instance {
+		if p.HostID != host.ID || p.HostInstall == nil || p.HostInstall.Kind != data.Kind {
+			continue
+		}
+		// sdwand is a single system service with one /etc/sdwand/env, so a
+		// host can run only one hub whatever the instance name.
+		if data.Kind == "diy-sdwan" {
+			return store.ProjectView{}, fmt.Errorf("this host already runs the diy-sdwan hub %q", p.Name)
+		}
+		if p.HostInstall.Instance == data.Instance {
 			return store.ProjectView{}, fmt.Errorf("instance %q is already assigned to this host", data.Instance)
 		}
 	}
@@ -507,36 +533,71 @@ func (s *Server) queueHostDeploy(host store.ProjectView, data hostDeployData, ac
 		cleanup()
 		return store.ProjectView{}, fmt.Errorf("the deployment was created, but its install settings could not be saved")
 	}
-	if err := s.queueHostInstall(host, project, install, reportKey, controlKey, false, actor); err != nil {
+	if _, err := s.queueHostInstall(host, project, install, reportKey, controlKey, false, actor); err != nil {
 		cleanup()
 		return store.ProjectView{}, err
 	}
 	return project, nil
 }
 
-func (s *Server) retryKey(project store.ProjectView, scope, name string) (string, error) {
-	for _, key := range project.Keys {
-		if key.RevokedAt != nil {
-			continue
-		}
-		hasScope := false
-		for _, candidate := range key.Scopes {
-			if candidate == scope {
-				hasScope = true
-				break
-			}
-		}
-		if !hasScope {
-			continue
-		}
-		_, token, err := s.cfg.Store.RotateKey(project.ID, key.ID, 0)
-		return token, err
+// addRetryKey issues a new key for a retry and returns its token and ID.
+func (s *Server) addRetryKey(projectID, scope, name string) (string, string, error) {
+	_, token, err := s.cfg.Store.AddKey(projectID, name, []string{scope}, 0)
+	if err != nil {
+		return "", "", err
 	}
-	_, token, err := s.cfg.Store.AddKey(project.ID, name, []string{scope}, 0)
-	return token, err
+	id, _, _ := apikey.Parse(token)
+	return token, id, nil
 }
 
-func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectView, install *store.HostInstall, reportKey, controlKey string, force bool, actor string) error {
+// dropKeys removes keys issued for a retry that was not queued.
+func (s *Server) dropKeys(projectID string, ids ...string) {
+	for _, id := range ids {
+		if err := s.cfg.Store.RevokeKey(projectID, id); err != nil {
+			log.Printf("web: revoke unused retry key %s: %v", id, err)
+			continue
+		}
+		if err := s.cfg.Store.DeleteKey(projectID, id); err != nil {
+			log.Printf("web: delete unused retry key %s: %v", id, err)
+		}
+	}
+}
+
+// rememberRetryKeys keeps the keys that a retry will replace. They are revoked
+// only after the host reports a successful install.
+func (s *Server) rememberRetryKeys(commandID, projectID string, keyIDs []string, actor string) {
+	if len(keyIDs) == 0 {
+		return
+	}
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	s.retryRevocations[commandID] = retryRevocation{ProjectID: projectID, KeyIDs: append([]string(nil), keyIDs...), Actor: actor}
+}
+
+// finishRetryKeys revokes the replaced keys after a successful install. A
+// failed or expired retry leaves them active.
+func (s *Server) finishRetryKeys(commandID string, success bool) {
+	s.retryMu.Lock()
+	pending, ok := s.retryRevocations[commandID]
+	if ok {
+		delete(s.retryRevocations, commandID)
+	}
+	s.retryMu.Unlock()
+	if !ok || !success {
+		return
+	}
+	for _, keyID := range pending.KeyIDs {
+		if err := s.cfg.Store.RevokeKey(pending.ProjectID, keyID); err != nil {
+			log.Printf("web: revoke replaced key %s: %v", keyID, err)
+			continue
+		}
+		s.cfg.Store.Audit("host_deploy_retry_key_revoked", map[string]any{
+			"project_id": pending.ProjectID, "key_id": keyID, "actor": pending.Actor,
+		})
+	}
+}
+
+func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectView, install *store.HostInstall, reportKey, controlKey string, force bool, actor string) (string, error) {
 	token, err := s.cfg.Enroll.Issue(enroll.Record{
 		ProjectID:      project.ID,
 		ProjectName:    project.Name,
@@ -546,7 +607,7 @@ func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectV
 		ReportInterval: defaultReportInterval,
 	})
 	if err != nil {
-		return fmt.Errorf("the deployment was created, but its install token could not be issued")
+		return "", fmt.Errorf("the deployment was created, but its install token could not be issued")
 	}
 	params := map[string]any{
 		"project_id":    project.ID,
@@ -559,14 +620,15 @@ func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectV
 		"accel":         install.Accel,
 		"force":         force,
 	}
-	if _, err := s.cfg.Control.Submit(host.ID, "diy-host", "host.deploy", params, true, actor); err != nil {
+	cmd, err := s.cfg.Control.Submit(host.ID, "diy-host", "host.deploy", params, true, actor)
+	if err != nil {
 		s.cfg.Enroll.Revoke(token)
-		return fmt.Errorf("%s", controlFormError(err))
+		return "", fmt.Errorf("%s", controlFormError(err))
 	}
 	s.cfg.Store.Audit("host_deploy_queued", map[string]any{
 		"project_id": project.ID, "host_id": host.ID, "kind": install.Kind, "actor": actor,
 	})
-	return nil
+	return cmd.ID, nil
 }
 
 func (s *Server) renderHostDeployPage(w http.ResponseWriter, r *http.Request, p store.ProjectView, data hostDeployData) {
@@ -633,13 +695,17 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 		Kind:         "diy-host",
 		Endpoint:     s.reportEndpoint(r),
 		Mode:         "host",
-		Command:      hostInstallCommand(base, token),
+		Command:      hostInstallCommand(base, token, s.cfg.AllowPlaintext),
 		TokenExpires: s.cfg.Enroll.ExpiresAt(s.now()),
 	})
 }
 
-func hostInstallCommand(base, token string) string {
-	return "curl -fsSL " + shellQuote(base+"/install/diy-host.sh") +
+func hostInstallCommand(base, token string, allowPlain bool) string {
+	cmd := "curl -fsSL " + shellQuote(base+"/install/diy-host.sh") +
 		" | sudo sh -s -- --orchestrator " + shellQuote(base) +
 		" --token " + shellQuote(token)
+	if allowPlain && plaintextURL(base) {
+		cmd += " --allow-plaintext"
+	}
+	return cmd
 }

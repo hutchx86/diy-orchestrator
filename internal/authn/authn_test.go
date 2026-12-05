@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testManager(t *testing.T) *Manager {
@@ -53,15 +54,27 @@ func TestSetupThenLogin(t *testing.T) {
 	m := testManager(t)
 	h := m.Handler()
 	cookie := getCSRFCookie(t, h, "/auth/setup")
+	// Without the logged setup code the form is refused.
 	rr := postForm(h, "/auth/setup", url.Values{
-		"csrf": {cookie.Value}, "username": {"admin"},
+		"csrf": {cookie.Value}, "username": {"admin"}, "setup_code": {"wrong"},
+		"password": {"a-long-test-password"}, "confirm": {"a-long-test-password"},
+	}, cookie)
+	if rr.Code != http.StatusOK || !m.NeedsSetup() {
+		t.Fatalf("setup without code = %d, needsSetup=%v", rr.Code, m.NeedsSetup())
+	}
+	code := m.SetupCode()
+	if code == "" {
+		t.Fatal("no setup code before setup")
+	}
+	rr = postForm(h, "/auth/setup", url.Values{
+		"csrf": {cookie.Value}, "username": {"admin"}, "setup_code": {code},
 		"password": {"a-long-test-password"}, "confirm": {"a-long-test-password"},
 	}, cookie)
 	if rr.Code != http.StatusFound {
 		t.Fatalf("setup = %d: %s", rr.Code, rr.Body.String())
 	}
-	if m.NeedsSetup() {
-		t.Fatal("setup did not clear NeedsSetup")
+	if m.NeedsSetup() || m.SetupCode() != "" {
+		t.Fatal("setup did not clear NeedsSetup and the setup code")
 	}
 	if len(rr.Result().Cookies()) == 0 || rr.Result().Cookies()[0].Name != sessionCookie {
 		t.Fatal("setup did not create a session")
@@ -169,5 +182,142 @@ func TestPasswordHashRoundTrip(t *testing.T) {
 	}
 	if verifyPassword("broken", "a-long-test-password") {
 		t.Fatal("broken hash accepted")
+	}
+}
+
+func loginCookie(t *testing.T, m *Manager, h http.Handler) *http.Cookie {
+	t.Helper()
+	cookie := getCSRFCookie(t, h, "/auth/login")
+	rr := postForm(h, "/auth/login", url.Values{
+		"csrf": {cookie.Value}, "username": {"admin"}, "password": {"a-long-test-password"},
+	}, cookie)
+	if rr.Code != http.StatusFound {
+		t.Fatalf("login = %d: %s", rr.Code, rr.Body.String())
+	}
+	for _, c := range rr.Result().Cookies() {
+		if c.Name == sessionCookie {
+			return c
+		}
+	}
+	t.Fatal("login did not set a session")
+	return nil
+}
+
+func sessionValid(m *Manager, c *http.Cookie) bool {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(c)
+	_, ok := m.session(req)
+	return ok
+}
+
+func TestLogoutRevokesSession(t *testing.T) {
+	m := testManager(t)
+	if err := m.SetPassword("admin", "a-long-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	h := m.Handler()
+	first := loginCookie(t, m, h)
+	second := loginCookie(t, m, h)
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	req.AddCookie(first)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if sessionValid(m, first) {
+		t.Fatal("logged-out session cookie is still accepted")
+	}
+	if !sessionValid(m, second) {
+		t.Fatal("logout ended an unrelated session")
+	}
+
+	// Reloading the auth file keeps the revocation.
+	again, err := New(m.path, m.sessionKey, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sessionValid(again, first) {
+		t.Fatal("revocation did not survive a restart")
+	}
+}
+
+func TestPasswordChangeEndsSessions(t *testing.T) {
+	m := testManager(t)
+	if err := m.SetPassword("admin", "a-long-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	h := m.Handler()
+	c := loginCookie(t, m, h)
+	if err := m.ChangePassword("a-long-test-password", "another-long-password"); err != nil {
+		t.Fatal(err)
+	}
+	if sessionValid(m, c) {
+		t.Fatal("session survived a password change")
+	}
+}
+
+func TestLocalDisableAndResetEndSessions(t *testing.T) {
+	m := testManager(t)
+	if err := m.SetPassword("admin", "a-long-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	h := m.Handler()
+	c := loginCookie(t, m, h)
+	m.SetOIDCActive(true)
+	if err := m.SetLocalDisabled(true, true); err != nil {
+		t.Fatal(err)
+	}
+	if sessionValid(m, c) {
+		t.Fatal("session survived disabling local login")
+	}
+	if err := m.SetLocalDisabled(false, true); err != nil {
+		t.Fatal(err)
+	}
+	c = loginCookie(t, m, h)
+	if err := m.ClearLocalPassword(); err != nil {
+		t.Fatal(err)
+	}
+	if sessionValid(m, c) {
+		t.Fatal("session survived a credential reset")
+	}
+	if m.SetupCode() == "" {
+		t.Fatal("reset did not issue a new setup code")
+	}
+}
+
+func TestLoginThrottle(t *testing.T) {
+	m := testManager(t)
+	if err := m.SetPassword("admin", "a-long-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	h := m.Handler()
+	cookie := getCSRFCookie(t, h, "/auth/login")
+	for i := 0; i < maxLoginFailures; i++ {
+		rr := postForm(h, "/auth/login", url.Values{
+			"csrf": {cookie.Value}, "username": {"admin"}, "password": {"wrong-password-x"},
+		}, cookie)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("failure %d = %d", i, rr.Code)
+		}
+	}
+	rr := postForm(h, "/auth/login", url.Values{
+		"csrf": {cookie.Value}, "username": {"admin"}, "password": {"a-long-test-password"},
+	}, cookie)
+	if rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("login after %d failures = %d, want 429", maxLoginFailures, rr.Code)
+	}
+	// The window expires.
+	later := time.Now().Add(loginWindow + time.Minute)
+	m.now = func() time.Time { return later }
+	if m.throttled(clientHost(httptest.NewRequest(http.MethodPost, "/auth/login", nil))) {
+		t.Fatal("throttle did not expire")
+	}
+}
+
+func TestInitialSetupCannotOverwrite(t *testing.T) {
+	m := testManager(t)
+	if err := m.setPassword("admin", "a-long-test-password", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.setPassword("attacker", "another-long-password", true); err == nil {
+		t.Fatal("a second initial setup overwrote the administrator")
 	}
 }

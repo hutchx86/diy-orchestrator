@@ -53,13 +53,12 @@ func (s *Server) protectNames(project store.ProjectView) (map[string]string, pro
 	if !ok {
 		return nil, protectView{}
 	}
-	console := settings.Host
-	if console == "" {
-		console = consoleHost(project)
-	}
-	v := protectView{Configured: true, Insecure: settings.Insecure, Console: console}
+	// Only the console saved with the key is used. Settings saved before
+	// host pinning have no host; following the report there would let a
+	// stolen report key redirect the Protect API key to any address.
+	v := protectView{Configured: true, Insecure: settings.Insecure, Console: settings.Host}
 	if v.Console == "" {
-		v.Error = "This deployment has not reported a Protect console yet."
+		v.Error = "These Protect settings predate console pinning. Save them again to pin the console host."
 		return nil, v
 	}
 
@@ -106,10 +105,7 @@ func (s *Server) reportCameraNames(project store.ProjectView) map[string]string 
 	}
 	console := settings.Host
 	if console == "" {
-		console = consoleHost(project)
-	}
-	if console == "" {
-		return nil
+		return nil // unpinned legacy settings; see protectNames
 	}
 
 	now := s.now()
@@ -159,11 +155,7 @@ func (s *Server) warmProtect() {
 		if err != nil || !ok {
 			continue
 		}
-		console := settings.Host
-		if console == "" {
-			console = consoleHost(project)
-		}
-		if console != "" {
+		if console := settings.Host; console != "" {
 			s.refreshProtectAsync(project, settings, console)
 		}
 	}
@@ -271,7 +263,8 @@ func (s *Server) handleProtectSettings(w http.ResponseWriter, r *http.Request) {
 		host = existing.Host
 	}
 	if host == "" {
-		host = consoleHost(project)
+		s.renderDeploymentError(w, r, "Enter the Protect console host to pin this API key.")
+		return
 	}
 	if err := validateProtectHost(host); err != nil {
 		s.renderDeploymentError(w, r, err.Error())

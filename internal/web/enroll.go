@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
+	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 )
 
 //go:embed install/diy-port.sh
@@ -147,7 +149,7 @@ func (s *Server) handleHostAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 // quickInstallCommand builds the one line an operator runs on the target host.
-func quickInstallCommand(base, token, console, name, parent, accel string) string {
+func quickInstallCommand(base, token, console, name, parent, accel string, allowPlain bool) string {
 	args := []string{
 		"--orchestrator", base,
 		"--token", token,
@@ -158,12 +160,24 @@ func quickInstallCommand(base, token, console, name, parent, accel string) strin
 	if parent != "" {
 		args = append(args, "--parent-iface", parent)
 	}
+	if allowPlain && plaintextURL(base) {
+		args = append(args, "--allow-plaintext")
+	}
 	quoted := make([]string, 0, len(args))
 	for _, a := range args {
 		quoted = append(quoted, shellQuote(a))
 	}
 	return "curl -fsSL " + shellQuote(base+"/install/diy-port.sh") +
 		" | sudo sh -s -- " + strings.Join(quoted, " ")
+}
+
+// plaintextURL reports whether base needs an explicit plaintext opt-in.
+func plaintextURL(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	return !netpolicy.PlaintextHostAllowed(u.Hostname())
 }
 
 func shellQuote(s string) string {
@@ -181,8 +195,14 @@ func setupGuideURL(kind string) string {
 	return ""
 }
 
-func validateQuickForm(console, name, parent, accel string) error {
-	if !consoleHostPattern.MatchString(console) {
+// validateQuickForm checks the install settings. The console is required
+// only for diy-port; diy-key accepts one optionally and the caller clears it
+// for diy-sdwan, which has none.
+func validateQuickForm(kind, console, name, parent, accel string) error {
+	switch {
+	case console == "" && kind == "diy-port":
+		return errors.New("console host is required for diy-port")
+	case console != "" && !consoleHostPattern.MatchString(console):
 		return errors.New("console host must be an IP address or hostname, optionally with a port")
 	}
 	if !instanceNamePattern.MatchString(name) {

@@ -34,6 +34,27 @@ func TestCameras(t *testing.T) {
 	}
 }
 
+func TestCamerasRefuseRedirect(t *testing.T) {
+	var targetHits int
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	first := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/stolen", http.StatusFound)
+	}))
+	defer first.Close()
+
+	c := Client{Host: first.URL, APIKey: "test-key", Insecure: true}
+	if _, err := c.Cameras(context.Background()); err == nil {
+		t.Fatal("redirect was followed")
+	}
+	if targetHits != 0 {
+		t.Fatalf("redirect target received %d requests", targetHits)
+	}
+}
+
 func TestCameraEndpoint(t *testing.T) {
 	cases := map[string]string{
 		"192.0.2.10:7442":         "https://192.0.2.10/proxy/protect/integration/v1/cameras",

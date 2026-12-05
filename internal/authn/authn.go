@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,6 +34,15 @@ const (
 	minPassword   = 12
 	pbkdf2Iter    = 600_000
 	pbkdf2KeyLen  = 32
+
+	// Failed password attempts per client before it must wait, and the
+	// window they are counted in.
+	maxLoginFailures = 5
+	loginWindow      = 15 * time.Minute
+	// maxConcurrentHashes caps simultaneous PBKDF2 runs, so a flood of
+	// login posts cannot pin every CPU.
+	maxConcurrentHashes = 2
+	sessionTTL          = 24 * time.Hour
 )
 
 // OIDCConfig is the persisted provider configuration. Secrets never leave the
@@ -49,6 +59,11 @@ type file struct {
 	PasswordHash       string      `json:"password_hash,omitempty"`
 	LocalLoginDisabled bool        `json:"local_login_disabled,omitempty"`
 	OIDC               *OIDCConfig `json:"oidc,omitempty"`
+	// SessionGeneration invalidates every issued session when it changes:
+	// password set or changed, local login toggled, credential reset.
+	SessionGeneration uint64 `json:"session_generation,omitempty"`
+	// RevokedSessions holds logged-out session IDs until their expiry.
+	RevokedSessions map[string]time.Time `json:"revoked_sessions,omitempty"`
 }
 
 // Status is the safe settings-page view.
@@ -82,6 +97,19 @@ type Manager struct {
 
 	loginPage *template.Template
 	setupPage *template.Template
+
+	// setupCode must accompany the first-run setup form. It is printed to
+	// the log only, so reaching /auth/setup over the network is not enough.
+	setupCode string
+
+	failMu   sync.Mutex
+	failures map[string]*failureWindow
+	hashSem  chan struct{}
+}
+
+type failureWindow struct {
+	count int
+	start time.Time
 }
 
 func New(path string, sessionKey []byte, secure bool) (*Manager, error) {
@@ -98,11 +126,38 @@ func New(path string, sessionKey []byte, secure bool) (*Manager, error) {
 		now:        time.Now,
 		loginPage:  template.Must(template.New("login").Parse(loginTemplate)),
 		setupPage:  template.Must(template.New("setup").Parse(setupTemplate)),
+		failures:   make(map[string]*failureWindow),
+		hashSem:    make(chan struct{}, maxConcurrentHashes),
 	}
 	if err := m.load(); err != nil {
 		return nil, err
 	}
+	if m.NeedsSetup() {
+		if err := m.newSetupCode(); err != nil {
+			return nil, err
+		}
+	}
 	return m, nil
+}
+
+// SetupCode returns the one-time code the first-run form requires, or "" once
+// an administrator exists. The caller prints it to the operator's log.
+func (m *Manager) SetupCode() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.setupCode
+}
+
+func (m *Manager) newSetupCode() error {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return err
+	}
+	code := fmt.Sprintf("%x-%x-%x-%x", b[0:2], b[2:4], b[4:6], b[6:8])
+	m.mu.Lock()
+	m.setupCode = code
+	m.mu.Unlock()
+	return nil
 }
 
 func (m *Manager) SetLogger(logger Logger) { m.logger = logger }
@@ -215,10 +270,26 @@ func (m *Manager) ClearLocalPassword() error {
 	m.cfg.Username = ""
 	m.cfg.PasswordHash = ""
 	m.cfg.LocalLoginDisabled = false
-	return m.saveLocked()
+	m.cfg.SessionGeneration++
+	if err := m.saveLocked(); err != nil {
+		return err
+	}
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return err
+	}
+	m.setupCode = fmt.Sprintf("%x-%x-%x-%x", b[0:2], b[2:4], b[4:6], b[6:8])
+	return nil
 }
 
+// SetPassword sets the local credential and ends every existing session.
 func (m *Manager) SetPassword(username, password string) error {
+	return m.setPassword(username, password, false)
+}
+
+// setPassword with initial set refuses to overwrite an existing credential,
+// so two racing first-run submissions cannot both succeed.
+func (m *Manager) setPassword(username, password string, initial bool) error {
 	username = strings.TrimSpace(username)
 	if len(username) < 3 {
 		return errors.New("username must be at least 3 characters")
@@ -226,22 +297,93 @@ func (m *Manager) SetPassword(username, password string) error {
 	if len(password) < minPassword {
 		return fmt.Errorf("password must be at least %d characters", minPassword)
 	}
-	hash, err := hashPassword(password)
+	hash, err := m.hash(password)
 	if err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if initial && m.cfg.Username != "" && m.cfg.PasswordHash != "" {
+		return errSetupDone
+	}
 	m.cfg.Username = username
 	m.cfg.PasswordHash = hash
-	return m.saveLocked()
+	m.cfg.SessionGeneration++
+	if err := m.saveLocked(); err != nil {
+		return err
+	}
+	m.setupCode = ""
+	return nil
+}
+
+var errSetupDone = errors.New("an administrator already exists")
+
+// hash and verify run PBKDF2 under the concurrency cap.
+func (m *Manager) hash(password string) (string, error) {
+	m.hashSem <- struct{}{}
+	defer func() { <-m.hashSem }()
+	return hashPassword(password)
+}
+
+func (m *Manager) verify(encoded, password string) bool {
+	m.hashSem <- struct{}{}
+	defer func() { <-m.hashSem }()
+	return verifyPassword(encoded, password)
+}
+
+// throttled reports whether client has used up its failed attempts.
+func (m *Manager) throttled(client string) bool {
+	m.failMu.Lock()
+	defer m.failMu.Unlock()
+	f := m.failures[client]
+	if f == nil {
+		return false
+	}
+	if m.now().Sub(f.start) > loginWindow {
+		delete(m.failures, client)
+		return false
+	}
+	return f.count >= maxLoginFailures
+}
+
+func (m *Manager) recordFailure(client string) {
+	m.failMu.Lock()
+	defer m.failMu.Unlock()
+	now := m.now()
+	if len(m.failures) > 10000 {
+		for k, f := range m.failures {
+			if now.Sub(f.start) > loginWindow {
+				delete(m.failures, k)
+			}
+		}
+	}
+	f := m.failures[client]
+	if f == nil || now.Sub(f.start) > loginWindow {
+		f = &failureWindow{start: now}
+		m.failures[client] = f
+	}
+	f.count++
+}
+
+func (m *Manager) clearFailures(client string) {
+	m.failMu.Lock()
+	delete(m.failures, client)
+	m.failMu.Unlock()
+}
+
+func clientHost(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 func (m *Manager) ChangePassword(current, password string) error {
 	m.mu.RLock()
 	username, hash := m.cfg.Username, m.cfg.PasswordHash
 	m.mu.RUnlock()
-	if !verifyPassword(hash, current) {
+	if !m.verify(hash, current) {
 		return errors.New("current password is incorrect")
 	}
 	return m.SetPassword(username, password)
@@ -253,6 +395,9 @@ func (m *Manager) SetLocalDisabled(disabled bool, oidcActive bool) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.cfg.LocalLoginDisabled != disabled {
+		m.cfg.SessionGeneration++
+	}
 	m.cfg.LocalLoginDisabled = disabled
 	return m.saveLocked()
 }
@@ -363,12 +508,22 @@ func (m *Manager) loginPostHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "local login is disabled", http.StatusForbidden)
 		return
 	}
+	client := clientHost(r)
+	if m.throttled(client) {
+		m.log("admin_login_throttled", strings.TrimSpace(r.FormValue("username")))
+		w.Header().Set("Retry-After", fmt.Sprint(int(loginWindow.Seconds())))
+		http.Error(w, "too many failed sign-in attempts; try again later", http.StatusTooManyRequests)
+		return
+	}
 	m.mu.RLock()
 	username, hash := m.cfg.Username, m.cfg.PasswordHash
 	m.mu.RUnlock()
 	formUser := strings.TrimSpace(r.FormValue("username"))
 	formPass := r.FormValue("password")
-	if username == "" || formUser != username || !verifyPassword(hash, formPass) {
+	// Verify even for a wrong username, so timing does not reveal it.
+	passOK := m.verify(hash, formPass)
+	if username == "" || formUser != username || !passOK {
+		m.recordFailure(client)
 		m.log("admin_login_failed", formUser)
 		m.renderPage(w, r, m.loginPage, pageData{
 			Title: "Sign in", Username: formUser, Error: "Invalid username or password.",
@@ -376,8 +531,9 @@ func (m *Manager) loginPostHandler(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	m.clearFailures(client)
 	m.log("admin_login", username)
-	m.setSession(w, username)
+	m.setSession(w, username, "")
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
@@ -398,23 +554,49 @@ func (m *Manager) setupPostHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid CSRF token", http.StatusForbidden)
 		return
 	}
+	client := clientHost(r)
+	if m.throttled(client) {
+		http.Error(w, "too many failed setup attempts; try again later", http.StatusTooManyRequests)
+		return
+	}
 	username := strings.TrimSpace(r.FormValue("username"))
 	password := r.FormValue("password")
 	confirm := r.FormValue("confirm")
+	code := strings.TrimSpace(r.FormValue("setup_code"))
+	want := m.SetupCode()
+	if want == "" || subtle.ConstantTimeCompare([]byte(code), []byte(want)) != 1 {
+		m.recordFailure(client)
+		m.log("admin_setup_denied", username)
+		m.renderPage(w, r, m.setupPage, pageData{Title: "Create administrator", Username: username,
+			Error: "The setup code does not match. It is printed in the orchestrator log at startup."})
+		return
+	}
 	if password != confirm {
 		m.renderPage(w, r, m.setupPage, pageData{Title: "Create administrator", Username: username, Error: "Passwords do not match."})
 		return
 	}
-	if err := m.SetPassword(username, password); err != nil {
+	if err := m.setPassword(username, password, true); err != nil {
+		if errors.Is(err, errSetupDone) {
+			http.Redirect(w, r, "/auth/login", http.StatusFound)
+			return
+		}
 		m.renderPage(w, r, m.setupPage, pageData{Title: "Create administrator", Username: username, Error: err.Error()})
 		return
 	}
+	m.clearFailures(client)
 	m.log("admin_setup", username)
-	m.setSession(w, username)
+	m.setSession(w, username, "")
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 func (m *Manager) logoutHandler(w http.ResponseWriter, r *http.Request) {
+	if s, ok := m.session(r); ok {
+		if err := m.revoke(s); err != nil {
+			http.Error(w, "could not end the session", http.StatusInternalServerError)
+			return
+		}
+		m.log("admin_logout", s.Subject)
+	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, "/auth/login", http.StatusFound)
 }
@@ -428,21 +610,40 @@ func (m *Manager) LoginPageHandler(w http.ResponseWriter, r *http.Request) {
 	m.loginPageHandler(w, r)
 }
 
-func (m *Manager) setSession(w http.ResponseWriter, username string) {
-	session := websession.Session{
-		Subject: username,
-		Expiry:  m.now().Add(24 * time.Hour),
-	}
-	value, err := websession.Sign(m.sessionKey, session)
+// NewSessionValue signs a session for subject with a fresh ID and the current
+// generation. OIDC sign-in uses it too, so every session can be revoked.
+func (m *Manager) NewSessionValue(subject, email string) (string, error) {
+	id, err := randomToken()
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
+		return "", err
+	}
+	m.mu.RLock()
+	gen := m.cfg.SessionGeneration
+	m.mu.RUnlock()
+	return websession.Sign(m.sessionKey, websession.Session{
+		ID: id, Generation: gen, Subject: subject, Email: email,
+		Expiry: m.now().Add(sessionTTL),
+	})
+}
+
+// IssueSession sets the session cookie for an authenticated subject.
+func (m *Manager) IssueSession(w http.ResponseWriter, subject, email string) error {
+	value, err := m.NewSessionValue(subject, email)
+	if err != nil {
+		return err
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: value, Path: "/", HttpOnly: true,
 		Secure: m.secure, SameSite: http.SameSiteLaxMode,
-		MaxAge: int((24 * time.Hour).Seconds()),
+		MaxAge: int(sessionTTL.Seconds()),
 	})
+	return nil
+}
+
+func (m *Manager) setSession(w http.ResponseWriter, username, email string) {
+	if err := m.IssueSession(w, username, email); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+	}
 }
 
 func (m *Manager) session(r *http.Request) (websession.Session, bool) {
@@ -451,10 +652,35 @@ func (m *Manager) session(r *http.Request) (websession.Session, bool) {
 		return websession.Session{}, false
 	}
 	s, err := websession.Parse(m.sessionKey, c.Value)
-	if err != nil {
+	if err != nil || s.ID == "" {
+		return websession.Session{}, false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if s.Generation != m.cfg.SessionGeneration {
+		return websession.Session{}, false
+	}
+	if _, revoked := m.cfg.RevokedSessions[s.ID]; revoked {
 		return websession.Session{}, false
 	}
 	return s, true
+}
+
+// revoke records a logged-out session until it would have expired anyway.
+func (m *Manager) revoke(s websession.Session) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	if m.cfg.RevokedSessions == nil {
+		m.cfg.RevokedSessions = make(map[string]time.Time)
+	}
+	for id, exp := range m.cfg.RevokedSessions {
+		if now.After(exp) {
+			delete(m.cfg.RevokedSessions, id)
+		}
+	}
+	m.cfg.RevokedSessions[s.ID] = s.Expiry
+	return m.saveLocked()
 }
 
 func (m *Manager) Middleware(next http.Handler) http.Handler {
@@ -597,7 +823,9 @@ const setupTemplate = `<!doctype html>
 {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
 <form method="post" action="/auth/setup">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>Username<input name="username" value="{{.Username}}" autocomplete="username" required autofocus></label>
+<label>Setup code<input name="setup_code" autocomplete="off" required autofocus placeholder="xxxx-xxxx-xxxx-xxxx"></label>
+<p class="hint">The orchestrator prints this one-time code to its log at startup.</p>
+<label>Username<input name="username" value="{{.Username}}" autocomplete="username" required></label>
 <label>Password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
 <label>Confirm password<input name="confirm" type="password" autocomplete="new-password" minlength="12" required></label>
 <button class="btn primary" type="submit">Create administrator</button>

@@ -53,3 +53,25 @@ func TestLoadPepperUsesEnvironmentOverride(t *testing.T) {
 		t.Fatalf("pepper length = %d", len(pepper))
 	}
 }
+
+func TestValidatePosturePlaintextPublicURL(t *testing.T) {
+	for _, tc := range []struct {
+		name, listen, public string
+		allow, wantErr       bool
+	}{
+		{"loopback relay, http private url", "127.0.0.1:8097", "http://10.0.0.5:8099", false, false}, // leak-allow: test address
+		{"loopback relay, http CGNAT url", "127.0.0.1:8097", "http://100.64.0.1:8099", false, false}, // leak-allow: test address
+		{"http public url", "127.0.0.1:8097", "http://8.8.8.8:8099", false, true},
+		{"http public url, opted in", "127.0.0.1:8097", "http://8.8.8.8:8099", true, false},
+		{"http link-local url", "127.0.0.1:8097", "http://169.254.1.1:8099", false, true}, // leak-allow: test address
+		{"https public url", "127.0.0.1:8097", "https://orch.example", false, false},
+		{"http loopback url", "127.0.0.1:8097", "http://127.0.0.1:8097", false, false},
+		{"no public url on loopback", "127.0.0.1:8097", "", false, false},
+		{"not a url", "127.0.0.1:8097", "orch.example", false, true},
+	} {
+		err := validatePosture(tc.listen, "", "", false, tc.allow, tc.public)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("%s: err = %v, wantErr %v", tc.name, err, tc.wantErr)
+		}
+	}
+}

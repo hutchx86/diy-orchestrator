@@ -558,8 +558,21 @@ What the implementation does:
 - **CSRF**: a double-submit token for every state-changing admin request.
 - **Security headers**: CSP without inline script, `nosniff`, `DENY` framing,
   `no-referrer`, HSTS under TLS.
-- **Loopback-only dev mode**: `-dev-insecure-no-auth` refuses a non-loopback
-  listen.
+- **Local administrator always on**: `-dev-insecure-no-auth` is ignored. First
+  setup needs the one-time code from the log. Five failed sign-ins per address
+  lock it out for 15 minutes, and at most two password hashes run at once.
+- **Revocable sessions**: each session carries an ID and a generation. Logout
+  revokes the ID; a password change, credential reset or local-login toggle
+  bumps the generation and ends every session, OIDC sessions included.
+- **OIDC email verification**: with an allowlist, the ID token must carry
+  `email_verified: true` unless `-oidc-allow-unverified-email` is set.
+- **Plaintext opt-in**: an `http://` `-public-url` on a non-loopback host needs
+  `-allow-plaintext`; installers and the host agent refuse plaintext code
+  downloads unless given `--allow-plaintext` / `DIY_HOST_ALLOW_PLAINTEXT=1`.
+- **Command secrets**: secret parameters are replaced with `[redacted]` once a
+  command finishes, and each project keeps at most 100 finished commands.
+- **Protect pinning**: the API key is only sent to the console saved with it.
+  Settings saved before pinning must be saved again.
 - **Audit log**: append-only JSON lines for project creation, key creation,
   rotation, revocation, accepted reports, rejected auth and rate limits. No
   tokens or hashes.

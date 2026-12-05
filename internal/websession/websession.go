@@ -15,9 +15,14 @@ import (
 
 // Session is the signed cookie payload.
 type Session struct {
-	Subject string    `json:"sub"`
-	Email   string    `json:"email"`
-	Expiry  time.Time `json:"exp"`
+	// ID identifies one session so a logout can revoke it.
+	ID string `json:"sid,omitempty"`
+	// Generation must match the issuer's current generation; bumping it
+	// ends every session at once.
+	Generation uint64    `json:"gen,omitempty"`
+	Subject    string    `json:"sub"`
+	Email      string    `json:"email"`
+	Expiry     time.Time `json:"exp"`
 }
 
 // ErrInvalidSession covers a missing, malformed, tampered or expired cookie.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -73,6 +74,15 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeControlError(w, err)
 		return
+	}
+	success := req.Status == string(control.StatusSucceeded)
+	s.finishRetryKeys(cmd.ID, success)
+	if success && cmd.Action == "host.undeploy" {
+		if projectID, _ := cmd.Params["project_id"].(string); projectID != "" {
+			if err := s.cfg.Store.SetHostInstall(projectID, nil); err != nil && !errors.Is(err, store.ErrNotFound) {
+				log.Printf("web: clear host install for %s: %v", projectID, err)
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"command": cmd})
 }
@@ -724,6 +734,36 @@ func (s *Server) checkCommandPreconditions(project store.ProjectView, actionName
 			}
 		}
 		return errors.New("the selected site is not in the hub's last report")
+	case "host.deploy", "host.undeploy":
+		// The host agent runs these as root. Accept only a deployment that
+		// is assigned to this host, and install settings the forms accept.
+		projectID, _ := params["project_id"].(string)
+		target, ok := s.cfg.Store.Get(strings.TrimSpace(projectID))
+		if !ok || target.HostID != project.ID {
+			return errors.New("project_id must name a deployment assigned to this host")
+		}
+		if actionName == "host.undeploy" {
+			return nil
+		}
+		text := func(key string) string {
+			v, _ := params[key].(string)
+			return strings.TrimSpace(v)
+		}
+		kind, instance, accel := text("kind"), text("instance_name"), text("accel")
+		if kind != target.Kind {
+			return errors.New("kind must match the deployment's kind")
+		}
+		if instance == "" {
+			instance = "main"
+		}
+		if accel == "" {
+			accel = "auto"
+		}
+		console := text("console")
+		if kind == "diy-sdwan" {
+			console = ""
+		}
+		return validateQuickForm(kind, console, instance, text("parent_iface"), accel)
 	case "instance.destroy":
 		name, _ := params["name"].(string)
 		confirm, _ := params["confirm_name"].(string)

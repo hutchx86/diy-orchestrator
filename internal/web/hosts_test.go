@@ -16,7 +16,7 @@ import (
 )
 
 func TestHostInstallCommand(t *testing.T) {
-	cmd := hostInstallCommand("https://orchestrator.example", "diyo_enroll_test")
+	cmd := hostInstallCommand("https://orchestrator.example", "diyo_enroll_test", false)
 	for _, want := range []string{"/install/diy-host.sh", "--orchestrator", "--token", "sudo sh"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("host install command missing %q: %s", want, cmd)
@@ -377,6 +377,10 @@ func TestHostRetryReissuesInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, hostControl, err := st.AddKey(host.ID, "control", []string{apikey.ScopeControl}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	dep, _, err := st.CreateProject("port-1", "diy-port", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -427,8 +431,31 @@ func TestHostRetryReissuesInstall(t *testing.T) {
 			active[scope]++
 		}
 	}
+	if active[apikey.ScopeReport] != 2 || active[apikey.ScopeControl] != 2 {
+		t.Fatalf("active scopes after retry = %+v, want old and new keys active", active)
+	}
+	if _, ok := srv.cfg.Control.Next(host.ID); !ok {
+		t.Fatal("retry command was not delivered")
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/commands/"+commands[0].ID+"/result",
+		strings.NewReader(`{"status":"succeeded","result":{"deployed":true}}`))
+	req.Header.Set("Authorization", "Bearer "+hostControl)
+	req.Header.Set("Content-Type", "application/json")
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusOK {
+		t.Fatalf("result = %d: %s", rr.Code, rr.Body.String())
+	}
+	got, _ = st.Get(dep.ID)
+	active = map[string]int{}
+	for _, key := range got.Keys {
+		if key.RevokedAt != nil {
+			continue
+		}
+		for _, scope := range key.Scopes {
+			active[scope]++
+		}
+	}
 	if active[apikey.ScopeReport] != 1 || active[apikey.ScopeControl] != 1 {
-		t.Fatalf("active scopes = %+v, want one report and one control", active)
+		t.Fatalf("active scopes after success = %+v, want one report and one control", active)
 	}
 }
 

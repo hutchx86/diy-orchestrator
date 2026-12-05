@@ -251,3 +251,46 @@ func TestSecretRedaction(t *testing.T) {
 		t.Fatalf("list params = %#v", list[0].Params)
 	}
 }
+
+func TestFinishedCommandsDropSecretsAndAreCapped(t *testing.T) {
+	m := New(nil)
+	cmd, err := m.Submit("host", "diy-host", "host.deploy", map[string]any{
+		"project_id": "p1", "project_name": "one", "kind": "diy-port", "token": "diyoe_secret",
+	}, true, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := m.Next("host"); !ok || got.Params["token"] != "diyoe_secret" {
+		t.Fatalf("agent did not receive the token: %+v", got.Params)
+	}
+	if _, err := m.Result("host", cmd.ID, "succeeded", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	stored := m.commands[cmd.ID].Params["token"]
+	m.mu.Unlock()
+	if stored != "[redacted]" {
+		t.Fatalf("finished command still holds the token: %v", stored)
+	}
+
+	for i := 0; i < maxFinishedPerProject+10; i++ {
+		c, err := m.Submit("busy", "diy-host", "host.update", nil, true, "admin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Cancel("busy", c.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := m.Submit("busy", "diy-host", "host.update", nil, true, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Sweep()
+	if n := len(m.List("busy", 0)); n != maxFinishedPerProject+1 {
+		t.Fatalf("history length = %d, want %d", n, maxFinishedPerProject+1)
+	}
+	if _, ok := m.Get("busy", pending.ID); !ok {
+		t.Fatal("pruning dropped a pending command")
+	}
+}

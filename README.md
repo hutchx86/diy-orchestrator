@@ -12,9 +12,10 @@ latest monitoring report pushed by each `diy-*` device.**
 </div>
 
 > [!WARNING]
-> This service issues credentials. Run it behind TLS or a trusted reverse
-> proxy, keep `-dev-insecure-no-auth` on loopback, and store issued keys in the
-> project's secret store, never in a repository or a world-readable file.
+> This service issues credentials and tells root agents what to install. Run it
+> behind TLS or a trusted reverse proxy, use `-allow-plaintext` only on a
+> trusted lab network, and store issued keys in the project's secret store,
+> never in a repository or a world-readable file.
 
 > [!NOTE]
 > Not affiliated with Ubiquiti Inc. No vendor firmware or binaries are
@@ -29,8 +30,9 @@ go build ./...
 ```
 
 Open `http://127.0.0.1:8095/`. `-mock` seeds three synthetic deployments in a
-temporary state directory and disables admin auth on loopback only. For a real
-one, open `/deployments`, choose **New deployment**, pick the diy-suite project,
+temporary state directory; the first visit still asks you to create the local
+administrator, and the setup code is printed in the log. For a real one, open
+`/deployments`, choose **New deployment**, pick the diy-suite project,
 then **Quick install**, **Manual install** or **Import existing**. Quick hands
 you one command that installs diy-port and redeems a single-use enrollment
 token; the other two show the report endpoint and keys once. The full contract
@@ -220,14 +222,17 @@ install -m 0755 diyorchestrator /usr/local/bin/diyorchestrator
 install -d -m 0700 /var/lib/diy-orchestrator
 ```
 
-Run on loopback with local dev auth:
+Run on loopback:
 
 ```
 diyorchestrator \
   -state-dir /var/lib/diy-orchestrator \
-  -listen 127.0.0.1:8095 \
-  -dev-insecure-no-auth
+  -listen 127.0.0.1:8095
 ```
+
+The first start logs a one-time setup code. Open `/auth/setup`, enter that code
+and create the local administrator. The code is required so that reaching the
+setup page over the network is not enough to claim the instance.
 
 Choose **New deployment** in the UI. The flow is project first, then method:
 
@@ -290,8 +295,25 @@ publish the same assets as a GitHub release. The host agent reports CPU, memory,
 disk, temperature where available, load average and OS facts, and implements
 `host.update`, `host.deploy` and `host.undeploy`.
 
+The host installer and the agent refuse to fetch binaries or installers from an
+`http://` orchestrator that is not on loopback: the checksum comes from the same
+server, so it does not protect against someone on the network path. On a
+trusted lab network add `--allow-plaintext` to the installer; it writes
+`DIY_HOST_ALLOW_PLAINTEXT=1` to `/etc/diy-host/env`, and the agent then passes
+`--allow-plaintext` to integration installers. For a private orchestrator CA,
+pass `--ca /path/to/ca.pem`; the installer uses it for asset downloads and
+enrollment, writes `DIY_ORCHESTRATOR_CA`, and the agent forwards the path to
+integration installers. The agent also validates `project_id` and instance
+names in commands, refuses a truncated download, and runs only one diy-sdwan hub
+per host.
+
 The host page can install a diy-port, diy-key or diy-sdwan deployment, reinstall
-it with rotated keys, uninstall its unit and show its command history. diy-key
+it with new keys, uninstall its unit and show its command history. The console
+is required for diy-port, optional for diy-key and not used for diy-sdwan. A
+reinstall issues new keys and revokes the old ones only after the command is
+queued, so a failed retry leaves the running deployment connected. A diy-key
+reinstall keeps the instance's own `DIYKEY_*` lines in `diykey.env`, and
+uninstall removes only the orchestrator lines. diy-key
 needs `git`, Python 3 with venv support, and systemd on the target;
 PostgreSQL/pgvector and the optional models remain separate setup. diy-sdwan is
 installed as a full WireGuard hub with `-manage-hub-wg`, needs `git`, Go,
@@ -317,7 +339,12 @@ diyorchestrator \
 `packaging/caddy/Caddyfile.example` is a minimal Caddy front end. Set the OIDC
 redirect URL to the HTTPS callback, add the host agents with the HTTPS endpoint,
 and do not expose the plaintext relay on a public interface. The relay's private
-source filter is a development aid, not a substitute for TLS.
+source filter is a development aid, not a substitute for TLS. The relay caps
+concurrent connections (`-max-conns`, default 256) and closes connections idle
+for five minutes. It forwards raw TCP, so the orchestrator sees relayed clients
+as loopback: do not include loopback in `-trusted-proxy` while the relay runs.
+`X-Forwarded-For` is read from the right, so only hops appended by trusted
+proxies are skipped.
 
 The built-in `-tls-cert` and `-tls-key` flags are an alternative when no proxy is
 used. Keep the state directory on persistent storage and back it up before
@@ -339,14 +366,15 @@ changing the certificate or proxy.
 | `-tls-cert`, `-tls-key` | empty | Serve TLS directly |
 | `-behind-tls-proxy` | false | TLS is terminated by a trusted proxy |
 | `-trusted-proxy` | empty | Comma-separated CIDRs allowed to supply `X-Forwarded-For` / `X-Real-IP` |
-| `-allow-plaintext` | false | Explicitly allow plaintext on a non-loopback address |
-| `-dev-insecure-no-auth` | false | Disable admin auth, loopback only |
+| `-allow-plaintext` | false | Allow plaintext HTTP on a non-loopback listen address or an `http://` `-public-url`; generated install commands then carry `--allow-plaintext`. Trusted lab networks only |
+| `-dev-insecure-no-auth` | false | Deprecated and ignored: the local administrator login is always required |
 | `-oidc-issuer` | empty | Authentik issuer URL |
 | `-oidc-client-id` | empty | Authentik client ID |
 | `-oidc-client-secret` | empty | Authentik client secret, or the environment variable |
 | `-oidc-redirect-url` | empty | OIDC callback URL |
 | `-oidc-allowed-emails` | empty | Comma-separated OIDC email allowlist |
 | `-oidc-allowed-domains` | empty | Comma-separated OIDC email domain allowlist |
+| `-oidc-allow-unverified-email` | false | With an allowlist, also accept emails the provider does not mark `email_verified` |
 | `-alert-webhook` | empty | URL for alert lifecycle webhook events |
 | `-mock` | false | Seed synthetic projects in a temporary state directory |
 
@@ -360,6 +388,7 @@ Environment variables:
 | `DIY_ORCHESTRATOR_OIDC_CLIENT_ID` | Authentik client ID |
 | `DIY_ORCHESTRATOR_OIDC_REDIRECT_URL` | OIDC callback URL |
 | `DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET` | Authentik client secret |
+| `DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL` | `1` sets `-oidc-allow-unverified-email` |
 | `DIY_ORCHESTRATOR_OIDC_ALLOWED_EMAILS` | Comma-separated OIDC email allowlist |
 | `DIY_ORCHESTRATOR_OIDC_ALLOWED_DOMAINS` | Comma-separated OIDC email domain allowlist |
 | `DIY_ORCHESTRATOR_ALERT_WEBHOOK` | URL for alert lifecycle webhook events |
@@ -447,8 +476,17 @@ the deployment page for the key status and expiry, then rotate or issue a new ke
 Fetch `/csrf` again and send its value in `X-CSRF-Token` with the same cookie.
 
 **The daemon refuses to start.** A non-loopback listen needs TLS, a trusted
-proxy, or an explicit `-allow-plaintext`, plus `-public-url` and OIDC. Dev mode
-is loopback only.
+proxy, or an explicit `-allow-plaintext`, plus `-public-url`. An `http://`
+`-public-url` on a non-loopback host also needs `-allow-plaintext`, even when
+the process listens on loopback behind a relay.
+
+**Sign-in returns 429.** Five failed passwords from one address lock that
+address out for 15 minutes. Behind the TCP relay every client shares the
+loopback address, so failures from anyone count against everyone; sign in with
+OIDC or wait for the window.
+
+**Setup asks for a code.** It is printed in the orchestrator log at startup and
+again after `-reset-local-password`.
 
 **Issued endpoints show the wrong host.** Set `-public-url` to the external
 base URL. Without it the endpoint is derived from the request Host header.

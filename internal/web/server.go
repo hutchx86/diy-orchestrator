@@ -47,7 +47,10 @@ type Config struct {
 	CookieSecure     bool
 	BehindTLSProxy   bool
 	TrustedProxies   []string
-	Now              func() time.Time
+	// AllowPlaintext adds --allow-plaintext to generated install commands
+	// when the public URL is http:// on a non-loopback host.
+	AllowPlaintext bool
+	Now            func() time.Time
 	// ProtectCameraNames fetches MAC -> name from a console. Tests replace it.
 	ProtectCameraNames func(host, apiKey string, insecure bool) (map[string]string, error)
 }
@@ -61,10 +64,22 @@ type Server struct {
 	oneTime *oneTime
 	now     func() time.Time
 
-	protectMu      sync.Mutex
-	protectCache   map[string]protectCacheEntry
-	protectBusy    map[string]bool
+	protectMu    sync.Mutex
+	protectCache map[string]protectCacheEntry
+	protectBusy  map[string]bool
+	// hostDeployMu serialises the duplicate check and project creation for
+	// host deployments, so two submissions cannot both pass the check.
+	hostDeployMu   sync.Mutex
 	trustedProxies []*net.IPNet
+
+	retryMu          sync.Mutex
+	retryRevocations map[string]retryRevocation
+}
+
+type retryRevocation struct {
+	ProjectID string
+	KeyIDs    []string
+	Actor     string
 }
 
 // New parses the embedded assets.
@@ -99,14 +114,15 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("web: static fs: %w", err)
 	}
 	srv := &Server{
-		cfg:          cfg,
-		tmpl:         tmpl,
-		static:       http.FileServer(http.FS(staticFS)),
-		limiter:      newLimiter(cfg.ReportsPerMinute, cfg.Now),
-		oneTime:      newOneTime(),
-		now:          cfg.Now,
-		protectCache: make(map[string]protectCacheEntry),
-		protectBusy:  make(map[string]bool),
+		cfg:              cfg,
+		tmpl:             tmpl,
+		static:           http.FileServer(http.FS(staticFS)),
+		limiter:          newLimiter(cfg.ReportsPerMinute, cfg.Now),
+		oneTime:          newOneTime(),
+		now:              cfg.Now,
+		protectCache:     make(map[string]protectCacheEntry),
+		protectBusy:      make(map[string]bool),
+		retryRevocations: make(map[string]retryRevocation),
 	}
 	for _, raw := range cfg.TrustedProxies {
 		raw = strings.TrimSpace(raw)
@@ -231,22 +247,27 @@ func (s *Server) proxyHeaders(next http.Handler) http.Handler {
 		if err != nil {
 			peer = r.RemoteAddr
 		}
-		ip := net.ParseIP(peer)
-		trusted := false
-		for _, network := range s.trustedProxies {
-			if ip != nil && network.Contains(ip) {
-				trusted = true
-				break
-			}
-		}
-		if !trusted {
+		if !s.trustedProxy(net.ParseIP(peer)) {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Each proxy appends the address it received the request from, so
+		// only the right-hand end of X-Forwarded-For is trustworthy. Walk it
+		// from the right and stop at the first hop that is not one of our
+		// proxies: that is the client. Anything further left was supplied
+		// by the client itself.
 		client := ""
-		for _, part := range strings.Split(r.Header.Get("X-Forwarded-For"), ",") {
-			if candidate := net.ParseIP(strings.TrimSpace(part)); candidate != nil {
-				client = candidate.String()
+		var hops []string
+		for _, header := range r.Header.Values("X-Forwarded-For") {
+			hops = append(hops, strings.Split(header, ",")...)
+		}
+		for i := len(hops) - 1; i >= 0; i-- {
+			candidate := net.ParseIP(strings.TrimSpace(hops[i]))
+			if candidate == nil {
+				break
+			}
+			client = candidate.String()
+			if !s.trustedProxy(candidate) {
 				break
 			}
 		}
@@ -260,6 +281,18 @@ func (s *Server) proxyHeaders(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) trustedProxy(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	for _, network := range s.trustedProxies {
+		if network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) admin(h http.Handler) http.Handler {
@@ -395,7 +428,7 @@ func (s *Server) newBase(w http.ResponseWriter, r *http.Request, title, subtitle
 		Active:   active,
 		CSRF:     s.csrfToken(w, r),
 		Now:      s.now(),
-		DevMode:  s.cfg.DevNoAuth,
+		DevMode:  s.cfg.DevNoAuth && s.cfg.Auth == nil && s.cfg.OIDC == nil,
 	}
 	if sess, ok := oidcauth.SessionFromContext(r.Context()); ok {
 		b.SessionEmail = sess.Email

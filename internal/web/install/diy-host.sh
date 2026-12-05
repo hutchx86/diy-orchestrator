@@ -14,6 +14,9 @@ OS=""
 STATE_DIR=""
 ENV_DIR="/etc/diy-host"
 NO_START=0
+ALLOW_PLAINTEXT=0
+PLAIN_NEEDS_FLAG=0
+CA=""
 
 say() { printf '==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -21,11 +24,13 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --allow-plaintext) ALLOW_PLAINTEXT=1; shift ;;
         --orchestrator) ORCH="${2:?}"; shift 2 ;;
         --token) TOKEN="${2:?}"; shift 2 ;;
         --binary) BINARY="${2:?}"; shift 2 ;;
         --binary-base) BINARY_BASE="${2:?}"; shift 2 ;;
         --state-dir) STATE_DIR="${2:?}"; shift 2 ;;
+        --ca) CA="${2:?}"; shift 2 ;;
         --no-start) NO_START=1; shift ;;
         -h|--help)
             cat <<EOF
@@ -33,7 +38,10 @@ Usage: install-diy-host.sh --orchestrator URL --token TOKEN [options]
   --binary PATH       use a local diy-host binary instead of downloading one
   --binary-base URL   release asset base URL
   --state-dir PATH    agent state directory
+  --ca PATH           CA bundle for the orchestrator certificate
   --no-start          install and configure but do not start the service
+  --allow-plaintext   accept an http:// orchestrator (trusted lab network only);
+                      also lets the agent download updates and installers over http
 EOF
             exit 0 ;;
         *) die "unknown argument: $1" ;;
@@ -42,8 +50,45 @@ done
 
 [ "$(id -u)" -eq 0 ] || die "run as root (the host agent manages systemd/launchd and network interfaces)"
 [ -n "$ORCH" ] || die "--orchestrator is required"
+plaintext_allowed() {
+    case "$1" in
+        localhost|127.*|10.*|192.168.*) return 0 ;;
+        172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 0 ;;
+        100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+url_host() {
+    h=${1#*://}
+    h=${h%%/*}
+    h=${h%%:*}
+    printf '%s' "$h"
+}
+case "$ORCH" in
+    https://*) ;;
+    http://*)
+        host=$(url_host "$ORCH")
+        if plaintext_allowed "$host"; then
+            warn "plaintext HTTP on private address $host"
+        else
+            [ "$ALLOW_PLAINTEXT" -eq 1 ] || die "http orchestrator is only accepted on a private address; --allow-plaintext is for a trusted lab network only"
+            PLAIN_NEEDS_FLAG=1
+            warn "plaintext HTTP to $ORCH: the agent binary, its checksum and the keys can be intercepted"
+        fi ;;
+    *) die "orchestrator URL must be https" ;;
+esac
+ORCH="${ORCH%/}"
+curl_ca() {
+    if [ -n "$CA" ]; then
+        curl --cacert "$CA" "$@"
+    else
+        curl "$@"
+    fi
+}
 [ -n "$BINARY_BASE" ] || BINARY_BASE="$ORCH/install/diy-host"
 [ -n "$TOKEN" ] || die "--token is required"
+case "$TOKEN" in diyoe_*) ;; *) die "the enrollment token must start with diyoe_" ;; esac
+case "$TOKEN" in *[!A-Za-z0-9_-]*) die "the enrollment token contains unsupported characters" ;; esac
 command -v curl >/dev/null 2>&1 || die "curl is required"
 
 case "$(uname -s)" in
@@ -92,18 +137,19 @@ else
         die "sha256sum or shasum is required to verify the download"
     fi
     say "downloading $ASSET"
-    curl -fsSL --max-time 120 "$BINARY_BASE/$ASSET" -o "$TMP/$ASSET" \
+    curl_ca -fsSL --max-time 120 "$BINARY_BASE/$ASSET" -o "$TMP/$ASSET" \
         || die "could not download $BINARY_BASE/$ASSET"
-    curl -fsSL --max-time 30 "$BINARY_BASE/$ASSET.sha256" -o "$TMP/$ASSET.sha256" \
+    curl_ca -fsSL --max-time 30 "$BINARY_BASE/$ASSET.sha256" -o "$TMP/$ASSET.sha256" \
         || die "could not download the checksum $BINARY_BASE/$ASSET.sha256"
     (cd "$TMP" && $CHECK "$ASSET.sha256") || die "binary checksum failed"
     install -m 0755 "$TMP/$ASSET" /usr/local/bin/diy-host
 fi
 
 say "redeeming enrollment token"
-RESP="$(curl -fsS --max-time 20 -X POST "$ORCH/api/v1/enroll" \
+# The token goes to curl on stdin, so it never appears in a process listing.
+RESP="$(printf '{"token":"%s"}' "$TOKEN" | curl_ca -fsS --max-time 20 -X POST "$ORCH/api/v1/enroll" \
     -H 'Content-Type: application/json' \
-    --data "{\"token\":\"$TOKEN\"}")" \
+    --data-binary @-)" \
     || die "enrollment failed; the token may be expired or already used"
 
 jsonstr() {
@@ -125,6 +171,12 @@ DIY_ORCHESTRATOR_ENDPOINT='$ORCH'
 DIY_ORCHESTRATOR_KEY='$REPORT_KEY'
 DIY_ORCHESTRATOR_CONTROL_KEY='$CONTROL_KEY'
 EOF
+if [ -n "$CA" ]; then
+    printf "DIY_ORCHESTRATOR_CA='%s'\n" "$CA" >> "$ENV_DIR/env"
+fi
+if [ "$PLAIN_NEEDS_FLAG" -eq 1 ]; then
+    printf "DIY_HOST_ALLOW_PLAINTEXT=1\n" >> "$ENV_DIR/env"
+fi
 chmod 0600 "$ENV_DIR/env"
 
 if [ "$OS" = linux ]; then
@@ -147,7 +199,9 @@ WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
     if [ "$NO_START" -eq 0 ]; then
-        systemctl enable --now diy-host
+        systemctl enable diy-host || die "could not enable diy-host"
+        systemctl restart diy-host || die "diy-host failed to start"
+        systemctl is-active --quiet diy-host || die "diy-host is not active after start"
         say "diy-host is running"
     else
         say "installed; start it with: systemctl enable --now diy-host"

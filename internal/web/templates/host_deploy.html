@@ -36,8 +36,8 @@
 
           <div class="field">
             <label for="console">Protect console</label>
-            <input id="console" name="console" required maxlength="253" value="{{.Console}}" placeholder="192.0.2.1" autocomplete="off">
-            <p class="hint">Console IP or hostname, optionally with a port. diy-port writes it to aiport.cfg.</p>
+            <input id="console" name="console" maxlength="253" value="{{.Console}}" placeholder="192.0.2.1" autocomplete="off">
+            <p class="hint">Console IP or hostname, optionally with a port. Required for diy-port, optional for diy-key, ignored for the diy-sdwan hub.</p>
           </div>
 
           <div class="field">

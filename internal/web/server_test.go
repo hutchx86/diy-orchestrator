@@ -16,7 +16,6 @@ import (
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
-	"github.com/hutchx86/diy-orchestrator/internal/websession"
 )
 
 func testServer(t *testing.T, perMinute int, now time.Time) (*Server, *store.Store) {
@@ -103,9 +102,7 @@ func TestSettingsRendersSecurityForms(t *testing.T) {
 	}
 	srv.cfg.Auth = auth
 	srv.cfg.DevNoAuth = false
-	session, err := websession.Sign(key, websession.Session{
-		Subject: "admin", Expiry: now.Add(time.Hour),
-	})
+	session, err := auth.NewSessionValue("admin", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -681,6 +678,19 @@ func TestProtectSettingsForm(t *testing.T) {
 	if _, ok, _ := st.Protect(p.ID); ok {
 		t.Fatal("key should be cleared")
 	}
+
+	// A legacy unpinned setting must not fall back to the console named by
+	// the last report when the operator saves with an empty host field.
+	if err := st.SetProtect(p.ID, store.ProtectSettings{APIKey: "legacy-key"}); err != nil {
+		t.Fatal(err)
+	}
+	rr = post(url.Values{"csrf": {csrf}})
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "Enter the Protect console host") {
+		t.Fatalf("unpinned save = %d: %s", rr.Code, rr.Body.String())
+	}
+	if settings, _, _ := st.Protect(p.ID); settings.APIKey != "legacy-key" || settings.Host != "" {
+		t.Fatalf("unpinned save changed settings: %+v", settings)
+	}
 }
 
 func TestDeleteUnfinishedDeployment(t *testing.T) {
@@ -1049,6 +1059,16 @@ func TestTrustedProxyClientIP(t *testing.T) {
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 	if got != "198.51.100.5:1234" {
 		t.Fatalf("untrusted peer address = %q", got)
+	}
+
+	// nginx's $proxy_add_x_forwarded_for appends the real peer to whatever
+	// the client sent, so a forged left-hand entry must be ignored.
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("X-Forwarded-For", "10.0.0.1, 198.51.100.7") // leak-allow: test address
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	if got != "198.51.100.7:0" {
+		t.Fatalf("spoofed X-Forwarded-For address = %q, want the right-most untrusted hop", got)
 	}
 }
 

@@ -185,11 +185,19 @@ control keys, issues a fresh token and queues `host.deploy` with `force:true`,
 so the agent runs the installer even when a success marker already exists.
 
 `host.undeploy` reads that marker. For diy-port it stops and disables the unit,
-removes the unit, drop-in and per-instance env file, reloads systemd and deletes
-the marker. For diy-key it calls the project's instance manager, removes the
-orchestrator env and deletes the marker. Both leave the integration's checkout
-and state data in place. The orchestrator project is not deleted automatically;
-delete it from its deployment page after the uninstall succeeds.
+removes the unit, drop-in and per-instance env file, removes the instance from
+the project registry so the name can be reused, reloads systemd and deletes the
+marker. For diy-key it calls the project's instance manager with
+`--keep-state`, removes the orchestrator env and deletes the marker. Both leave
+the integration's checkout and state data in place.
+
+For diy-sdwan it stops and disables the unit, takes the recorded WireGuard
+interface down, removes the generated WireGuard config, the IPv4 forwarding
+drop-in, the orchestrator env, reporter/control files and generated web
+password, reloads systemd and deletes the marker. The inventory, password hash
+and `/var/lib/sdwand` are retained as state. The orchestrator project is not
+deleted automatically; delete it from its deployment page after the uninstall
+succeeds.
 
 ### diy-sdwan
 

@@ -24,7 +24,7 @@ func TestPortProtectNames(t *testing.T) {
 	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProtect(p.ID, store.ProtectSettings{APIKey: "test-key", Insecure: true}); err != nil {
+	if err := st.SetProtect(p.ID, store.ProtectSettings{APIKey: "test-key", Host: "192.0.2.10:7442", Insecure: true}); err != nil {
 		t.Fatal(err)
 	}
 	var gotHost, gotKey string
@@ -96,7 +96,7 @@ func TestReportResponseCarriesCameraNames(t *testing.T) {
 	if err := st.RecordReport(p.ID, p.Keys[0].ID, seed, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetProtect(p.ID, store.ProtectSettings{APIKey: "test-key"}); err != nil {
+	if err := st.SetProtect(p.ID, store.ProtectSettings{APIKey: "test-key", Host: "192.0.2.10:7442"}); err != nil {
 		t.Fatal(err)
 	}
 	srv.cfg.ProtectCameraNames = func(host, key string, insecure bool) (map[string]string, error) {
@@ -188,5 +188,38 @@ func TestPortProjectShowsCamerasAndInstanceAction(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %q", want)
 		}
+	}
+}
+
+func TestUnpinnedProtectSettingsIgnoreReportedConsole(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "garage-port", "diy-port")
+	d := infoFrom(reportBody("diy-port", now))
+	d.States = []info.State{{Key: "console", Label: "Console", Value: "198.51.100.66", Severity: "ok"}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	// Settings saved before host pinning carry no host.
+	if err := st.SetProtect(p.ID, store.ProtectSettings{APIKey: "test-key"}); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	srv.cfg.ProtectCameraNames = func(host, key string, insecure bool) (map[string]string, error) {
+		called = true
+		return nil, nil
+	}
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	if called {
+		t.Fatal("the API key was sent to the console named by the report")
+	}
+	if !strings.Contains(rr.Body.String(), "predate console pinning") {
+		t.Fatal("page does not ask the operator to re-save the settings")
+	}
+	if names := srv.reportCameraNames(p); names != nil || called {
+		t.Fatalf("report path used the reported console: %v", names)
 	}
 }

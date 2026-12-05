@@ -40,6 +40,7 @@ func run() error {
 		hostname   = flag.String("hostname", "", "hostname override")
 		version    = flag.String("version", "dev", "agent version")
 		caFile     = flag.String("ca", "", "CA bundle for the orchestrator certificate (or DIY_ORCHESTRATOR_CA)")
+		allowPlain = flag.Bool("allow-plaintext", false, "allow updates and installers from an http:// orchestrator, lab networks only (or DIY_HOST_ALLOW_PLAINTEXT=1)")
 	)
 	flag.Parse()
 
@@ -54,6 +55,12 @@ func run() error {
 	}
 	if *caFile == "" {
 		*caFile = os.Getenv("DIY_ORCHESTRATOR_CA")
+	}
+	if !flagSet("allow-plaintext") {
+		switch strings.ToLower(strings.TrimSpace(os.Getenv("DIY_HOST_ALLOW_PLAINTEXT"))) {
+		case "1", "true", "yes", "on":
+			*allowPlain = true
+		}
 	}
 	if !flagSet("interval") {
 		if value := strings.TrimSpace(os.Getenv("DIY_ORCHESTRATOR_INTERVAL")); value != "" {
@@ -97,15 +104,17 @@ func run() error {
 	}
 
 	agent, err := hostagent.New(hostagent.Config{
-		Endpoint:   *endpoint,
-		ReportKey:  *reportKey,
-		ControlKey: *controlKey,
-		Hostname:   host,
-		Version:    *version,
-		Address:    detectAddress(*endpoint),
-		Interval:   *interval,
-		StateDir:   *stateDir,
-		HTTPClient: client,
+		Endpoint:       *endpoint,
+		ReportKey:      *reportKey,
+		ControlKey:     *controlKey,
+		Hostname:       host,
+		Version:        *version,
+		Address:        detectAddress(*endpoint),
+		Interval:       *interval,
+		StateDir:       *stateDir,
+		CAFile:         *caFile,
+		HTTPClient:     client,
+		AllowPlaintext: *allowPlain,
 	})
 	if err != nil {
 		return err

@@ -16,6 +16,8 @@ REPO="https://github.com/hutchx86/diy-key"
 REF="main"
 DIR="/opt/diy-key"
 CA=""
+ALLOW_PLAINTEXT=0
+PLAIN_OVERRIDE=0
 
 say() { printf '==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -34,11 +36,13 @@ Usage: diy-key-host-install.sh --orchestrator URL --name NAME [options]
   --ref BRANCH         git branch or tag (default: main)
   --dir PATH           checkout directory (default: /opt/diy-key)
   --ca PATH            CA bundle for a private orchestrator certificate
+  --allow-plaintext    accept an http:// orchestrator (trusted lab network only)
 EOF
 }
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --allow-plaintext) ALLOW_PLAINTEXT=1; shift ;;
         --orchestrator) ORCH="${2:?}"; shift 2 ;;
         --token)        TOKEN="${2:?}"; shift 2 ;;
         --name)         NAME="${2:?}"; shift 2 ;;
@@ -56,19 +60,49 @@ done
 [ "$(id -u)" -eq 0 ] || die "run as root"
 [ -n "$ORCH" ] || die "--orchestrator is required"
 [ -n "$TOKEN" ] || die "--token or DIY_ORCHESTRATOR_TOKEN is required"
+case "$TOKEN" in diyoe_*) ;; *) die "the enrollment token must start with diyoe_" ;; esac
+case "$TOKEN" in *[!A-Za-z0-9_-]*) die "the enrollment token contains unsupported characters" ;; esac
 case "$NAME" in *[!A-Za-z0-9_-]*|"") die "--name must be 1 to 12 letters, digits, '-' or '_'" ;; esac
 [ "${#NAME}" -le 12 ] || die "--name must be at most 12 characters"
 case "$PARENT" in *[!A-Za-z0-9_.:-]*) die "--parent-iface contains unsupported characters" ;; esac
 case "$CONSOLE" in *[!A-Za-z0-9.:-]*) die "--console contains unsupported characters" ;; esac
 case "$DIR" in *[!A-Za-z0-9/_.:-]*) die "--dir contains unsupported characters" ;; esac
 
+plaintext_allowed() {
+    case "$1" in
+        localhost|127.*|10.*|192.168.*) return 0 ;;
+        172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 0 ;;
+        100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+url_host() {
+    h=${1#*://}
+    h=${h%%/*}
+    h=${h%%:*}
+    printf '%s' "$h"
+}
 case "$ORCH" in
     https://*) ;;
-    http://127.0.0.1|http://127.0.0.1:*|http://localhost|http://localhost:*|http://\[::1\]|http://\[::1\]:*)
-        warn "plaintext HTTP is only acceptable on a loopback test" ;;
+    http://*)
+        host=$(url_host "$ORCH")
+        if plaintext_allowed "$host"; then
+            warn "plaintext HTTP on private address $host"
+        else
+            [ "$ALLOW_PLAINTEXT" -eq 1 ] || die "http orchestrator is only accepted on a private address; --allow-plaintext is for a trusted lab network only"
+            PLAIN_OVERRIDE=1
+            warn "plaintext HTTP to $ORCH: keys and installers can be intercepted on the network"
+        fi ;;
     *) die "orchestrator URL must be https" ;;
 esac
 ORCH="${ORCH%/}"
+curl_ca() {
+    if [ -n "$CA" ]; then
+        curl --cacert "$CA" "$@"
+    else
+        curl "$@"
+    fi
+}
 
 for cmd in git curl python3 systemctl; do
     command -v "$cmd" >/dev/null 2>&1 || die "$cmd is required"
@@ -93,24 +127,29 @@ say "installing diy-key requirements"
     || die "pip install failed"
 
 say "exchanging enrollment token with $ORCH"
-RESP="$(curl -fsS --max-time 20 -X POST "$ORCH/api/v1/enroll" \
+# The token goes to curl on stdin, so it never appears in a process listing.
+RESP="$(printf '{"token":"%s"}' "$TOKEN" | curl_ca -fsS --max-time 20 -X POST "$ORCH/api/v1/enroll" \
     -H 'Content-Type: application/json' \
-    --data "{\"token\":\"$TOKEN\"}")" \
+    --data-binary @-)" \
     || die "enrollment failed; the token may be expired or already used"
 
 jsonstr() {
     printf '%s' "$RESP" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"
 }
+jsonnum() {
+    printf '%s' "$RESP" | sed -n "s/.*\"$1\":\([0-9][0-9]*\).*/\1/p"
+}
 REPORT_ENDPOINT="$(jsonstr report_endpoint)"
 REPORT_KEY="$(jsonstr report_key)"
 CONTROL_KEY="$(jsonstr control_key)"
-INTERVAL="$(jsonstr interval_seconds)"
+INTERVAL="$(jsonnum interval_seconds)"
 [ -n "$REPORT_ENDPOINT" ] || die "enrollment response did not include a report endpoint"
 [ -n "$REPORT_KEY" ] || die "enrollment response did not include a report key"
 [ -n "$CONTROL_KEY" ] || die "enrollment response did not include a control key"
 [ -n "$INTERVAL" ] || INTERVAL=30
 
-UNIT="/etc/systemd/system/diy-key-instance-$NAME.service"
+UNIT_NAME="diy-key-instance-$NAME.service"
+UNIT="/etc/systemd/system/$UNIT_NAME"
 if [ ! -f "$UNIT" ]; then
     say "creating diy-key instance $NAME"
     set -- create "$NAME"
@@ -124,7 +163,17 @@ fi
 ENV_FILE="$DIR/diykey/instances/$NAME/diykey.env"
 install -d -m 0700 "$(dirname "$ENV_FILE")"
 umask 077
+# diykey.env also carries the instance's own DIYKEY_* settings. Keep every line
+# this installer does not own, and replace only the orchestrator keys.
+ENV_TMP="$ENV_FILE.tmp.$$"
 {
+    if [ -f "$ENV_FILE" ]; then
+        if [ -n "$CONSOLE" ]; then
+            grep -v -e '^DIY_ORCHESTRATOR_' -e '^DIYKEY_CONSOLE_HOST=' "$ENV_FILE" || true
+        else
+            grep -v '^DIY_ORCHESTRATOR_' "$ENV_FILE" || true
+        fi
+    fi
     printf 'DIY_ORCHESTRATOR_ENDPOINT=%s\n' "$REPORT_ENDPOINT"
     printf 'DIY_ORCHESTRATOR_KEY=%s\n' "$REPORT_KEY"
     printf 'DIY_ORCHESTRATOR_CONTROL_KEY=%s\n' "$CONTROL_KEY"
@@ -132,16 +181,20 @@ umask 077
     if [ -n "$CA" ]; then
         printf 'DIY_ORCHESTRATOR_CA=%s\n' "$CA"
     fi
+    if [ "$PLAIN_OVERRIDE" -eq 1 ]; then
+        printf 'DIY_ORCHESTRATOR_ALLOW_HTTP=1\n'
+    fi
     if [ -n "$CONSOLE" ]; then
         printf 'DIYKEY_CONSOLE_HOST=%s\n' "$CONSOLE"
     fi
-} > "$ENV_FILE"
-chmod 0600 "$ENV_FILE"
+} > "$ENV_TMP"
+chmod 0600 "$ENV_TMP"
+mv -f "$ENV_TMP" "$ENV_FILE"
 say "wrote orchestrator keys to $ENV_FILE (0600)"
 
 systemctl daemon-reload
-systemctl restart "$UNIT" || die "diy-key instance failed to restart"
+systemctl restart "$UNIT_NAME" || die "diy-key instance failed to restart"
 printf '\n'
 say "diy-key instance '$NAME' is installed and enrolled"
-printf '    unit   : %s\n' "$UNIT"
+printf '    unit   : %s\n' "$UNIT_NAME"
 printf '    note   : PostgreSQL/pgvector and optional models are separate setup\n'

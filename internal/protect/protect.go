@@ -55,6 +55,10 @@ func (c Client) Cameras(ctx context.Context) ([]Camera, error) {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // local consoles ship a self-signed cert
 		client = &http.Client{Timeout: client.Timeout, Transport: transport}
 	}
+	// X-API-KEY must never be replayed to a redirect target.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {

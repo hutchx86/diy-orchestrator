@@ -512,7 +512,7 @@ func TestUndeployKeyUsesInstanceManager(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(args), "core/instance_manager.py destroy main") {
+	if !strings.Contains(string(args), "core/instance_manager.py destroy main --keep-state") {
 		t.Fatalf("instance manager args = %s", args)
 	}
 	pwd, err := os.ReadFile(pwdFile)
@@ -605,9 +605,20 @@ func TestUndeploySDWANRemovesUnitAndEnv(t *testing.T) {
 		calls = append(calls, strings.Join(args, " "))
 		return nil
 	}
+	var wgCalls []string
+	a.runWGQuick = func(_ context.Context, args ...string) error {
+		wgCalls = append(wgCalls, strings.Join(args, " "))
+		return nil
+	}
 	unitPath := filepath.Join(root, "etc/systemd/system/sdwand.service")
 	envPath := filepath.Join(root, "etc/sdwand/env")
-	for path, content := range map[string]string{unitPath: "[Unit]\n", envPath: "DIY_ORCHESTRATOR_KEY=x\n"} {
+	confPath := filepath.Join(root, "etc/wireguard/wg0.conf")
+	forwarding := filepath.Join(root, "etc/sysctl.d/99-sdwand-forwarding.conf")
+	password := filepath.Join(root, "etc/sdwand/web-password")
+	for path, content := range map[string]string{
+		unitPath: "[Unit]\n", envPath: "DIY_ORCHESTRATOR_KEY=x\n", confPath: "[Interface]\n",
+		forwarding: "net.ipv4.ip_forward = 1\n", password: "secret\n",
+	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -617,7 +628,7 @@ func TestUndeploySDWANRemovesUnitAndEnv(t *testing.T) {
 	}
 	if err := a.saveDeployment(deploymentMarker{
 		ProjectID: "proj-sdwan", Kind: "diy-sdwan", Instance: "main",
-		Unit: "sdwand.service", Dir: "/opt/sdwan", DeployedAt: fixedNow(),
+		Unit: "sdwand.service", Dir: "/opt/sdwan", Iface: "wg0", DeployedAt: fixedNow(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -627,7 +638,7 @@ func TestUndeploySDWANRemovesUnitAndEnv(t *testing.T) {
 	if res.Status != "succeeded" {
 		t.Fatalf("undeploy = %+v", res)
 	}
-	for _, path := range []string{unitPath, envPath, a.deploymentPath("proj-sdwan")} {
+	for _, path := range []string{unitPath, envPath, confPath, forwarding, password, a.deploymentPath("proj-sdwan")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("%s still exists: %v", path, err)
 		}
@@ -635,6 +646,12 @@ func TestUndeploySDWANRemovesUnitAndEnv(t *testing.T) {
 	want := []string{"disable --now sdwand.service", "daemon-reload"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("systemctl calls = %v, want %v", calls, want)
+	}
+	if !reflect.DeepEqual(wgCalls, []string{"down wg0"}) {
+		t.Fatalf("wg-quick calls = %v", wgCalls)
+	}
+	if res.Result["state_retained"] == "" {
+		t.Fatal("result does not name retained state")
 	}
 }
 
@@ -726,9 +743,17 @@ func TestUndeployRemovesUnitAndMarker(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	portDir := filepath.Join(root, "opt", "diy-port")
+	registryPath := filepath.Join(portDir, "diyport", "instances", "registry.json")
+	if err := os.MkdirAll(filepath.Dir(registryPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registryPath, []byte(`{"main":{"name":"main"},"other":{"name":"other"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.saveDeployment(deploymentMarker{
 		ProjectID: "proj-1", ProjectName: "Port One", Kind: "diy-port",
-		Instance: "main", Unit: unit, DeployedAt: fixedNow(),
+		Instance: "main", Unit: unit, Dir: portDir, DeployedAt: fixedNow(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -747,6 +772,32 @@ func TestUndeployRemovesUnitAndMarker(t *testing.T) {
 	want := []string{"disable --now " + unit, "daemon-reload"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("systemctl calls = %v, want %v", calls, want)
+	}
+	registry, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(registry), `"main"`) || !strings.Contains(string(registry), `"other"`) {
+		t.Fatalf("registry after undeploy = %s", registry)
+	}
+}
+
+func TestCommandHistorySurvivesRestart(t *testing.T) {
+	stateDir := t.TempDir()
+	cfg := Config{Endpoint: "https://orch.example", ReportKey: "report-key", ControlKey: "control-key", Hostname: "host-a", StateDir: stateDir}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.saveCommandStatus("cmd-1", "succeeded"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.history["cmd-1"] != "succeeded" {
+		t.Fatalf("history = %#v", b.history)
 	}
 }
 
@@ -887,5 +938,12 @@ func TestParseRetryAfter(t *testing.T) {
 	}
 	if got := parseRetryAfter("nonsense", now); got != 0 {
 		t.Fatalf("invalid = %s", got)
+	}
+	if got := parseRetryAfter("86400", now); got != 15*time.Minute {
+		t.Fatalf("uncapped seconds = %s", got)
+	}
+	far := now.Add(24 * time.Hour).Format(http.TimeFormat)
+	if got := parseRetryAfter(far, now); got != 15*time.Minute {
+		t.Fatalf("uncapped HTTP date = %s", got)
 	}
 }

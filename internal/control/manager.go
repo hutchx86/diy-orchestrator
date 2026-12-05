@@ -14,6 +14,9 @@ type Status string
 
 const longLease = 30 * time.Minute
 
+// maxFinishedPerProject bounds the in-memory history of completed commands.
+const maxFinishedPerProject = 100
+
 const (
 	StatusPending   Status = "pending"
 	StatusDelivered Status = "delivered"
@@ -210,6 +213,7 @@ func (m *Manager) Result(projectID, commandID, status string, result map[string]
 	if status == string(StatusSucceeded) {
 		cmd.Error = ""
 	}
+	scrubParams(cmd)
 	m.log("command_result", map[string]any{
 		"project_id": projectID, "command_id": commandID, "action": cmd.Action,
 		"status": status,
@@ -258,6 +262,7 @@ func (m *Manager) Cancel(projectID, commandID string) (Command, error) {
 	now := m.now()
 	cmd.Status = StatusCancelled
 	cmd.CompletedAt = &now
+	scrubParams(cmd)
 	m.log("command_cancelled", map[string]any{
 		"project_id": projectID, "command_id": commandID, "action": cmd.Action,
 	})
@@ -317,6 +322,7 @@ func (m *Manager) sweepLocked(now time.Time) {
 				cmd.Status = StatusExpired
 				at := now
 				cmd.CompletedAt = &at
+				scrubParams(cmd)
 			}
 		case StatusDelivered:
 			if cmd.LeaseUntil != nil && now.After(*cmd.LeaseUntil) {
@@ -326,12 +332,55 @@ func (m *Manager) sweepLocked(now time.Time) {
 					cmd.Status = StatusExpired
 					at := now
 					cmd.CompletedAt = &at
+					scrubParams(cmd)
 				} else {
 					cmd.Status = StatusPending
 				}
 			}
 		}
 	}
+	m.pruneLocked()
+}
+
+// pruneLocked drops the oldest finished commands beyond the per-project cap.
+// Pending and delivered commands are never dropped.
+func (m *Manager) pruneLocked() {
+	for projectID, ids := range m.byProject {
+		finished := 0
+		for _, id := range ids {
+			if isFinished(m.commands[id].Status) {
+				finished++
+			}
+		}
+		if finished <= maxFinishedPerProject {
+			continue
+		}
+		drop := finished - maxFinishedPerProject
+		kept := ids[:0]
+		for _, id := range ids {
+			if drop > 0 && isFinished(m.commands[id].Status) {
+				delete(m.commands, id)
+				drop--
+				continue
+			}
+			kept = append(kept, id)
+		}
+		m.byProject[projectID] = kept
+	}
+}
+
+func isFinished(s Status) bool {
+	switch s {
+	case StatusSucceeded, StatusFailed, StatusExpired, StatusCancelled:
+		return true
+	}
+	return false
+}
+
+// scrubParams replaces secret parameters once a command can no longer be
+// delivered, so enrollment tokens and API keys do not linger in memory.
+func scrubParams(cmd *Command) {
+	cmd.Params = redact(cmd.Params, cmd.secretFields)
 }
 
 func (m *Manager) log(event string, fields map[string]any) {

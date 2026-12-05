@@ -27,6 +27,7 @@ import (
 
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
+	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 )
 
 const (
@@ -37,10 +38,17 @@ const (
 var (
 	unitNamePattern     = regexp.MustCompile(`^aiport-instance-[A-Za-z0-9_-]+\.service$`)
 	instanceNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,12}$`)
+	// projectIDPattern keeps a command's project_id from escaping the
+	// deployments directory when it is used as a file name.
+	projectIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
 
 func runSystemctl(ctx context.Context, args ...string) error {
 	return exec.CommandContext(ctx, "systemctl", args...).Run()
+}
+
+func runWGQuick(ctx context.Context, args ...string) error {
+	return exec.CommandContext(ctx, "wg-quick", args...).Run()
 }
 
 // Config is the runtime configuration for one host agent.
@@ -55,6 +63,11 @@ type Config struct {
 	ControlInterval time.Duration
 	StateDir        string
 	MaxBackoff      time.Duration
+	CAFile          string
+	// AllowPlaintext lets host.update and host.deploy fetch code from an
+	// http:// orchestrator that is not on loopback. Anyone on the network path
+	// could then replace what this root agent runs, so it is a lab-only switch.
+	AllowPlaintext bool
 
 	HTTPClient *http.Client
 	Collector  *Collector
@@ -73,11 +86,15 @@ type Agent struct {
 	version      string
 	address      string
 	stateDir     string
+	caFile       string
 	systemRoot   string
 	runSystemctl func(context.Context, ...string) error
+	runWGQuick   func(context.Context, ...string) error
 	interval     time.Duration
 	control      time.Duration
 	maxBackoff   time.Duration
+	plaintext    bool
+	allowPlain   bool
 
 	client    *http.Client
 	collector *Collector
@@ -88,6 +105,8 @@ type Agent struct {
 	done        map[string]commandResult
 	order       []string
 	updatedPath string
+	history     map[string]string
+	historyErr  string
 }
 
 type command struct {
@@ -127,6 +146,9 @@ func New(cfg Config) (*Agent, error) {
 	if strings.TrimSpace(cfg.Hostname) == "" {
 		return nil, errors.New("hostname is required")
 	}
+	if u.Scheme == "http" && !netpolicy.PlaintextHostAllowed(u.Hostname()) && !cfg.AllowPlaintext {
+		return nil, errors.New("plaintext HTTP is only allowed on localhost or a literal private/loopback/CGNAT address; use https or -allow-plaintext")
+	}
 
 	interval := cfg.Interval
 	if interval <= 0 {
@@ -149,6 +171,11 @@ func New(cfg Config) (*Agent, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
+	// A report, command or result carries a bearer key. Never follow a
+	// redirect: Go preserves Authorization across a same-host port change.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 	collector := cfg.Collector
 	if collector == nil {
 		collector = NewCollector()
@@ -167,7 +194,7 @@ func New(cfg Config) (*Agent, error) {
 		return nil, fmt.Errorf("outage state: %w", err)
 	}
 
-	return &Agent{
+	agent := &Agent{
 		endpoint:     endpoint,
 		reportURL:    endpoint + "/api/v1/report",
 		commandsURL:  endpoint + "/api/v1/commands",
@@ -177,18 +204,115 @@ func New(cfg Config) (*Agent, error) {
 		version:      version,
 		address:      cfg.Address,
 		stateDir:     cfg.StateDir,
+		caFile:       strings.TrimSpace(cfg.CAFile),
 		systemRoot:   "/",
 		runSystemctl: runSystemctl,
+		runWGQuick:   runWGQuick,
 		interval:     interval,
 		control:      controlInterval,
 		maxBackoff:   maxBackoff,
+		plaintext:    u.Scheme == "http" && !netpolicy.PlaintextHostAllowed(u.Hostname()),
+		allowPlain:   cfg.AllowPlaintext,
 		client:       client,
 		collector:    collector,
 		logger:       logger,
 		now:          now,
 		outage:       outage,
 		done:         make(map[string]commandResult),
-	}, nil
+		history:      make(map[string]string),
+	}
+	agent.loadCommandHistory()
+	return agent, nil
+}
+
+func (a *Agent) commandHistoryPath() string {
+	if a.stateDir == "" {
+		return ""
+	}
+	return filepath.Join(a.stateDir, "orchestrator-commands.json")
+}
+
+func (a *Agent) loadCommandHistory() {
+	path := a.commandHistoryPath()
+	if path == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		a.historyErr = err.Error()
+		return
+	}
+	var payload struct {
+		Seen map[string]string `json:"seen"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		a.historyErr = err.Error()
+		return
+	}
+	if payload.Seen == nil {
+		a.historyErr = "seen map is missing"
+		return
+	}
+	for id, status := range payload.Seen {
+		a.history[id] = status
+	}
+}
+
+func (a *Agent) saveCommandStatus(id, status string) error {
+	path := a.commandHistoryPath()
+	if path == "" {
+		return nil
+	}
+	updated := make(map[string]string, len(a.history)+1)
+	for key, value := range a.history {
+		updated[key] = value
+	}
+	updated[id] = status
+	for len(updated) > maxRememberedCommands {
+		for key := range updated {
+			if key != id {
+				delete(updated, key)
+				break
+			}
+		}
+	}
+	data, err := json.Marshal(map[string]any{"seen": updated})
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".commands-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+	a.history = updated
+	return nil
 }
 
 // Run reports and polls until ctx is cancelled.
@@ -418,11 +542,37 @@ func (a *Agent) pollOnce(ctx context.Context) error {
 		return errors.New("commands: response has no command id")
 	}
 
+	if a.historyErr != "" {
+		return a.postAndMaybeRestart(ctx, payload.Command.ID, commandResult{
+			Status: "failed",
+			Error:  "state_unreadable: " + a.historyErr,
+		})
+	}
 	if result, ok := a.done[payload.Command.ID]; ok {
 		return a.postAndMaybeRestart(ctx, payload.Command.ID, result)
 	}
+	if status, ok := a.history[payload.Command.ID]; ok {
+		result := commandResult{Status: "failed", Result: map[string]any{"duplicate": true}}
+		switch status {
+		case "succeeded":
+			result = commandResult{Status: "succeeded", Result: map[string]any{"duplicate": true}}
+		case "failed":
+			result.Error = "duplicate_failed"
+		default:
+			result.Error = "result_unknown: command was started before the agent restarted"
+		}
+		a.remember(payload.Command.ID, result)
+		return a.postAndMaybeRestart(ctx, payload.Command.ID, result)
+	}
+	if err := a.saveCommandStatus(payload.Command.ID, "running"); err != nil {
+		return a.postAndMaybeRestart(ctx, payload.Command.ID, commandResult{
+			Status: "failed",
+			Error:  "state_not_writable: " + err.Error(),
+		})
+	}
 	result := a.execute(ctx, payload.Command)
 	a.remember(payload.Command.ID, result)
+	_ = a.saveCommandStatus(payload.Command.ID, result.Status)
 	return a.postAndMaybeRestart(ctx, payload.Command.ID, result)
 }
 
@@ -462,6 +612,9 @@ func (a *Agent) execute(ctx context.Context, cmd command) commandResult {
 }
 
 func (a *Agent) update() commandResult {
+	if err := a.codeTransportAllowed(); err != nil {
+		return commandResult{Status: "failed", Error: err.Error()}
+	}
 	arch := runtime.GOARCH
 	if arch == "arm" {
 		arch = "armv7"
@@ -532,8 +685,14 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	accel := paramText(raw, "accel")
 	force := paramBool(raw, "force")
 
-	if projectID == "" {
-		return commandResult{Status: "failed", Error: "project_id is required"}
+	if !projectIDPattern.MatchString(projectID) {
+		return commandResult{Status: "failed", Error: "project_id is missing or invalid"}
+	}
+	if !instanceNamePattern.MatchString(instance) && instance != "" {
+		return commandResult{Status: "failed", Error: "instance_name is invalid"}
+	}
+	if err := a.codeTransportAllowed(); err != nil {
+		return commandResult{Status: "failed", Error: err.Error()}
 	}
 	if token == "" {
 		return commandResult{Status: "failed", Error: "enrollment token is required"}
@@ -563,6 +722,12 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		}
 	}
 
+	if kind == "diy-sdwan" {
+		if other := a.otherDeployment("diy-sdwan", projectID); other != "" {
+			return commandResult{Status: "failed", Error: "this host already runs the diy-sdwan hub for deployment " + other}
+		}
+	}
+
 	installer := ""
 	switch kind {
 	case "diy-port":
@@ -589,6 +754,9 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	}
 
 	args := []string{script, "--orchestrator", a.endpoint, "--name", instance}
+	if a.plaintext {
+		args = append(args, "--allow-plaintext")
+	}
 	switch kind {
 	case "diy-port":
 		args = append(args, "--console", console, "--accel", accel)
@@ -601,6 +769,9 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	}
 	if parent != "" && kind != "diy-sdwan" {
 		args = append(args, "--parent-iface", parent)
+	}
+	if a.caFile != "" {
+		args = append(args, "--ca", a.caFile)
 	}
 	run := exec.CommandContext(ctx, "/bin/sh", args...)
 	run.Env = deployEnv(token)
@@ -617,6 +788,7 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 
 	unit := ""
 	sourceDir := ""
+	iface := ""
 	switch kind {
 	case "diy-port":
 		unit = "aiport-instance-" + instance + ".service"
@@ -627,6 +799,7 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	case "diy-sdwan":
 		unit = "sdwand.service"
 		sourceDir = "/opt/sdwan"
+		iface = "wg0"
 	}
 	marker := deploymentMarker{
 		ProjectID:   projectID,
@@ -635,6 +808,7 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		Instance:    instance,
 		Unit:        unit,
 		Dir:         sourceDir,
+		Iface:       iface,
 		DeployedAt:  a.now().UTC(),
 	}
 	if err := a.saveDeployment(marker); err != nil {
@@ -659,8 +833,8 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 
 func (a *Agent) undeploy(ctx context.Context, raw map[string]any) commandResult {
 	projectID := paramText(raw, "project_id")
-	if projectID == "" {
-		return commandResult{Status: "failed", Error: "project_id is required"}
+	if !projectIDPattern.MatchString(projectID) {
+		return commandResult{Status: "failed", Error: "project_id is missing or invalid"}
 	}
 	markerPath := a.deploymentPath(projectID)
 	if markerPath == "" {
@@ -723,10 +897,70 @@ func (a *Agent) undeployPort(ctx context.Context, markerPath, projectID string, 
 	if err := a.runSystemctl(ctx, "daemon-reload"); err != nil {
 		return commandResult{Status: "failed", Error: "reload systemd: " + err.Error()}
 	}
+	dir := marker.Dir
+	if dir == "" {
+		dir = "/opt/diy-port"
+	}
+	if err := removePortRegistryEntry(dir, instance); err != nil {
+		return commandResult{Status: "failed", Error: "remove instance registry entry: " + err.Error()}
+	}
 	if err := os.Remove(markerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return commandResult{Status: "failed", Error: "remove deployment marker: " + err.Error()}
 	}
 	return undeployResult(projectID, marker.Kind, instance, unit)
+}
+
+// removePortRegistryEntry deletes one instance from the project's registry so
+// a later deploy with the same name can create it again. The state directory
+// is deliberately left alone.
+func removePortRegistryEntry(dir, instance string) error {
+	path := filepath.Join(dir, "diyport", "instances", "registry.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var registry map[string]json.RawMessage
+	if err := json.Unmarshal(data, &registry); err != nil {
+		return err
+	}
+	if _, ok := registry[instance]; !ok {
+		return nil
+	}
+	delete(registry, instance)
+	updated, err := json.MarshalIndent(registry, "", "  ")
+	if err != nil {
+		return err
+	}
+	updated = append(updated, '\n')
+	dirPath := filepath.Dir(path)
+	if err := os.MkdirAll(dirPath, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dirPath, ".registry-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(updated); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }
 
 func (a *Agent) undeployKey(ctx context.Context, markerPath, projectID string, marker deploymentMarker) commandResult {
@@ -746,7 +980,7 @@ func (a *Agent) undeployKey(ctx context.Context, markerPath, projectID string, m
 	if _, err := os.Stat(python); err != nil {
 		return commandResult{Status: "failed", Error: "diy-key venv is missing: " + err.Error()}
 	}
-	run := exec.CommandContext(ctx, python, "core/instance_manager.py", "destroy", instance)
+	run := exec.CommandContext(ctx, python, "core/instance_manager.py", "destroy", instance, "--keep-state")
 	run.Dir = filepath.Join(dir, "diykey")
 	var output tailBuffer
 	run.Stdout = &output
@@ -759,7 +993,7 @@ func (a *Agent) undeployKey(ctx context.Context, markerPath, projectID string, m
 		return commandResult{Status: "failed", Error: "instance manager failed" + detail}
 	}
 	envPath := filepath.Join(dir, "diykey", "instances", instance, "diykey.env")
-	if err := os.Remove(envPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := stripOrchestratorEnv(envPath); err != nil {
 		return commandResult{Status: "failed", Error: "remove orchestrator env: " + err.Error()}
 	}
 	if err := os.Remove(markerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -787,9 +1021,28 @@ func (a *Agent) undeploySDWAN(ctx context.Context, markerPath, projectID string,
 	if err := os.Remove(unitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return commandResult{Status: "failed", Error: "remove unit: " + err.Error()}
 	}
-	envPath := filepath.Join(a.systemRoot, "etc/sdwand/env")
-	if err := os.Remove(envPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return commandResult{Status: "failed", Error: "remove orchestrator env: " + err.Error()}
+	iface := marker.Iface
+	if iface == "" {
+		iface = "wg0"
+	}
+	confPath := filepath.Join(a.systemRoot, "etc/wireguard", iface+".conf")
+	if _, err := os.Stat(confPath); err == nil {
+		if err := a.runWGQuick(ctx, "down", iface); err != nil {
+			return commandResult{Status: "failed", Error: "stop WireGuard interface: " + err.Error()}
+		}
+		if err := os.Remove(confPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return commandResult{Status: "failed", Error: "remove WireGuard config: " + err.Error()}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return commandResult{Status: "failed", Error: "inspect WireGuard config: " + err.Error()}
+	}
+	for _, name := range []string{"env", "reporter.json", "control.json", "web-password"} {
+		if err := os.Remove(filepath.Join(a.systemRoot, "etc/sdwand", name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return commandResult{Status: "failed", Error: "remove " + name + ": " + err.Error()}
+		}
+	}
+	if err := os.Remove(filepath.Join(a.systemRoot, "etc/sysctl.d/99-sdwand-forwarding.conf")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return commandResult{Status: "failed", Error: "remove forwarding drop-in: " + err.Error()}
 	}
 	if err := a.runSystemctl(ctx, "daemon-reload"); err != nil {
 		return commandResult{Status: "failed", Error: "reload systemd: " + err.Error()}
@@ -797,7 +1050,9 @@ func (a *Agent) undeploySDWAN(ctx context.Context, markerPath, projectID string,
 	if err := os.Remove(markerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return commandResult{Status: "failed", Error: "remove deployment marker: " + err.Error()}
 	}
-	return undeployResult(projectID, marker.Kind, marker.Instance, unit)
+	result := undeployResult(projectID, marker.Kind, marker.Instance, unit)
+	result.Result["state_retained"] = "/etc/sdwand and /var/lib/sdwand"
+	return result
 }
 
 func undeployResult(projectID, kind, instance, unit string) commandResult {
@@ -866,6 +1121,7 @@ type deploymentMarker struct {
 	Instance    string    `json:"instance"`
 	Unit        string    `json:"unit,omitempty"`
 	Dir         string    `json:"dir,omitempty"`
+	Iface       string    `json:"iface,omitempty"`
 	DeployedAt  time.Time `json:"deployed_at"`
 }
 
@@ -964,7 +1220,80 @@ func (a *Agent) download(target string, limit int64) ([]byte, error) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, limit))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		// A truncated shell script would still run, so refuse it outright.
+		return nil, fmt.Errorf("response exceeds %d bytes", limit)
+	}
+	return data, nil
+}
+
+// codeTransportAllowed refuses to fetch an executable or installer over
+// plaintext HTTP unless the operator opted in for a lab network.
+func (a *Agent) codeTransportAllowed() error {
+	if a.plaintext && !a.allowPlain {
+		return errors.New("refusing to download code over plaintext HTTP; use an https orchestrator " +
+			"or set DIY_HOST_ALLOW_PLAINTEXT=1 on a trusted lab network")
+	}
+	return nil
+}
+
+// otherDeployment returns the project ID of another recorded deployment of
+// kind on this host, or "".
+func (a *Agent) otherDeployment(kind, projectID string) string {
+	if a.stateDir == "" {
+		return ""
+	}
+	entries, err := os.ReadDir(filepath.Join(a.stateDir, "deployments"))
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(a.stateDir, "deployments", name))
+		if err != nil {
+			continue
+		}
+		var m deploymentMarker
+		if json.Unmarshal(data, &m) != nil {
+			continue
+		}
+		if m.Kind == kind && m.ProjectID != projectID {
+			return m.ProjectID
+		}
+	}
+	return ""
+}
+
+// stripOrchestratorEnv removes the lines the installer wrote and keeps the
+// instance's own settings. The file is deleted only when nothing else is left.
+func stripOrchestratorEnv(path string) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var kept []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "DIY_ORCHESTRATOR_") || strings.HasPrefix(line, "DIYKEY_CONSOLE_HOST=") {
+			continue
+		}
+		if strings.TrimSpace(line) != "" {
+			kept = append(kept, line)
+		}
+	}
+	if len(kept) == 0 {
+		return os.Remove(path)
+	}
+	return os.WriteFile(path, []byte(strings.Join(kept, "\n")+"\n"), 0o600)
 }
 
 func (a *Agent) postResult(ctx context.Context, id string, result commandResult) error {
@@ -1036,11 +1365,11 @@ func parseRetryAfter(value string, now time.Time) time.Duration {
 		if seconds <= 0 {
 			return 0
 		}
-		return time.Duration(seconds) * time.Second
+		return min(time.Duration(seconds)*time.Second, 15*time.Minute)
 	}
 	if when, err := http.ParseTime(value); err == nil {
 		if d := when.Sub(now); d > 0 {
-			return d
+			return min(d, 15*time.Minute)
 		}
 	}
 	return 0

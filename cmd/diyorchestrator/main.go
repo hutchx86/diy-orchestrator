@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/demo"
+	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 	"github.com/hutchx86/diy-orchestrator/internal/notify"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
@@ -53,8 +55,8 @@ func run() error {
 		tlsKey          = flag.String("tls-key", "", "TLS key path")
 		behindTLSProxy  = flag.Bool("behind-tls-proxy", false, "TLS is terminated by a trusted reverse proxy")
 		trustedProxies  = flag.String("trusted-proxy", "", "comma-separated CIDRs allowed to supply X-Forwarded-For / X-Real-IP")
-		allowPlaintext  = flag.Bool("allow-plaintext", false, "allow plaintext HTTP on a non-loopback address")
-		devNoAuth       = flag.Bool("dev-insecure-no-auth", false, "disable admin authentication, loopback only")
+		allowPlaintext  = flag.Bool("allow-plaintext", false, "allow plaintext HTTP on a non-loopback listen address or -public-url (trusted lab networks only)")
+		devNoAuth       = flag.Bool("dev-insecure-no-auth", false, "deprecated and ignored: the local administrator login is always required")
 		resetLocal      = flag.Bool("reset-local-password", false, "clear the local admin password and show first-run setup")
 		mockMode        = flag.Bool("mock", false, "seed synthetic projects in a temporary state directory")
 		oidcIssuer      = flag.String("oidc-issuer", "", "Authentik issuer URL")
@@ -63,6 +65,7 @@ func run() error {
 		oidcRedirect    = flag.String("oidc-redirect-url", "", "OIDC callback URL")
 		oidcEmails      = flag.String("oidc-allowed-emails", "", "comma-separated OIDC email allowlist")
 		oidcDomains     = flag.String("oidc-allowed-domains", "", "comma-separated OIDC email domain allowlist")
+		oidcUnverified  = flag.Bool("oidc-allow-unverified-email", false, "accept allowlisted emails the provider does not mark email_verified (or DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL=1)")
 		alertWebhook    = flag.String("alert-webhook", "", "URL for alert lifecycle webhook events")
 	)
 	flag.Parse()
@@ -94,14 +97,14 @@ func run() error {
 	if *oidcDomains == "" {
 		*oidcDomains = os.Getenv("DIY_ORCHESTRATOR_OIDC_ALLOWED_DOMAINS")
 	}
+	if !*oidcUnverified && envBool("DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL") {
+		*oidcUnverified = true
+	}
 	if *alertWebhook == "" {
 		*alertWebhook = os.Getenv("DIY_ORCHESTRATOR_ALERT_WEBHOOK")
 	}
-	if !*resetLocal {
-		switch strings.ToLower(strings.TrimSpace(os.Getenv("DIY_ORCHESTRATOR_RESET_LOCAL_PASSWORD"))) {
-		case "1", "true", "yes", "on":
-			*resetLocal = true
-		}
+	if !*resetLocal && envBool("DIY_ORCHESTRATOR_RESET_LOCAL_PASSWORD") {
+		*resetLocal = true
 	}
 
 	stateDir := *stateDirFlag
@@ -119,7 +122,7 @@ func run() error {
 		}
 	}
 
-	if err := validatePosture(*listen, *devNoAuth, *oidcIssuer, *tlsCert, *tlsKey,
+	if err := validatePosture(*listen, *tlsCert, *tlsKey,
 		*behindTLSProxy, *allowPlaintext, *publicURL); err != nil {
 		return err
 	}
@@ -174,10 +177,10 @@ func run() error {
 			return fmt.Errorf("reset local password: %w", err)
 		}
 		st.Audit("local_password_reset", map[string]any{"actor": "startup"})
-		log.Printf("diy-orchestrator: local admin password cleared; complete setup at /auth/setup")
+		log.Printf("diy-orchestrator: local admin password cleared")
 	}
 	if auth.NeedsSetup() {
-		log.Printf("diy-orchestrator: no local administrator yet; complete setup at /auth/setup")
+		log.Printf("diy-orchestrator: no local administrator yet; complete setup at /auth/setup with setup code %s", auth.SetupCode())
 	}
 
 	// Explicit flags/environment win over the auth file, so automated
@@ -209,6 +212,10 @@ func run() error {
 			CookieSecure:   cookieSecure,
 			AllowedEmails:  splitList(*oidcEmails),
 			AllowedDomains: splitList(*oidcDomains),
+			// The local manager mints OIDC sessions too, so logout,
+			// password reset and local-login changes revoke them.
+			Sessions:             auth,
+			AllowUnverifiedEmail: *oidcUnverified,
 		})
 		if err != nil {
 			return err
@@ -230,6 +237,7 @@ func run() error {
 		CookieSecure:     cookieSecure,
 		BehindTLSProxy:   *behindTLSProxy,
 		TrustedProxies:   splitList(*trustedProxies),
+		AllowPlaintext:   *allowPlaintext,
 	})
 	if err != nil {
 		return err
@@ -261,15 +269,20 @@ func run() error {
 	if auth.NeedsSetup() {
 		authMode = "setup-required"
 	}
-	if *devNoAuth {
-		authMode = "dev-no-auth"
-	}
 	log.Printf("diy-orchestrator: state=%s listen=%s auth=%s rate=%d/min", stateDir, *listen, authMode, *reportRate)
 	if *devNoAuth {
-		log.Printf("warning: admin authentication is disabled; this is loopback-only test mode")
+		// A relay can forward any loopback listener to the network, so the
+		// admin login stays on; the flag is kept only so old scripts start.
+		log.Printf("warning: -dev-insecure-no-auth is ignored; the local administrator login is always required")
 	}
 	if *allowPlaintext {
-		log.Printf("warning: plaintext HTTP is explicitly allowed on %s", *listen)
+		log.Printf("warning: plaintext HTTP is explicitly allowed (listen %s, public URL %s)", *listen, *publicURL)
+	}
+	for _, cidr := range splitList(*trustedProxies) {
+		if _, network, err := net.ParseCIDR(cidr); err == nil && network.Contains(net.IPv4(127, 0, 0, 1)) {
+			log.Printf("warning: -trusted-proxy %s includes loopback; a TCP relay such as diyorchestrator-relay "+
+				"must not forward to this listener, or relayed clients can forge X-Forwarded-For", cidr)
+		}
 	}
 
 	if *tlsCert != "" {
@@ -284,21 +297,30 @@ func run() error {
 	return nil
 }
 
-func validatePosture(listen string, devNoAuth bool, oidcIssuer, tlsCert, tlsKey string,
+func validatePosture(listen, tlsCert, tlsKey string,
 	behindTLSProxy, allowPlaintext bool, publicURL string) error {
 	if (tlsCert == "") != (tlsKey == "") {
 		return errors.New("both -tls-cert and -tls-key are required, or neither")
 	}
 	loopback := isLoopback(listen)
-	if devNoAuth && !loopback {
-		return errors.New("-dev-insecure-no-auth is only allowed on a loopback listen address")
-	}
 	if !loopback {
 		if tlsCert == "" && !behindTLSProxy && !allowPlaintext {
 			return errors.New("non-loopback listen requires TLS, -behind-tls-proxy, or explicit -allow-plaintext")
 		}
 		if publicURL == "" {
 			return errors.New("non-loopback listen requires -public-url so issued endpoints are correct")
+		}
+	}
+	// Agents and installers fetch code and keys from the public URL. Plain
+	// HTTP there is only acceptable on a trusted network, and must be asked
+	// for, even when the process itself listens on loopback behind a relay.
+	if publicURL != "" {
+		u, err := url.Parse(publicURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("-public-url %q must be an absolute http(s) URL", publicURL)
+		}
+		if u.Scheme == "http" && !netpolicy.PlaintextHostAllowed(u.Hostname()) && !allowPlaintext {
+			return errors.New("an http:// -public-url on a public or hostname host requires explicit -allow-plaintext")
 		}
 	}
 	return nil
@@ -316,9 +338,14 @@ func isLoopback(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// loadPepper refuses to generate a replacement pepper when the state already
-// contains projects. A new pepper would silently invalidate every issued key;
-// the operator must restore the original or reset the keys deliberately.
+func envBool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
 func splitList(value string) []string {
 	parts := strings.Split(value, ",")
 	out := make([]string, 0, len(parts))
@@ -330,6 +357,9 @@ func splitList(value string) []string {
 	return out
 }
 
+// loadPepper refuses to generate a replacement pepper when the state already
+// contains projects. A new pepper would silently invalidate every issued key;
+// the operator must restore the original or reset the keys deliberately.
 func loadPepper(stateDir string) ([]byte, error) {
 	path := filepath.Join(stateDir, "pepper")
 	if strings.TrimSpace(os.Getenv(apikey.PepperEnv)) != "" {

@@ -38,6 +38,19 @@ type Config struct {
 	CookieSecure   bool
 	AllowedEmails  []string
 	AllowedDomains []string
+	// AllowUnverifiedEmail accepts an allowlisted address whose provider
+	// does not assert email_verified=true. Off by default: an IdP that lets
+	// users edit their own email would otherwise let them claim any address.
+	AllowUnverifiedEmail bool
+	// Sessions mints the session cookie after a successful callback. When
+	// set (the normal case), OIDC sessions share the local manager's
+	// generation and revocation. Nil keeps the standalone cookie.
+	Sessions SessionIssuer
+}
+
+// SessionIssuer creates the orchestrator session for an authenticated user.
+type SessionIssuer interface {
+	IssueSession(w http.ResponseWriter, subject, email string) error
 }
 
 const stateCookieName = "diyo_oauth_state"
@@ -167,12 +180,30 @@ func (a *Authenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var claims struct {
-		Email string `json:"email"`
+		Email         string `json:"email"`
+		EmailVerified *bool  `json:"email_verified"`
 	}
-	_ = idToken.Claims(&claims)
+	if err := idToken.Claims(&claims); err != nil {
+		log.Printf("oidcauth: id_token claims: %v", err)
+		http.Error(w, "id_token claims are invalid", http.StatusUnauthorized)
+		return
+	}
 	if !a.emailAllowed(claims.Email) {
 		log.Printf("oidcauth: account %q is not allowed", claims.Email)
 		http.Error(w, "account is not allowed", http.StatusForbidden)
+		return
+	}
+	if a.restricted() && !a.cfg.AllowUnverifiedEmail && (claims.EmailVerified == nil || !*claims.EmailVerified) {
+		log.Printf("oidcauth: account %q has no verified email", claims.Email)
+		http.Error(w, "the provider did not verify this email address", http.StatusForbidden)
+		return
+	}
+	if a.cfg.Sessions != nil {
+		if err := a.cfg.Sessions.IssueSession(w, idToken.Subject, claims.Email); err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
 
@@ -258,8 +289,12 @@ func SessionFromContext(ctx context.Context) (websession.Session, bool) {
 	return s, ok
 }
 
+func (a *Authenticator) restricted() bool {
+	return len(a.cfg.AllowedEmails) > 0 || len(a.cfg.AllowedDomains) > 0
+}
+
 func (a *Authenticator) emailAllowed(email string) bool {
-	if len(a.cfg.AllowedEmails) == 0 && len(a.cfg.AllowedDomains) == 0 {
+	if !a.restricted() {
 		return true
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
