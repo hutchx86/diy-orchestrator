@@ -1,0 +1,282 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hutchx86/diy-orchestrator/internal/control"
+)
+
+func controlAction(kind, name string) (control.Action, bool) {
+	return control.Find(kind, name)
+}
+
+func testSettingsSnapshot() map[string]any {
+	return map[string]any{
+		"modules": []any{
+			map[string]any{
+				"id": "faces", "name": "Faces", "what": "Face matching",
+				"on": true, "ready": true,
+				"enable": map[string]any{
+					"control": "select", "key": "AIPORT_FACE", "kind": "backend",
+					"choices": []string{"auto", "1", "0"}, "default": "auto", "value": "auto",
+				},
+				"settings": []any{
+					map[string]any{
+						"key": "AIPORT_FACE_THRESH", "label": "Detector floor",
+						"kind": "float", "default": 0.8, "value": "0.8",
+						"min": 0.0, "max": 1.0,
+					},
+					map[string]any{
+						"key": "AIPORT_FACE_DB_MARGIN", "label": "Face DB margin",
+						"kind": "float", "value": "0.05", "advanced": true,
+					},
+					map[string]any{
+						"key": "AIPORT_FACE_SECRET", "label": "Secret",
+						"kind": "secret", "secret": true, "value": "",
+					},
+				},
+			},
+			map[string]any{
+				"id": "motion", "name": "Motion gate", "what": "Static scene gate",
+				"on": false, "ready": true,
+				"enable": map[string]any{
+					"control": "flag", "key": "AIPORT_MOTION_GATE", "kind": "flag", "value": "0",
+				},
+				"settings": []any{
+					map[string]any{
+						"key": "AIPORT_MOTION_GATE_THRESH", "label": "Change floor",
+						"kind": "float", "value": "0.02",
+					},
+				},
+			},
+		},
+		"system": []any{
+			map[string]any{
+				"key": "AIPORT_DEBUG", "label": "Debug logging",
+				"kind": "bool", "default": false, "value": "1",
+			},
+		},
+		"target": map[string]any{
+			"kind": "systemd", "env_file": "/etc/diy-port/instances/main/diyport.env",
+			"env_writable": true, "restart": "systemctl restart aiport-instance-main.service",
+		},
+	}
+}
+
+func installSettingsSnapshot(t *testing.T, srv *Server, projectID, kind string, snapshot map[string]any) {
+	t.Helper()
+	if _, err := srv.cfg.Control.Submit(projectID, kind, "settings.get", nil, false, "test"); err != nil {
+		t.Fatalf("Submit settings.get: %v", err)
+	}
+	cmd, ok := srv.cfg.Control.Next(projectID)
+	if !ok {
+		t.Fatal("settings.get was not delivered")
+	}
+	if _, err := srv.cfg.Control.Result(projectID, cmd.ID, "succeeded", map[string]any{"settings": snapshot}, ""); err != nil {
+		t.Fatalf("Result settings.get: %v", err)
+	}
+}
+
+func settingsForm(t *testing.T, h http.Handler, projectID string, fields url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	csrf, cookie := csrfPair(t, h)
+	fields.Set("csrf", csrf)
+	req := httptest.NewRequest(http.MethodPost, "/device-settings/"+projectID, strings.NewReader(fields.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	return serve(h, req)
+}
+
+func findQueuedAction(t *testing.T, srv *Server, projectID, action string) map[string]any {
+	t.Helper()
+	for _, c := range srv.cfg.Control.List(projectID, 20) {
+		if c.Action == action {
+			return c.Params
+		}
+	}
+	return nil
+}
+
+func TestDeviceSettingsCatalog(t *testing.T) {
+	for _, kind := range []string{"diy-port", "diy-key"} {
+		get, ok := controlAction(kind, "settings.get")
+		if !ok || len(get.Fields) != 0 {
+			t.Errorf("%s settings.get = %+v, want no fields", kind, get)
+		}
+		set, ok := controlAction(kind, "settings.set")
+		if !ok {
+			t.Errorf("%s has no settings.set", kind)
+			continue
+		}
+		names := map[string]string{}
+		for _, f := range set.Fields {
+			names[f.Name] = f.Type
+		}
+		if names["values"] != "text" || names["restart"] != "bool" {
+			t.Errorf("%s settings.set fields = %+v", kind, set.Fields)
+		}
+		if _, ok := controlAction(kind, "settings.restart"); !ok {
+			t.Errorf("%s has no settings.restart", kind)
+		}
+	}
+}
+
+func TestDeploymentShowsDeviceSettingsLink(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart")
+	h := srv.Handler()
+
+	rr := serve(h, httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("deployment status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "Open device settings") {
+		t.Fatal("deployment page has no device settings link")
+	}
+	if strings.Contains(body, `value="settings.get"`) || strings.Contains(body, `value="settings.set"`) {
+		t.Fatal("settings actions should not be rendered in the generic action panel")
+	}
+}
+
+func TestDeviceSettingsPageRendersSnapshot(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart")
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("settings status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{
+		"AIPORT_FACE_THRESH", "Detector floor", `value="0.8"`,
+		"/etc/diy-port/instances/main/diyport.env", "Save settings", "Advanced",
+		"AIPORT_FACE_SECRET", `type="password"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("settings page missing %q", want)
+		}
+	}
+}
+
+func TestDeviceSettingsApplyQueuesChangedOnly(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart")
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+	h := srv.Handler()
+
+	form := url.Values{
+		"op":                            {"apply"},
+		"set_AIPORT_FACE":               {"auto"},
+		"set_AIPORT_FACE_THRESH":        {"0.9"},
+		"set_AIPORT_FACE_DB_MARGIN":     {"0.05"},
+		"set_AIPORT_FACE_SECRET":        {""},
+		"set_AIPORT_MOTION_GATE_THRESH": {"0.02"},
+		"set_AIPORT_DEBUG":              {"1"},
+		"restart":                       {"1"},
+	}
+	rr := settingsForm(t, h, p.ID, form)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("apply status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	params := findQueuedAction(t, srv, p.ID, "settings.set")
+	if params == nil {
+		t.Fatal("settings.set not queued")
+	}
+	if params["restart"] != true {
+		t.Errorf("restart = %#v, want true", params["restart"])
+	}
+	raw, _ := params["values"].(string)
+	var values map[string]string
+	if err := json.Unmarshal([]byte(raw), &values); err != nil {
+		t.Fatalf("values JSON: %v (%q)", err, raw)
+	}
+	if len(values) != 1 || values["AIPORT_FACE_THRESH"] != "0.9" {
+		t.Fatalf("values = %#v, want only AIPORT_FACE_THRESH", values)
+	}
+}
+
+func TestDeviceSettingsApplyBooleanOff(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart")
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+
+	// Debug logging is on in the snapshot; leaving the box unchecked turns it off.
+	form := url.Values{
+		"op":                            {"apply"},
+		"set_AIPORT_FACE":               {"auto"},
+		"set_AIPORT_FACE_THRESH":        {"0.8"},
+		"set_AIPORT_FACE_DB_MARGIN":     {"0.05"},
+		"set_AIPORT_MOTION_GATE_THRESH": {"0.02"},
+	}
+	if rr := settingsForm(t, srv.Handler(), p.ID, form); rr.Code != http.StatusSeeOther {
+		t.Fatalf("apply status = %d", rr.Code)
+	}
+	params := findQueuedAction(t, srv, p.ID, "settings.set")
+	raw, _ := params["values"].(string)
+	var values map[string]string
+	if err := json.Unmarshal([]byte(raw), &values); err != nil {
+		t.Fatalf("values JSON: %v", err)
+	}
+	if len(values) != 1 || values["AIPORT_DEBUG"] != "0" {
+		t.Fatalf("values = %#v, want AIPORT_DEBUG=0", values)
+	}
+}
+
+func TestDeviceSettingsApplyNothingChanged(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart")
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+
+	form := url.Values{
+		"op":                            {"apply"},
+		"set_AIPORT_FACE":               {"auto"},
+		"set_AIPORT_FACE_THRESH":        {"0.8"},
+		"set_AIPORT_FACE_DB_MARGIN":     {"0.05"},
+		"set_AIPORT_MOTION_GATE_THRESH": {"0.02"},
+		"set_AIPORT_DEBUG":              {"1"},
+	}
+	rr := settingsForm(t, srv.Handler(), p.ID, form)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	if !strings.Contains(rr.Body.String(), "Nothing changed.") {
+		t.Fatal("expected the nothing changed notice")
+	}
+	if params := findQueuedAction(t, srv, p.ID, "settings.set"); params != nil {
+		t.Fatalf("settings.set was queued with %#v", params)
+	}
+}
+
+func TestDeviceSettingsRefreshRequiresCapability(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "instance.list")
+
+	form := url.Values{"op": {"refresh"}}
+	rr := settingsForm(t, srv.Handler(), p.ID, form)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	if !strings.Contains(rr.Body.String(), "does not advertise") {
+		t.Fatal("expected an unsupported action notice")
+	}
+}

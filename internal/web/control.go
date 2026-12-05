@@ -177,6 +177,7 @@ type deploymentPage struct {
 	CamerasConnected int
 	Protect          protectView
 	AddInstance      bool
+	SettingsParity   bool
 	ManageTitle      string
 	Groups           []actionGroup
 	Usage            []usageView
@@ -500,19 +501,25 @@ func actionVerb(action string) string {
 	return "Open"
 }
 
-func groupSummary(name string) string {
+func groupSummary(kind, name string) string {
 	switch name {
 	case "Sites":
 		return "Add, edit, sync, show config, delete."
 	case "Routing":
 		return "Enable or disable routes per peer."
 	case "Settings":
-		return "Endpoint, certificate, FRITZ!Box."
+		if kind == "diy-sdwan" {
+			return "Endpoint, certificate, FRITZ!Box."
+		}
+		return "Report interval."
 	case "Advanced":
 		return "Apply the hub config."
 	case "Instances":
 		return "Create, restart, rename, destroy, list."
 	case "Host":
+		if kind == "diy-key" {
+			return "Reboot the host."
+		}
 		return "Update the agent, deploy and uninstall integrations."
 	}
 	return "Deployment actions."
@@ -568,10 +575,15 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 
 	addSite := false
 	addInstance := false
+	settingsParity := allowed["settings.get"] && allowed["settings.set"]
 	groupOrder := make([]string, 0)
 	grouped := make(map[string][]actionView)
 	for _, a := range control.Actions(kind) {
 		if !allowed[a.Name] {
+			continue
+		}
+		// The settings actions have a rendered page of their own.
+		if isDeviceSettingsAction(a.Name) {
 			continue
 		}
 		if siteFirst && siteScoped(a) {
@@ -596,7 +608,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	}
 	groups := make([]actionGroup, 0, len(groupOrder))
 	for _, name := range groupOrder {
-		groups = append(groups, actionGroup{Name: name, Summary: groupSummary(name), Count: len(grouped[name]), Actions: grouped[name]})
+		groups = append(groups, actionGroup{Name: name, Summary: groupSummary(kind, name), Count: len(grouped[name]), Actions: grouped[name]})
 	}
 
 	commands := s.commandViews(project.ID, 50)
@@ -637,6 +649,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		CamerasConnected: camerasConnected(cameras),
 		Protect:          protectState,
 		AddInstance:      addInstance,
+		SettingsParity:   settingsParity,
 		ManageTitle:      manageTitle,
 		Groups:           groups,
 		Usage:            s.buildUsage(project),
