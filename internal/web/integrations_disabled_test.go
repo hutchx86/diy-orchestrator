@@ -10,6 +10,7 @@ import (
 
 	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
+	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
@@ -167,5 +168,81 @@ func TestNavigationFollowsIntegrationContributions(t *testing.T) {
 	}
 	if rec := get(t, srv, "/hosts"); rec.Code != http.StatusOK {
 		t.Fatalf("GET /hosts with the host manager enabled = %d, want 200", rec.Code)
+	}
+}
+
+func TestFleetMarksDisabledIntegrations(t *testing.T) {
+	now := time.Now().UTC()
+	st, err := store.Open(t.TempDir(), bytes.Repeat([]byte{9}, 32), store.Options{
+		KeyTTL:         24 * time.Hour,
+		KeyRenewWindow: 8 * time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	reg, err := builtin.New()
+	if err != nil {
+		t.Fatalf("builtin.New: %v", err)
+	}
+	for _, kind := range []string{"diy-port", "diy-sdwan"} {
+		if err := reg.SetEnabled(kind, false); err != nil {
+			t.Fatalf("disable %s: %v", kind, err)
+		}
+	}
+	srv, err := New(Config{
+		Store:            st,
+		DevNoAuth:        true,
+		Integrations:     reg,
+		StaleAfter:       time.Minute,
+		ReportsPerMinute: 60,
+		Now:              func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("web.New: %v", err)
+	}
+
+	key, _ := project(t, st, "key-1", "diy-key")
+	port, _ := project(t, st, "port-1", "diy-port")
+	hub, _ := project(t, st, "hub-1", "diy-sdwan")
+	report := infoFrom(reportBody("diy-port", now))
+	report.Metrics = append(report.Metrics, info.Metric{
+		Key: "port.only", Label: "PortOnlyMetric", Unit: "count", Value: 98765,
+	})
+	if err := st.RecordReport(port.ID, port.Keys[0].ID, report, now); err != nil {
+		t.Fatalf("RecordReport: %v", err)
+	}
+
+	devices, healthy, degraded, _ := srv.buildDevices(integrationProjects(st.Snapshot()))
+	if healthy+degraded != 1 {
+		t.Fatalf("healthy+degraded = %d, want only the enabled deployment", healthy+degraded)
+	}
+	for _, device := range devices {
+		if device.ID != port.ID {
+			continue
+		}
+		if !device.Disabled || len(device.Metrics) != 0 || device.SparkLine != "" || device.HealthLabel != "Integration disabled" {
+			t.Fatalf("disabled fleet device = %+v", device)
+		}
+	}
+
+	body := get(t, srv, "/").Body.String()
+	for _, want := range []string{
+		"Integration disabled",
+		"Enable the diy-port integration",
+		"Enable the diy-sdwan integration",
+		`<div class="v warn">2</div>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("fleet page is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "PortOnlyMetric") || strings.Contains(body, "98765") {
+		t.Error("disabled fleet card rendered report metrics")
+	}
+	if strings.Contains(body, `href="/deployments/`+port.ID+`"`) || strings.Contains(body, `href="/deployments/`+hub.ID+`"`) {
+		t.Error("disabled fleet card is still a link")
+	}
+	if !strings.Contains(body, `href="/deployments/`+key.ID+`"`) {
+		t.Error("enabled fleet card lost its link")
 	}
 }
