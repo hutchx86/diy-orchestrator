@@ -13,12 +13,14 @@
     <div><b>diy suite</b><span>orchestrator</span></div>
   </div>
   <nav class="nav">
-    <a class="{{if eq .Active "fleet"}}on{{end}}" href="/"><span class="dot"></span>Overview</a>
-    <a class="{{if eq .Active "deployments"}}on{{end}}" href="/deployments"><span class="dot"></span>Deployments<span class="count">{{.DevicesCount}}</span></a>
-    <a class="{{if eq .Active "hosts"}}on{{end}}" href="/hosts"><span class="dot"></span>Hosts</a>
-    <a class="{{if eq .Active "alerts"}}on{{end}}" href="/alerts"><span class="dot"></span>Alerts{{if .AlertCount}}<span class="count bad">{{.AlertCount}}</span>{{end}}</a>
-    <a class="{{if eq .Active "activity"}}on{{end}}" href="/activity"><span class="dot"></span>Activity</a>
-    <a class="{{if eq .Active "settings"}}on{{end}}" href="/settings"><span class="dot"></span>Settings</a>
+    {{range .Nav}}
+    <a class="{{if .On}}on{{end}}" href="{{.Href}}"><span class="dot"></span>{{.Label}}{{if eq .Key "deployments"}}<span class="count">{{$.DevicesCount}}</span>{{end}}{{if eq .Key "alerts"}}{{if $.AlertCount}}<span class="count bad">{{$.AlertCount}}</span>{{end}}{{end}}</a>
+    {{if .Children}}
+    <div class="nav-sub">
+      {{range .Children}}<a class="{{if .On}}on{{end}}" href="{{.Href}}"><span class="dot"></span>{{.Label}}</a>{{end}}
+    </div>
+    {{end}}
+    {{end}}
   </nav>
   <div class="side-foot">
     {{if .SessionEmail}}Signed in as <b>{{.SessionEmail}}</b><br>{{end}}

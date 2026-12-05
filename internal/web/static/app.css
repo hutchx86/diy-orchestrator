@@ -122,6 +122,15 @@ a { color: var(--accent); text-decoration: none; }
   color: var(--muted); border-radius: 99px; padding: 1px 7px;
 }
 .nav .count.bad { background: var(--bad-soft); color: var(--bad); }
+.nav .nav-sub { display: flex; flex-direction: column; gap: 2px; padding-left: 18px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.tabs .tab {
+  padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line);
+  color: var(--muted); font-size: 12px; font-weight: 500;
+}
+.tabs .tab:hover { background: var(--hover); }
+.tabs .tab.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.section-error { color: var(--bad); font-size: 13px; margin: 8px 0 0; }
 
 .side-foot {
   margin-top: auto; padding: 12px 8px; color: var(--muted);

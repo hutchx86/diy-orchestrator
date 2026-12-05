@@ -20,6 +20,7 @@ import (
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
+	"github.com/hutchx86/diy-orchestrator/internal/modules"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -43,10 +44,12 @@ type Config struct {
 	Auth             *authn.Manager
 	Alerts           *alertstore.Store
 	OIDC             *oidcauth.Authenticator
-	DevNoAuth        bool
-	CookieSecure     bool
-	BehindTLSProxy   bool
-	TrustedProxies   []string
+	// Modules is optional. Without it the server builds the core navigation.
+	Modules        *modules.Registry
+	DevNoAuth      bool
+	CookieSecure   bool
+	BehindTLSProxy bool
+	TrustedProxies []string
 	// AllowPlaintext adds --allow-plaintext to generated install commands
 	// when the public URL is http:// on a non-loopback host.
 	AllowPlaintext bool
@@ -59,6 +62,7 @@ type Config struct {
 type Server struct {
 	cfg     Config
 	tmpl    *template.Template
+	modules *modules.Registry
 	static  http.Handler
 	limiter *limiter
 	oneTime *oneTime
@@ -105,9 +109,31 @@ func New(cfg Config) (*Server, error) {
 	if cfg.ProtectCameraNames == nil {
 		cfg.ProtectCameraNames = defaultProtectCameraNames
 	}
+	if cfg.Modules == nil {
+		registry, err := modules.New(coreNodes(), nil)
+		if err != nil {
+			return nil, fmt.Errorf("web: navigation: %w", err)
+		}
+		cfg.Modules = registry
+	}
+	for _, node := range cfg.Modules.AllNodes() {
+		if node.Kind == modules.SectionHost && reservedRoute(node.Route) {
+			return nil, fmt.Errorf("web: module route %q is reserved", node.Route)
+		}
+	}
 	tmpl, err := template.ParseFS(content, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("web: parse templates: %w", err)
+	}
+	if err := addModuleTemplates(tmpl, cfg.Modules.Modules()); err != nil {
+		return nil, fmt.Errorf("web: %w", err)
+	}
+	for _, mod := range cfg.Modules.Modules() {
+		for _, section := range mod.Sections {
+			if tmpl.Lookup(section.Template) == nil {
+				return nil, fmt.Errorf("web: module %s section %s uses unknown template %q", mod.ID, section.Key, section.Template)
+			}
+		}
 	}
 	staticFS, err := fs.Sub(content, "static")
 	if err != nil {
@@ -116,6 +142,7 @@ func New(cfg Config) (*Server, error) {
 	srv := &Server{
 		cfg:              cfg,
 		tmpl:             tmpl,
+		modules:          cfg.Modules,
 		static:           http.FileServer(http.FS(staticFS)),
 		limiter:          newLimiter(cfg.ReportsPerMinute, cfg.Now),
 		oneTime:          newOneTime(),
@@ -219,6 +246,14 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /settings/security/password", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityPassword))))
 	mux.Handle("POST /settings/security/oidc", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityOIDC))))
 	mux.Handle("POST /settings/security/local", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityLocalLogin))))
+
+	if s.modules != nil {
+		for _, node := range s.modules.AllNodes() {
+			if node.Kind == modules.SectionHost {
+				mux.Handle("GET "+node.Route, s.admin(http.HandlerFunc(s.handleSectionHost)))
+			}
+		}
+	}
 
 	mux.Handle("GET /csrf", s.admin(http.HandlerFunc(s.handleCSRF)))
 
@@ -432,6 +467,9 @@ func (s *Server) newBase(w http.ResponseWriter, r *http.Request, title, subtitle
 		Now:      s.now(),
 		DevMode:  s.cfg.DevNoAuth && s.cfg.Auth == nil && s.cfg.OIDC == nil,
 	}
+	if s.modules != nil {
+		b.Nav = navTree(s.modules.Nav(), active)
+	}
 	if sess, ok := oidcauth.SessionFromContext(r.Context()); ok {
 		b.SessionEmail = sess.Email
 		if b.SessionEmail == "" {
@@ -464,6 +502,7 @@ type baseData struct {
 	Subtitle     string
 	BackURL      string
 	Active       string
+	Nav          []navItem
 	CSRF         string
 	DevicesCount int
 	AlertCount   int
