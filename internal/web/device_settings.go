@@ -390,7 +390,7 @@ func (s *Server) deviceSettingsPageData(w http.ResponseWriter, r *http.Request, 
 		data.Target = snap.Target
 		data.Modules = settingsModuleViews(snap)
 		data.System = settingsSystemViews(snap)
-		if cmd != nil {
+		if cmd != nil && cmd.CompletedAt != nil {
 			data.LastRefreshed = cmd.CompletedAt.Format("2006-01-02 15:04:05")
 		}
 	}
