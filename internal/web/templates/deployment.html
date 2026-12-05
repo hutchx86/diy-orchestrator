@@ -147,6 +147,13 @@
       {{end}}
       {{end}}
 
+      {{if .SettingsParity}}
+      <div class="section-head">
+        <h2>Device settings</h2><span class="hint">The same catalog and values the local console edits.</span>
+        <div class="right"><a class="btn small" href="/device-settings/{{.Project.ID}}" data-nav>Open device settings</a></div>
+      </div>
+      {{end}}
+
       {{if or .Groups (not .SiteFirst)}}
       <div class="section-head"><h2>{{.ManageTitle}}</h2><span class="hint">Actions run on the agent host when it next polls.</span></div>
       {{end}}

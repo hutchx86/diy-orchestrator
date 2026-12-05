@@ -214,6 +214,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{rest...}", redirectToDeployments)
 
 	mux.Handle("GET /settings", s.admin(http.HandlerFunc(s.handleSettings)))
+	mux.Handle("GET /device-settings/{id}", s.admin(http.HandlerFunc(s.handleDeviceSettings)))
+	mux.Handle("POST /device-settings/{id}", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeviceSettingsForm))))
 	mux.Handle("POST /settings/security/password", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityPassword))))
 	mux.Handle("POST /settings/security/oidc", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityOIDC))))
 	mux.Handle("POST /settings/security/local", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityLocalLogin))))

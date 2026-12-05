@@ -240,6 +240,28 @@ var catalogs = map[string][]Action{
 			Description: "Return the instance registry from this host.",
 		},
 		{
+			Name:        "settings.get",
+			Group:       "Settings",
+			Label:       "Read device settings",
+			Description: "Return the editable settings catalog and current values for this instance.",
+		},
+		{
+			Name:        "settings.set",
+			Group:       "Settings",
+			Label:       "Apply device settings",
+			Description: "Validate and write settings to this instance's env file. Use the Device settings page for the rendered form.",
+			Fields: []Field{
+				{Name: "values", Label: "Settings JSON", Type: "text", Required: true, Help: "JSON object of setting key to value. Only changed keys need to be present."},
+				{Name: "restart", Label: "Restart after saving", Type: "bool", Help: "Restart the instance unit so the new values take effect."},
+			},
+		},
+		{
+			Name:        "settings.restart",
+			Group:       "Settings",
+			Label:       "Restart the instance",
+			Description: "Restart this instance's unit so saved settings take effect.",
+		},
+		{
 			Name:        "settings.set_interval",
 			Group:       "Settings",
 			Label:       "Set report interval",
@@ -257,6 +279,28 @@ var catalogs = map[string][]Action{
 			Label:        "Reboot host",
 			Description:  "Reboot the host. The project goes stale until it reports again.",
 			Interruptive: true,
+		},
+		{
+			Name:        "settings.get",
+			Group:       "Settings",
+			Label:       "Read device settings",
+			Description: "Return the editable settings catalog and current values for this deployment.",
+		},
+		{
+			Name:        "settings.set",
+			Group:       "Settings",
+			Label:       "Apply device settings",
+			Description: "Validate and write settings to this deployment's env file. Use the Device settings page for the rendered form.",
+			Fields: []Field{
+				{Name: "values", Label: "Settings JSON", Type: "text", Required: true, Help: "JSON object of setting key to value. Only changed keys need to be present."},
+				{Name: "restart", Label: "Restart after saving", Type: "bool", Help: "Restart the service so the new values take effect."},
+			},
+		},
+		{
+			Name:        "settings.restart",
+			Group:       "Settings",
+			Label:       "Restart the service",
+			Description: "Restart the service so saved settings take effect.",
 		},
 		{
 			Name:        "settings.set_interval",

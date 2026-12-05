@@ -245,11 +245,32 @@ does not supply a fingerprint.
 | `instance.rename` | no | `name`, `new_name` |
 | `instance.destroy` | yes | `name`, `confirm_name` |
 | `instance.list` | no | none |
+| `settings.get` | no | none |
+| `settings.set` | no | `values` (JSON object string), `restart` (bool) |
+| `settings.restart` | no | none |
 
 `instance.create` creates a local instance but does not enroll it in the
 orchestrator; create a separate project and key for it, or let the provisioning
 job do it. `restart`, `rename` and `destroy` only target the instance that owns
 the control key.
+
+`settings.get` returns the same catalog the local console renders:
+
+    {"settings": {
+       "modules": <catalog.describe_modules(values)>,
+       "system":  <catalog.SYSTEM rows with value/set/from_file/from_env>,
+       "target":  <targets.detect(...)>,
+       "pending": <saved keys that differ from the running process>
+    }}
+
+`settings.set` validates the supplied keys against the same catalog, writes
+them with `envfile.write` (atomic, mode 0600, five backups) and returns a fresh
+snapshot under `settings`, plus `changed` and `backup`. `restart` is optional;
+when it is true the result is posted before the instance unit is restarted.
+Secret values are never returned by `settings.get`; a blank secret in
+`settings.set` keeps the stored value.
+
+`settings.restart` restarts the instance unit and posts its result first.
 
 `instance.rename` changes the advertised device name (`AI PORT X`). It does not
 move the state directory or rename the systemd unit. It must be refused by the
@@ -264,9 +285,17 @@ directory in place.
 | Action | Destructive | Parameters |
 | --- | --- | --- |
 | `host.reboot` | yes | none |
+| `settings.get` | no | none |
+| `settings.set` | no | `values` (JSON object string), `restart` (bool) |
+| `settings.restart` | no | none |
 
 The host goes offline for the reboot. The project shows stale until the next
 report.
+
+`settings.get`, `settings.set` and `settings.restart` use the same contract as
+diy-port: the catalog and current values come from the local console's
+`catalog.py`, values are written to `diykey.env` through `envfile.write`, and a
+restart is applied after the result is posted.
 
 ## Security model
 
@@ -340,6 +369,15 @@ update to `delivered`, `succeeded` or `failed` after the agent polls.
 Site selectors come from the last report's `site` entities. For `site.delete`,
 the form requires the selected site name to be typed before the Delete button
 enables, and the orchestrator also rejects a mismatched name before queueing.
+
+When an agent advertises `settings.get` and `settings.set`, the deployment page
+shows **Device settings**. The page queues `settings.get` once, then renders the
+returned catalog with the same modules, fields, help text, choices and advanced
+sections as the device's local console. Applying queues `settings.set` with only
+the fields that changed; a blank secret keeps the stored value. Save and restart
+posts the result before restarting the unit. The snapshot is held in memory with
+the command result, so a restart of the orchestrator asks the agent to load it
+again.
 
 Commands are queued for the enrolled agent and run on that agent's host. The
 orchestrator never executes them locally. The diy-sdwan `site.create` action
