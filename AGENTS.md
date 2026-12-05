@@ -26,6 +26,10 @@ Live smoke test, no device required:
 ## Layout
 
 - `cmd/diyorchestrator/`: flags, posture checks, startup.
+- `integrations/`: the integration contract and one package per built-in
+  integration (`diykey`, `diyport`, `diysdwan`, `diyswitch`, `diyphone`).
+  Metadata, action catalogs, installers, site and camera views live there.
+  `integrations/builtin` assembles the set the binaries use.
 - `internal/apikey/`: key format, generation, HMAC digest, constant-time verify.
 - `internal/control/`: typed action catalog and the in-memory command queue.
 - `internal/store/`: project registry, key lifecycle, reports, atomic

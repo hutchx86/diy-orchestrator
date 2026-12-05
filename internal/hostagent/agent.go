@@ -25,10 +25,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hutchx86/diy-orchestrator/internal/control"
+	"github.com/hutchx86/diy-orchestrator/integrations"
+	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 )
+
+var integrationRegistry = builtin.MustNew()
 
 const (
 	maxRememberedCommands = 128
@@ -697,10 +700,14 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	if token == "" {
 		return commandResult{Status: "failed", Error: "enrollment token is required"}
 	}
-	if !deployKindSupported(kind) {
+	install, ok := integrationRegistry.Install(kind)
+	if !ok || install.Host.Installer == "" {
 		return commandResult{Status: "failed", Error: fmt.Sprintf("unsupported integration %q", kind)}
 	}
-	if kind == "diy-port" && console == "" {
+	if install.Console == integrations.ConsoleIgnored {
+		console = ""
+	}
+	if install.Console == integrations.ConsoleRequired && console == "" {
 		return commandResult{Status: "failed", Error: "console is required"}
 	}
 	if instance == "" {
@@ -722,24 +729,13 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		}
 	}
 
-	if kind == "diy-sdwan" {
-		if other := a.otherDeployment("diy-sdwan", projectID); other != "" {
-			return commandResult{Status: "failed", Error: "this host already runs the diy-sdwan hub for deployment " + other}
+	if install.Host.SingleInstance {
+		if other := a.otherDeployment(kind, projectID); other != "" {
+			return commandResult{Status: "failed", Error: "this host already runs the " + kind + " hub for deployment " + other}
 		}
 	}
 
-	installer := ""
-	switch kind {
-	case "diy-port":
-		installer = "/install/diy-port.sh"
-	case "diy-key":
-		installer = "/install/diy-key.sh"
-	case "diy-sdwan":
-		installer = "/install/diy-sdwan.sh"
-	default:
-		return commandResult{Status: "failed", Error: fmt.Sprintf("no installer for integration %q", kind)}
-	}
-	body, err := a.download(a.endpoint+installer, 1<<20)
+	body, err := a.download(a.endpoint+install.Host.Installer, 1<<20)
 	if err != nil {
 		return commandResult{Status: "failed", Error: "download installer: " + err.Error()}
 	}
@@ -757,17 +753,13 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	if a.plaintext {
 		args = append(args, "--allow-plaintext")
 	}
-	switch kind {
-	case "diy-port":
-		args = append(args, "--console", console, "--accel", accel)
-	case "diy-key":
-		if console != "" {
-			args = append(args, "--console", console)
-		}
-	case "diy-sdwan":
-		// The hub is named by the deployment; no per-site console is needed here.
+	if install.Console != integrations.ConsoleIgnored && console != "" {
+		args = append(args, "--console", console)
 	}
-	if parent != "" && kind != "diy-sdwan" {
+	if install.Accel && accel != "" {
+		args = append(args, "--accel", accel)
+	}
+	if install.Parent && parent != "" {
 		args = append(args, "--parent-iface", parent)
 	}
 	if a.caFile != "" {
@@ -786,21 +778,9 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		return commandResult{Status: "failed", Error: "installer failed" + detail}
 	}
 
-	unit := ""
-	sourceDir := ""
-	iface := ""
-	switch kind {
-	case "diy-port":
-		unit = "aiport-instance-" + instance + ".service"
-		sourceDir = "/opt/diy-port"
-	case "diy-key":
-		unit = "diy-key-instance-" + instance + ".service"
-		sourceDir = "/opt/diy-key"
-	case "diy-sdwan":
-		unit = "sdwand.service"
-		sourceDir = "/opt/sdwan"
-		iface = "wg0"
-	}
+	unit := install.Host.Unit(instance)
+	sourceDir := install.Host.SourceDir
+	iface := install.Host.Interface
 	marker := deploymentMarker{
 		ProjectID:   projectID,
 		ProjectName: projectName,
@@ -822,11 +802,8 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		"instance":     instance,
 		"unit":         unit,
 	}
-	if kind == "diy-sdwan" {
-		result["web_ui"] = "http://127.0.0.1:8080"
-		result["web_user"] = "admin"
-		result["password_file"] = "/etc/sdwand/web-password"
-		result["hub_firewall"] = "off"
+	for key, value := range install.Host.Result {
+		result[key] = value
 	}
 	return commandResult{Status: "succeeded", Result: result}
 }
@@ -1066,15 +1043,6 @@ func undeployResult(projectID, kind, instance, unit string) commandResult {
 			"unit":       unit,
 		},
 	}
-}
-
-func deployKindSupported(kind string) bool {
-	for _, k := range control.HostDeployKinds {
-		if k == kind {
-			return true
-		}
-	}
-	return false
 }
 
 func paramText(raw map[string]any, key string) string {

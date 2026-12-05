@@ -1,0 +1,624 @@
+// Package integrations defines the UI and install contract for one diy-suite
+// integration. Each integration lives in its own subpackage and implements
+// Integration; the core pages ask the registry instead of switching on a kind.
+package integrations
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/hutchx86/diy-orchestrator/internal/control"
+	"github.com/hutchx86/diy-orchestrator/internal/store"
+)
+
+// ConsoleMode says whether an integration uses a Protect console address.
+type ConsoleMode int
+
+const (
+	ConsoleIgnored ConsoleMode = iota
+	ConsoleOptional
+	ConsoleRequired
+)
+
+// Metadata is what the deployment catalog and grouping need.
+type Metadata struct {
+	Kind         string
+	Path         string
+	Name         string
+	Mark         string
+	Class        string
+	Summary      string
+	Requirements string
+	GuideURL     string
+	Quick        bool
+	Order        int
+	GroupOrder   int
+}
+
+// HostInstall describes what the host agent needs to install a deployment.
+type HostInstall struct {
+	Installer string
+	// UnitPattern uses one %s for the instance name. A pattern without %s is a
+	// fixed unit, as diy-sdwan's hub is.
+	UnitPattern    string
+	SourceDir      string
+	Interface      string
+	SingleInstance bool
+	// Result is merged into the host.deploy result so the UI can show the
+	// integration's own endpoint or credential file.
+	Result map[string]string
+}
+
+// Unit returns the systemd unit name for an instance.
+func (h HostInstall) Unit(instance string) string {
+	if strings.Contains(h.UnitPattern, "%s") {
+		return fmt.Sprintf(h.UnitPattern, instance)
+	}
+	return h.UnitPattern
+}
+
+// Install is the operator-facing install surface of an integration.
+type Install struct {
+	ScriptName string
+	Script     []byte
+	Console    ConsoleMode
+	Parent     bool
+	Accel      bool
+	Quick      bool
+	Host       HostInstall
+}
+
+// Integration is one installable diy-suite project.
+type Integration interface {
+	Metadata() Metadata
+	Actions() []control.Action
+	Install() Install
+	GroupSummary(group string) string
+	PrimaryMetric() string
+}
+
+// SiteProvider is implemented by integrations whose deployment page is
+// site-first, such as diy-sdwan.
+type SiteProvider interface {
+	Sites(store.ProjectView) []Site
+	ExposureEditor(store.ProjectView, Site) ExposureView
+	Routes(store.ProjectView, Site) []RouteView
+}
+
+// CameraProvider is implemented by integrations with a camera grid.
+type CameraProvider interface {
+	Cameras(store.ProjectView) []Camera
+	ApplyCameraNames([]Camera, map[string]string)
+}
+
+// InferenceProvider is implemented by integrations with an inference panel.
+type InferenceProvider interface {
+	Inference(store.ProjectView) *Inference
+}
+
+// EntityMetaProvider names the sub-entities that matter for the kind.
+type EntityMetaProvider interface {
+	EntityMeta(store.ProjectView) (label string, count int)
+}
+
+// Registry resolves a kind to its integration.
+type Registry struct {
+	items  []Integration
+	byKind map[string]Integration
+	byPath map[string]Integration
+}
+
+// New validates the integration set. A bad catalog is a startup error, not a
+// runtime surprise.
+func New(items ...Integration) (*Registry, error) {
+	r := &Registry{
+		byKind: make(map[string]Integration, len(items)),
+		byPath: make(map[string]Integration, len(items)),
+	}
+	installers := make(map[string]string)
+	for _, item := range items {
+		meta := item.Metadata()
+		if meta.Kind == "" || meta.Path == "" || meta.Name == "" {
+			return nil, fmt.Errorf("integration %q has incomplete metadata", meta.Kind)
+		}
+		if meta.Class == "" {
+			return nil, fmt.Errorf("integration %q has no kind class", meta.Kind)
+		}
+		if _, ok := r.byKind[meta.Kind]; ok {
+			return nil, fmt.Errorf("integration %q is registered twice", meta.Kind)
+		}
+		if _, ok := r.byPath[meta.Path]; ok {
+			return nil, fmt.Errorf("integration path %q is registered twice", meta.Path)
+		}
+		install := item.Install()
+		if install.ScriptName != "" {
+			if len(install.Script) == 0 {
+				return nil, fmt.Errorf("integration %q has an empty installer", meta.Kind)
+			}
+			if owner, ok := installers[install.ScriptName]; ok {
+				return nil, fmt.Errorf("installer %q is used by both %s and %s", install.ScriptName, owner, meta.Kind)
+			}
+			installers[install.ScriptName] = meta.Kind
+		}
+		if install.Host.Installer != "" {
+			if owner, ok := installers[install.Host.Installer]; ok {
+				return nil, fmt.Errorf("host installer %q is used by both %s and %s", install.Host.Installer, owner, meta.Kind)
+			}
+			installers[install.Host.Installer] = meta.Kind
+		}
+		r.items = append(r.items, item)
+		r.byKind[meta.Kind] = item
+		r.byPath[meta.Path] = item
+	}
+	sort.SliceStable(r.items, func(i, j int) bool {
+		a, b := r.items[i].Metadata(), r.items[j].Metadata()
+		if a.Order != b.Order {
+			return a.Order < b.Order
+		}
+		return a.Kind < b.Kind
+	})
+	return r, nil
+}
+
+// Get returns the integration for a kind.
+func (r *Registry) Get(kind string) (Integration, bool) {
+	item, ok := r.byKind[kind]
+	return item, ok
+}
+
+// Types returns the deployment catalog in display order.
+func (r *Registry) Types() []Metadata {
+	out := make([]Metadata, 0, len(r.items))
+	for _, item := range r.items {
+		out = append(out, item.Metadata())
+	}
+	return out
+}
+
+// ByPath returns the deployment type for a setup path.
+func (r *Registry) ByPath(path string) (Metadata, bool) {
+	item, ok := r.byPath[path]
+	if !ok {
+		return Metadata{}, false
+	}
+	return item.Metadata(), true
+}
+
+// Actions returns a copy of the kind's action catalog, falling back to the
+// core catalog for integrations the registry does not own, such as diy-host.
+func (r *Registry) Actions(kind string) []control.Action {
+	item, ok := r.byKind[kind]
+	if !ok {
+		return control.Actions(kind)
+	}
+	actions := item.Actions()
+	return append([]control.Action(nil), actions...)
+}
+
+// FindAction returns one action from a kind's catalog.
+func (r *Registry) FindAction(kind, name string) (control.Action, bool) {
+	if _, ok := r.byKind[kind]; !ok {
+		return control.Find(kind, name)
+	}
+	for _, action := range r.Actions(kind) {
+		if action.Name == name {
+			return action, true
+		}
+	}
+	return control.Action{}, false
+}
+
+// Install returns the install surface for a kind.
+func (r *Registry) Install(kind string) (Install, bool) {
+	item, ok := r.byKind[kind]
+	if !ok {
+		return Install{}, false
+	}
+	return item.Install(), true
+}
+
+// Installs returns every non-empty installer so the web layer can register the
+// /install routes.
+func (r *Registry) Installs() []Install {
+	out := make([]Install, 0, len(r.items))
+	for _, item := range r.items {
+		if install := item.Install(); install.ScriptName != "" {
+			out = append(out, install)
+		}
+	}
+	return out
+}
+
+// HostDeployKinds returns the integrations the host agent can install.
+func (r *Registry) HostDeployKinds() []string {
+	out := make([]string, 0, len(r.items))
+	for _, item := range r.items {
+		if item.Install().Host.Installer != "" {
+			out = append(out, item.Metadata().Kind)
+		}
+	}
+	return out
+}
+
+// KindOrder returns kinds in deployment-group order.
+func (r *Registry) KindOrder() []string {
+	items := append([]Integration(nil), r.items...)
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i].Metadata(), items[j].Metadata()
+		if a.GroupOrder != b.GroupOrder {
+			return a.GroupOrder < b.GroupOrder
+		}
+		return a.Kind < b.Kind
+	})
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		out = append(out, item.Metadata().Kind)
+	}
+	return out
+}
+
+// Class returns the CSS class for a kind.
+func (r *Registry) Class(kind string) string {
+	if item, ok := r.byKind[kind]; ok {
+		return item.Metadata().Class
+	}
+	return "k-other"
+}
+
+// PrimaryMetric returns the metric shown in the fleet sparkline.
+func (r *Registry) PrimaryMetric(kind string) string {
+	if item, ok := r.byKind[kind]; ok {
+		return item.PrimaryMetric()
+	}
+	return ""
+}
+
+// GroupSummary returns the one-line summary above an action group.
+func (r *Registry) GroupSummary(kind, group string) string {
+	if item, ok := r.byKind[kind]; ok {
+		return item.GroupSummary(group)
+	}
+	return DefaultGroupSummary(group)
+}
+
+// GuideURL returns the setup guide for a kind.
+func (r *Registry) GuideURL(kind string) string {
+	if item, ok := r.byKind[kind]; ok && item.Metadata().GuideURL != "" {
+		return item.Metadata().GuideURL
+	}
+	if strings.HasPrefix(kind, "diy-") {
+		return "https://github.com/hutchx86/" + kind
+	}
+	return ""
+}
+
+// Sites returns the site provider for a kind.
+func (r *Registry) Sites(kind string) (SiteProvider, bool) {
+	item, ok := r.byKind[kind]
+	if !ok {
+		return nil, false
+	}
+	provider, ok := item.(SiteProvider)
+	return provider, ok
+}
+
+// Cameras returns the camera provider for a kind.
+func (r *Registry) Cameras(kind string) (CameraProvider, bool) {
+	item, ok := r.byKind[kind]
+	if !ok {
+		return nil, false
+	}
+	provider, ok := item.(CameraProvider)
+	return provider, ok
+}
+
+// InferenceFor returns the inference provider for a kind.
+func (r *Registry) InferenceFor(kind string) (InferenceProvider, bool) {
+	item, ok := r.byKind[kind]
+	if !ok {
+		return nil, false
+	}
+	provider, ok := item.(InferenceProvider)
+	return provider, ok
+}
+
+// EntityMetaFor returns the entity label provider for a kind.
+func (r *Registry) EntityMetaFor(kind string) (EntityMetaProvider, bool) {
+	item, ok := r.byKind[kind]
+	if !ok {
+		return nil, false
+	}
+	provider, ok := item.(EntityMetaProvider)
+	return provider, ok
+}
+
+// DefaultGroupSummary is the core wording for the shared action groups.
+func DefaultGroupSummary(group string) string {
+	switch group {
+	case "Sites":
+		return "Add, edit, sync, show config, delete."
+	case "Routing":
+		return "Enable or disable routes per peer."
+	case "Settings":
+		return "Report interval."
+	case "Advanced":
+		return "Apply the hub config."
+	case "Instances":
+		return "Create, restart, rename, destroy, list."
+	case "Host":
+		return "Update the agent, deploy and uninstall integrations."
+	}
+	return "Deployment actions."
+}
+
+// Camera is one row in a camera grid.
+type Camera struct {
+	ID          string
+	Name        string
+	MAC         string
+	Health      string
+	HealthLabel string
+	HealthClass string
+	FPS         string
+	Inference   string
+	Detections  string
+	Plates      string
+	Faces       string
+	Stream      string
+	IP          string
+	Offline     string
+}
+
+// CamerasConnected counts cameras that are neither failed nor offline.
+func CamerasConnected(cameras []Camera) int {
+	n := 0
+	for _, camera := range cameras {
+		if camera.Health != "error" && camera.Offline == "" {
+			n++
+		}
+	}
+	return n
+}
+
+// Site is one SD-WAN site row.
+type Site struct {
+	ID             string
+	Name           string
+	Role           string
+	Health         string
+	HealthLabel    string
+	HealthClass    string
+	Sync           string
+	Peers          string
+	RX             string
+	TX             string
+	Handshake      string
+	Subnets        string
+	DisabledPeers  []string
+	RoutesKnown    bool
+	RoutesDisabled bool
+	CertStatus     string
+	CertChanged    bool
+	Exposure       string
+	ExposurePolicy *ExposurePolicy
+	SubnetsList    []string
+	ConsoleCertURL string
+	Endpoint       string
+	Kind           string
+	Fritz          bool
+	Hub            bool
+}
+
+// PeerExposure is one peer in an exposure policy.
+type PeerExposure struct {
+	SiteID     string   `json:"siteId"`
+	AllSubnets bool     `json:"allSubnets"`
+	Subnets    []string `json:"subnets"`
+}
+
+// ExposurePolicy is the reported SD-WAN exposure policy.
+type ExposurePolicy struct {
+	EgressAll  bool           `json:"egressAll"`
+	Egress     []PeerExposure `json:"egress"`
+	IngressAll bool           `json:"ingressAll"`
+	Ingress    []PeerExposure `json:"ingress"`
+}
+
+// ExposurePeerView is one editable peer in the exposure editor.
+type ExposurePeerView struct {
+	ID       string
+	Name     string
+	Subnets  []string
+	Selected bool
+	Egress   map[string]bool
+	Ingress  map[string]bool
+}
+
+// ExposureView is the exposure editor model.
+type ExposureView struct {
+	Open  bool
+	Peers []ExposurePeerView
+}
+
+// RouteView is one row in the route override table.
+type RouteView struct {
+	PeerID   string
+	PeerName string
+	Subnets  string
+	Disabled bool
+}
+
+// FindSite returns a site by ID.
+func FindSite(sites []Site, id string) (Site, bool) {
+	for _, site := range sites {
+		if site.ID == id {
+			return site, true
+		}
+	}
+	return Site{}, false
+}
+
+// ExposureEditor builds the exposure editor from all reported sites.
+func ExposureEditor(sites []Site, site Site) ExposureView {
+	out := ExposureView{
+		Open: site.ExposurePolicy == nil ||
+			(site.ExposurePolicy.EgressAll && site.ExposurePolicy.IngressAll),
+	}
+	for _, peer := range sites {
+		if peer.ID == site.ID || strings.EqualFold(peer.Role, "hub") {
+			continue
+		}
+		v := ExposurePeerView{
+			ID: peer.ID, Name: peer.Name, Subnets: peer.SubnetsList,
+			Egress: map[string]bool{}, Ingress: map[string]bool{},
+		}
+		if !out.Open {
+			for _, entry := range site.ExposurePolicy.Egress {
+				if entry.SiteID != peer.ID {
+					continue
+				}
+				v.Selected = true
+				if entry.AllSubnets {
+					for _, subnet := range peer.SubnetsList {
+						v.Egress[subnet] = true
+					}
+				} else {
+					for _, subnet := range entry.Subnets {
+						v.Egress[subnet] = true
+					}
+				}
+			}
+			for _, entry := range site.ExposurePolicy.Ingress {
+				if entry.SiteID != peer.ID {
+					continue
+				}
+				v.Selected = true
+				if entry.AllSubnets {
+					for _, subnet := range site.SubnetsList {
+						v.Ingress[subnet] = true
+					}
+				} else {
+					for _, subnet := range entry.Subnets {
+						v.Ingress[subnet] = true
+					}
+				}
+			}
+		}
+		out.Peers = append(out.Peers, v)
+	}
+	return out
+}
+
+// Routes builds the route override table for one site.
+func Routes(sites []Site, site Site) []RouteView {
+	disabled := make(map[string]bool, len(site.DisabledPeers))
+	for _, id := range site.DisabledPeers {
+		disabled[id] = true
+	}
+	out := make([]RouteView, 0)
+	for _, peer := range sites {
+		if peer.ID == site.ID || peer.Hub || !site.ExposureSelects(peer.ID) {
+			continue
+		}
+		allowed := make([]string, 0, len(peer.SubnetsList))
+		for _, subnet := range peer.SubnetsList {
+			if site.EgressAllows(peer.ID, subnet) && peer.IngressAllows(site.ID, subnet) {
+				allowed = append(allowed, subnet)
+			}
+		}
+		subnets := "not reported"
+		if len(allowed) > 0 {
+			subnets = strings.Join(allowed, ", ")
+		} else if len(peer.SubnetsList) > 0 {
+			continue
+		}
+		out = append(out, RouteView{
+			PeerID:   peer.ID,
+			PeerName: peer.Name,
+			Subnets:  subnets,
+			Disabled: disabled[peer.ID],
+		})
+	}
+	return out
+}
+
+// ExposureSelects reports whether the peer is selected by the exposure policy.
+func (s Site) ExposureSelects(remoteID string) bool {
+	if s.ExposurePolicy == nil || (s.ExposurePolicy.EgressAll && s.ExposurePolicy.IngressAll) {
+		return true
+	}
+	egress := s.ExposurePolicy.EgressAll || hasPeerExposure(s.ExposurePolicy.Egress, remoteID)
+	ingress := s.ExposurePolicy.IngressAll || hasPeerExposure(s.ExposurePolicy.Ingress, remoteID)
+	return egress && ingress
+}
+
+// EgressAllows reports whether the policy permits the subnet to the peer.
+func (s Site) EgressAllows(remoteID, subnet string) bool {
+	if s.ExposurePolicy == nil || s.ExposurePolicy.EgressAll {
+		return true
+	}
+	return peerAllowsSubnet(s.ExposurePolicy.Egress, remoteID, subnet)
+}
+
+// IngressAllows reports whether the peer may reach the subnet here.
+func (s Site) IngressAllows(remoteID, subnet string) bool {
+	if s.ExposurePolicy == nil || s.ExposurePolicy.IngressAll {
+		return true
+	}
+	return peerAllowsSubnet(s.ExposurePolicy.Ingress, remoteID, subnet)
+}
+
+func hasPeerExposure(entries []PeerExposure, remoteID string) bool {
+	for _, entry := range entries {
+		if entry.SiteID == remoteID {
+			return true
+		}
+	}
+	return false
+}
+
+func peerAllowsSubnet(entries []PeerExposure, remoteID, subnet string) bool {
+	for _, entry := range entries {
+		if entry.SiteID != remoteID {
+			continue
+		}
+		if entry.AllSubnets {
+			return true
+		}
+		for _, allowed := range entry.Subnets {
+			if allowed == subnet {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// FilterSubnets keeps only the subnets the peer actually advertises.
+func FilterSubnets(want, allowed []string) []string {
+	ok := make(map[string]bool, len(allowed))
+	for _, subnet := range allowed {
+		ok[subnet] = true
+	}
+	out := make([]string, 0, len(want))
+	for _, subnet := range want {
+		if ok[subnet] {
+			out = append(out, subnet)
+		}
+	}
+	return out
+}
+
+// InferenceMetric is one value in an inference panel.
+type InferenceMetric struct {
+	Label string
+	Value string
+}
+
+// Inference is the integration-owned inference panel.
+type Inference struct {
+	Title   string
+	Sub     string
+	Metrics []InferenceMetric
+}

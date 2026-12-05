@@ -168,17 +168,6 @@ func nonEmptyNames(names map[string]string) map[string]string {
 	return names
 }
 
-func applyCameraNames(cameras []cameraView, names map[string]string) {
-	if len(names) == 0 {
-		return
-	}
-	for i := range cameras {
-		if name, ok := names[protect.NormalizeMAC(cameras[i].ID)]; ok && name != "" {
-			cameras[i].Name = name
-		}
-	}
-}
-
 func (s *Server) invalidateProtect(projectID string) {
 	s.protectMu.Lock()
 	defer s.protectMu.Unlock()

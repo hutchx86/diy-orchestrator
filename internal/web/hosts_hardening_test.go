@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
@@ -220,8 +221,9 @@ func TestInstallCommandsOptIntoPlaintextOnlyWhenAllowed(t *testing.T) {
 		{"https://orch.example", true, false},
 		{"http://127.0.0.1:8097", true, false},
 	} {
+		portInstall, _ := builtin.MustNew().Install("diy-port")
 		host := strings.Contains(hostInstallCommand(tc.base, "diyoe_x", tc.allow), "--allow-plaintext")
-		port := strings.Contains(quickInstallCommand(tc.base, "diyoe_x", "192.0.2.1", "main", "", "auto", tc.allow), "--allow-plaintext")
+		port := strings.Contains(quickInstallCommand(portInstall, tc.base, "diyoe_x", "192.0.2.1", "main", "", "auto", tc.allow), "--allow-plaintext")
 		if host != tc.want || port != tc.want {
 			t.Errorf("%s allow=%v: host=%v port=%v, want %v", tc.base, tc.allow, host, port, tc.want)
 		}
@@ -229,9 +231,14 @@ func TestInstallCommandsOptIntoPlaintextOnlyWhenAllowed(t *testing.T) {
 }
 
 func TestInstallerScriptFixes(t *testing.T) {
-	scripts := map[string]string{
-		"diy-port": string(diyPortInstall), "diy-key": string(diyKeyInstall),
-		"diy-sdwan": string(diySDWANInstall), "diy-host": string(diyHostInstall),
+	reg := builtin.MustNew()
+	scripts := map[string]string{"diy-host": string(diyHostInstall)}
+	for _, kind := range []string{"diy-port", "diy-key", "diy-sdwan"} {
+		install, ok := reg.Install(kind)
+		if !ok {
+			t.Fatalf("integration %s missing", kind)
+		}
+		scripts[kind] = string(install.Script)
 	}
 	for name, body := range scripts {
 		if strings.Contains(body, `--data "{`) {

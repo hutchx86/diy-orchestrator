@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
@@ -168,12 +169,12 @@ type deploymentPage struct {
 	EntityCount      int
 	ControlKeys      int
 	SiteFirst        bool
-	Sites            []siteView
+	Sites            []integrations.Site
 	IsHub            bool
 	HubName          string
 	AddSite          bool
 	CameraFirst      bool
-	Cameras          []cameraView
+	Cameras          []integrations.Camera
 	CamerasConnected int
 	Protect          protectView
 	AddInstance      bool
@@ -181,7 +182,7 @@ type deploymentPage struct {
 	ManageTitle      string
 	Groups           []actionGroup
 	Usage            []usageView
-	Inference        *inferenceView
+	Inference        *integrations.Inference
 	Keys             []keyRow
 	Commands         []commandView
 	Outage           *outageView
@@ -327,7 +328,7 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/hosts/"+project.ID, http.StatusSeeOther)
 		return
 	}
-	action, ok := control.Find(projectKind(project), r.PathValue("action"))
+	action, ok := s.integrations.FindAction(projectKind(project), r.PathValue("action"))
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -337,7 +338,7 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if siteID := r.URL.Query().Get("site_id"); siteID != "" {
-		if _, ok := findSite(project, siteID); !ok {
+		if _, ok := s.findSite(project, siteID); !ok {
 			http.NotFound(w, r)
 			return
 		}
@@ -352,7 +353,7 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) actionPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, action control.Action, errMsg string) actionPage {
 	av := s.buildActionView(project, action)
 	if siteID := r.URL.Query().Get("site_id"); siteID != "" && siteScoped(action) {
-		if site, ok := findSite(project, siteID); ok {
+		if site, ok := s.findSite(project, siteID); ok {
 			av = applySitePreselect(av, site)
 		}
 	}
@@ -501,30 +502,6 @@ func actionVerb(action string) string {
 	return "Open"
 }
 
-func groupSummary(kind, name string) string {
-	switch name {
-	case "Sites":
-		return "Add, edit, sync, show config, delete."
-	case "Routing":
-		return "Enable or disable routes per peer."
-	case "Settings":
-		if kind == "diy-sdwan" {
-			return "Endpoint, certificate, FRITZ!Box."
-		}
-		return "Report interval."
-	case "Advanced":
-		return "Apply the hub config."
-	case "Instances":
-		return "Create, restart, rename, destroy, list."
-	case "Host":
-		if kind == "diy-key" {
-			return "Reboot the host."
-		}
-		return "Update the agent, deploy and uninstall integrations."
-	}
-	return "Deployment actions."
-}
-
 func plural(s string) string {
 	if s == "site" {
 		return "sites"
@@ -547,9 +524,12 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 			hostName = host.Name
 		}
 	}
-	siteFirst := kind == "diy-sdwan"
-	sites := siteViews(project)
-	spokes := make([]siteView, 0, len(sites))
+	siteProvider, siteFirst := s.integrations.Sites(kind)
+	sites := []integrations.Site(nil)
+	if siteFirst {
+		sites = siteProvider.Sites(project)
+	}
+	spokes := make([]integrations.Site, 0, len(sites))
 	isHub, hubName := false, ""
 	for _, site := range sites {
 		if site.Hub {
@@ -558,12 +538,15 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		}
 		spokes = append(spokes, site)
 	}
-	cameraFirst := kind == "diy-port"
-	cameras := cameraViews(project)
+	cameraProvider, cameraFirst := s.integrations.Cameras(kind)
+	cameras := []integrations.Camera(nil)
+	if cameraFirst {
+		cameras = cameraProvider.Cameras(project)
+	}
 	protectState := protectView{}
 	if cameraFirst {
 		names, state := s.protectNames(project)
-		applyCameraNames(cameras, names)
+		cameraProvider.ApplyCameraNames(cameras, names)
 		protectState = state
 	}
 	caps := capabilities(project)
@@ -571,14 +554,14 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	for _, c := range caps {
 		allowed[c] = true
 	}
-	entityLabel, entityCount := projectEntityMeta(kind, project)
+	entityLabel, entityCount := s.projectEntityMeta(kind, project)
 
 	addSite := false
 	addInstance := false
 	settingsParity := allowed["settings.get"] && allowed["settings.set"]
 	groupOrder := make([]string, 0)
 	grouped := make(map[string][]actionView)
-	for _, a := range control.Actions(kind) {
+	for _, a := range s.integrations.Actions(kind) {
 		if !allowed[a.Name] {
 			continue
 		}
@@ -608,7 +591,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	}
 	groups := make([]actionGroup, 0, len(groupOrder))
 	for _, name := range groupOrder {
-		groups = append(groups, actionGroup{Name: name, Summary: groupSummary(kind, name), Count: len(grouped[name]), Actions: grouped[name]})
+		groups = append(groups, actionGroup{Name: name, Summary: s.integrations.GroupSummary(kind, name), Count: len(grouped[name]), Actions: grouped[name]})
 	}
 
 	commands := s.commandViews(project.ID, 50)
@@ -627,7 +610,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		baseData:         base,
 		Project:          project,
 		Kind:             kind,
-		KindClass:        kindClass(kind),
+		KindClass:        s.integrations.Class(kind),
 		HostID:           project.HostID,
 		HostName:         hostName,
 		Hosts:            hostOptions(snapshot),
@@ -646,7 +629,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		AddSite:          addSite,
 		CameraFirst:      cameraFirst,
 		Cameras:          cameras,
-		CamerasConnected: camerasConnected(cameras),
+		CamerasConnected: integrations.CamerasConnected(cameras),
 		Protect:          protectState,
 		AddInstance:      addInstance,
 		SettingsParity:   settingsParity,
@@ -681,7 +664,7 @@ func (s *Server) handleCreateCommandForm(w http.ResponseWriter, r *http.Request)
 		s.render(w, "deployment", s.deploymentPageData(w, r, project, "", "Could not read the form."))
 		return
 	}
-	action, ok := control.Find(kind, r.PostFormValue("action"))
+	action, ok := s.integrations.FindAction(kind, r.PostFormValue("action"))
 	if !ok {
 		s.render(w, "deployment", s.deploymentPageData(w, r, project, "", "Unknown action."))
 		return
@@ -772,11 +755,11 @@ func (s *Server) checkCommandPreconditions(project store.ProjectView, actionName
 		if accel == "" {
 			accel = "auto"
 		}
-		console := text("console")
-		if kind == "diy-sdwan" {
-			console = ""
+		install, ok := s.integrations.Install(kind)
+		if !ok {
+			return errors.New("unknown integration")
 		}
-		return validateQuickForm(kind, console, instance, text("parent_iface"), accel)
+		return validateQuickForm(install, text("console"), instance, text("parent_iface"), accel)
 	case "instance.destroy":
 		name, _ := params["name"].(string)
 		confirm, _ := params["confirm_name"].(string)
@@ -847,19 +830,13 @@ func countEntities(p store.ProjectView, kind string) int {
 	return n
 }
 
-// projectEntityMeta names the sub-entities that matter for the kind. A camera
-// count is meaningful only for diy-port.
-func projectEntityMeta(kind string, p store.ProjectView) (string, int) {
+// projectEntityMeta names the sub-entities that matter for the kind.
+func (s *Server) projectEntityMeta(kind string, p store.ProjectView) (string, int) {
+	if provider, ok := s.integrations.EntityMetaFor(kind); ok {
+		return provider.EntityMeta(p)
+	}
 	if p.Report == nil {
 		return "Entities", 0
-	}
-	switch strings.ToLower(kind) {
-	case "diy-port":
-		return "Paired cameras", countEntities(p, "camera")
-	case "diy-sdwan":
-		return "Sites", countEntities(p, "site")
-	case "diy-key":
-		return "Work items", len(p.Report.Entities)
 	}
 	return "Entities", len(p.Report.Entities)
 }

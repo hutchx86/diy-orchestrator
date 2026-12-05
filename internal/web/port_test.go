@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations/diyport"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -127,7 +128,7 @@ func TestCameraViewsMACAndName(t *testing.T) {
 		{ID: "020000000002", Kind: "camera", Name: "Driveway", Health: "ok"},     // leak-allow: documentation MAC
 		{ID: "front-door", Kind: "camera", Name: "front-door", Health: "ok"},
 	}}
-	cams := cameraViews(store.ProjectView{Report: report})
+	cams := diyport.Integration{}.Cameras(store.ProjectView{Report: report})
 	if len(cams) != 3 {
 		t.Fatalf("cameras = %d, want 3", len(cams))
 	}

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations"
+	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
@@ -45,7 +47,9 @@ type Config struct {
 	Alerts           *alertstore.Store
 	OIDC             *oidcauth.Authenticator
 	// Modules is optional. Without it the server builds the core navigation.
-	Modules        *modules.Registry
+	Modules *modules.Registry
+	// Integrations is optional. Without it the built-in integrations are used.
+	Integrations   *integrations.Registry
 	DevNoAuth      bool
 	CookieSecure   bool
 	BehindTLSProxy bool
@@ -60,13 +64,14 @@ type Config struct {
 
 // Server owns the HTTP surface.
 type Server struct {
-	cfg     Config
-	tmpl    *template.Template
-	modules *modules.Registry
-	static  http.Handler
-	limiter *limiter
-	oneTime *oneTime
-	now     func() time.Time
+	cfg          Config
+	tmpl         *template.Template
+	modules      *modules.Registry
+	integrations *integrations.Registry
+	static       http.Handler
+	limiter      *limiter
+	oneTime      *oneTime
+	now          func() time.Time
 
 	protectMu    sync.Mutex
 	protectCache map[string]protectCacheEntry
@@ -116,6 +121,14 @@ func New(cfg Config) (*Server, error) {
 		}
 		cfg.Modules = registry
 	}
+	if cfg.Integrations == nil {
+		registry, err := builtin.New()
+		if err != nil {
+			return nil, fmt.Errorf("web: integrations: %w", err)
+		}
+		cfg.Integrations = registry
+	}
+	cfg.Control.SetCatalog(cfg.Integrations)
 	for _, node := range cfg.Modules.AllNodes() {
 		if node.Kind == modules.SectionHost && reservedRoute(node.Route) {
 			return nil, fmt.Errorf("web: module route %q is reserved", node.Route)
@@ -143,6 +156,7 @@ func New(cfg Config) (*Server, error) {
 		cfg:              cfg,
 		tmpl:             tmpl,
 		modules:          cfg.Modules,
+		integrations:     cfg.Integrations,
 		static:           http.FileServer(http.FS(staticFS)),
 		limiter:          newLimiter(cfg.ReportsPerMinute, cfg.Now),
 		oneTime:          newOneTime(),
@@ -175,9 +189,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("POST /api/v1/report", s.handleReport)
 	mux.HandleFunc("POST /api/v1/enroll", s.handleEnroll)
-	mux.HandleFunc("GET /install/diy-port.sh", s.handleQuickInstall)
-	mux.HandleFunc("GET /install/diy-key.sh", s.handleKeyInstall)
-	mux.HandleFunc("GET /install/diy-sdwan.sh", s.handleSDWANInstall)
+	for _, install := range s.integrations.Installs() {
+		install := install
+		mux.HandleFunc("GET /install/"+install.ScriptName, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Disposition", `inline; filename="`+install.ScriptName+`"`)
+			_, _ = w.Write(install.Script)
+		})
+	}
 	mux.HandleFunc("GET /install/diy-host.sh", s.handleHostInstall)
 	mux.HandleFunc("GET /install/diy-host/{asset}", s.handleHostAsset)
 	mux.HandleFunc("GET /api/v1/commands", s.handleCommandNext)

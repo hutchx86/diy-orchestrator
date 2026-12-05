@@ -6,10 +6,58 @@ import (
 	"time"
 )
 
+// testCatalog keeps the queue tests independent of the integration packages,
+// which import this package and cannot be imported back here.
+type testCatalog struct{}
+
+func (testCatalog) Actions(kind string) []Action {
+	if actions, ok := testActions[kind]; ok {
+		return actions
+	}
+	return Actions(kind)
+}
+
+func (testCatalog) FindAction(kind, name string) (Action, bool) {
+	for _, action := range testActions[kind] {
+		if action.Name == name {
+			return action, true
+		}
+	}
+	return Find(kind, name)
+}
+
+var testActions = map[string][]Action{
+	"diy-key": {
+		{Name: "host.reboot", Interruptive: true},
+		{
+			Name:   "settings.set_interval",
+			Fields: []Field{{Name: "seconds", Type: "number", Required: true}},
+		},
+	},
+	"diy-sdwan": {
+		{
+			Name: "site.config", SecretResults: []string{"config"},
+			Fields: []Field{{Name: "site_id", Type: "select", Required: true, OptionsFrom: "site"}},
+		},
+		{
+			Name: "site.create", SecretResults: []string{"config"},
+			Fields: []Field{
+				{Name: "id", Type: "text", Required: true},
+				{Name: "name", Type: "text", Required: true},
+				{Name: "console_addr", Type: "text", Required: true},
+				{Name: "api_key", Type: "secret", Required: true},
+				{Name: "role", Type: "select", Required: true, Options: []string{"spoke", "hub"}},
+				{Name: "lan_subnets", Type: "list"},
+			},
+		},
+	},
+}
+
 func newTestManager() (*Manager, *time.Time) {
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	m := New(nil)
 	m.now = func() time.Time { return now }
+	m.SetCatalog(testCatalog{})
 	return m, &now
 }
 
@@ -52,53 +100,6 @@ func TestSecretResultRevealedOnce(t *testing.T) {
 	after := m.List("p", 1)[0]
 	if !after.ResultRevealed || after.Result["config"] != "[redacted]" {
 		t.Fatalf("after reveal = %+v", after)
-	}
-}
-
-func TestDiySdwanFritzIsNotOffered(t *testing.T) {
-	if _, ok := Find("diy-sdwan", "fritzbox.add"); ok {
-		t.Fatal("fritzbox.add should not be in the catalog")
-	}
-	create, ok := Find("diy-sdwan", "site.create")
-	if !ok {
-		t.Fatal("site.create is missing")
-	}
-	fields := map[string]bool{}
-	for _, f := range create.Fields {
-		fields[f.Name] = true
-	}
-	if fields["kind"] {
-		t.Error("site.create should not offer a Fritz kind")
-	}
-	for _, want := range []string{"console_cert_url", "exposure", "exposure_peers"} {
-		if !fields[want] {
-			t.Errorf("site.create is missing %q", want)
-		}
-	}
-}
-
-func TestReportIntervalAction(t *testing.T) {
-	for _, kind := range []string{"diy-port", "diy-key"} {
-		action, ok := Find(kind, "settings.set_interval")
-		if !ok {
-			t.Errorf("%s has no settings.set_interval", kind)
-			continue
-		}
-		if len(action.Fields) != 1 || action.Fields[0].Name != "seconds" || action.Fields[0].Type != "number" {
-			t.Errorf("%s fields = %+v", kind, action.Fields)
-		}
-	}
-}
-
-func TestSiteUpdateOmitsRoleAndKind(t *testing.T) {
-	a, ok := Find("diy-sdwan", "site.update")
-	if !ok {
-		t.Fatal("site.update is missing")
-	}
-	for _, f := range a.Fields {
-		if f.Name == "role" || f.Name == "kind" {
-			t.Fatalf("site.update still offers %q", f.Name)
-		}
 	}
 }
 

@@ -5,69 +5,36 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/hutchx86/diy-orchestrator/integrations"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
-// deploymentType describes one diy-suite project as the user sees it.
-type deploymentType struct {
-	Kind         string
-	Path         string
-	Name         string
-	Mark         string
-	Class        string
-	Summary      string
-	Requirements string
-	GuideURL     string
-	Quick        bool
+// deploymentType describes one integration as the user sees it.
+type deploymentType = integrations.Metadata
+
+// otherDeploymentType is the fallback for a daemon that is not in the catalog.
+var otherDeploymentType = deploymentType{
+	Kind: "", Path: "other", Name: "Other", Mark: "??", Class: "k-other",
+	Summary:      "A diy-suite daemon that is not listed. Enter the kind it reports.",
+	Requirements: "Know the kind string the daemon sends, or leave it blank to accept the first report.",
+	Order:        1000,
+	GroupOrder:   1000,
 }
 
-var deploymentTypes = []deploymentType{
-	{
-		Kind: "diy-port", Path: "diy-port", Name: "diy-port", Mark: "AP", Class: "k-port", Quick: true,
-		Summary:      "AI Port emulator: pairs cameras, relays streams and runs local object detection.",
-		Requirements: "Root on the target host, a Protect console address, and a supported SBC or PC.",
-		GuideURL:     "https://github.com/hutchx86/diy-port#quick-start",
-	},
-	{
-		Kind: "diy-key", Path: "diy-key", Name: "diy-key", Mark: "AK", Class: "k-key",
-		Summary:      "AI Key emulator for Protect AI workloads and model queues.",
-		Requirements: "See the project's setup guide.",
-		GuideURL:     "https://github.com/hutchx86/diy-key",
-	},
-	{
-		Kind: "diy-switch", Path: "diy-switch", Name: "diy-switch", Mark: "SW", Class: "k-switch",
-		Summary:      "UniFi switch emulator backed by Open vSwitch.",
-		Requirements: "See the project's setup guide.",
-		GuideURL:     "https://github.com/hutchx86/diy-switch",
-	},
-	{
-		Kind: "diy-sdwan", Path: "diy-sdwan", Name: "diy-sdwan", Mark: "SD", Class: "k-sdwan",
-		Summary:      "SD-WAN hub and site controller with WireGuard peers.",
-		Requirements: "A Linux hub with WireGuard, and one or more site hosts.",
-		GuideURL:     "https://github.com/hutchx86/diy-sdwan",
-	},
-	{
-		Kind: "diy-phone", Path: "diy-phone", Name: "diy-phone", Mark: "PH", Class: "k-phone",
-		Summary:      "UniFi Talk phone emulator with SIP and handset provisioning.",
-		Requirements: "See the project's setup guide.",
-		GuideURL:     "https://github.com/hutchx86/diy-phone",
-	},
-	{
-		Kind: "", Path: "other", Name: "Other", Mark: "??", Class: "k-other",
-		Summary:      "A diy-suite daemon that is not listed. Enter the kind it reports.",
-		Requirements: "Know the kind string the daemon sends, or leave it blank to accept the first report.",
-	},
-}
-
-func findDeploymentType(path string) (deploymentType, bool) {
-	for _, t := range deploymentTypes {
-		if t.Path == path {
-			return t, true
-		}
+func (s *Server) deploymentType(path string) (deploymentType, bool) {
+	if typ, ok := s.integrations.ByPath(path); ok {
+		return typ, true
+	}
+	if path == "other" {
+		return otherDeploymentType, true
 	}
 	return deploymentType{}, false
+}
+
+func (s *Server) integrationTypes() []deploymentType {
+	return append(s.integrations.Types(), otherDeploymentType)
 }
 
 type deploymentTypeView struct {
@@ -112,9 +79,10 @@ func (s *Server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeploymentTypes(w http.ResponseWriter, r *http.Request) {
 	snapshot := s.cfg.Store.Snapshot()
-	counts := deploymentCounts(snapshot)
-	types := make([]deploymentTypeView, 0, len(deploymentTypes))
-	for _, t := range deploymentTypes {
+	counts := s.deploymentCounts(snapshot)
+	allTypes := s.integrationTypes()
+	types := make([]deploymentTypeView, 0, len(allTypes))
+	for _, t := range allTypes {
 		types = append(types, deploymentTypeView{deploymentType: t, Count: counts[t.Path]})
 	}
 	_, _, _, alerts := s.buildDevices(snapshot)
@@ -130,7 +98,7 @@ func (s *Server) handleDeploymentType(w http.ResponseWriter, r *http.Request) {
 		s.handleDeploymentForm(w, r)
 		return
 	}
-	typ, ok := findDeploymentType(r.PathValue("kind"))
+	typ, ok := s.deploymentType(r.PathValue("kind"))
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -145,7 +113,7 @@ func (s *Server) handleDeploymentType(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeploymentForm(w http.ResponseWriter, r *http.Request) {
-	typ, mode, ok := deploymentTarget(r)
+	typ, mode, ok := s.deploymentTarget(r)
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -160,7 +128,7 @@ func (s *Server) handleDeploymentForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) {
-	typ, mode, ok := deploymentTarget(r)
+	typ, mode, ok := s.deploymentTarget(r)
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -217,7 +185,7 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 	}
 	guide := typ.GuideURL
 	if guide == "" {
-		guide = setupGuideURL(project.Kind)
+		guide = s.integrations.GuideURL(project.Kind)
 	}
 	s.finishKey(w, r, oneTimeItem{
 		Action:      action,
@@ -247,7 +215,16 @@ func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request, typ d
 		Type: typ, Mode: "quick", HostID: hostID, Name: strings.TrimSpace(r.PostFormValue("name")),
 		Console: console, Instance: instance, Parent: parent, Accel: accel,
 	}
-	if err := validateQuickForm("diy-port", console, instance, parent, accel); err != nil {
+	install, ok := s.integrations.Install(typ.Kind)
+	if !ok {
+		data.Error = "This integration has no installer."
+		s.renderDeploymentForm(w, r, data)
+		return
+	}
+	if install.Console == integrations.ConsoleIgnored {
+		console = ""
+	}
+	if err := validateQuickForm(install, console, instance, parent, accel); err != nil {
 		data.Error = err.Error()
 		s.renderDeploymentForm(w, r, data)
 		return
@@ -266,7 +243,7 @@ func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request, typ d
 		}
 		if _, err := s.queueHostDeploy(host, hostDeployData{
 			Name:     strings.TrimSpace(r.PostFormValue("name")),
-			Kind:     "diy-port",
+			Kind:     typ.Kind,
 			Console:  console,
 			Instance: instance,
 			Parent:   parent,
@@ -280,7 +257,7 @@ func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request, typ d
 		return
 	}
 
-	project, reportKey, err := s.cfg.Store.CreateProject(r.PostFormValue("name"), "diy-port", 0)
+	project, reportKey, err := s.cfg.Store.CreateProject(r.PostFormValue("name"), typ.Kind, 0)
 	if err != nil {
 		data.Error = formError(err)
 		s.renderDeploymentForm(w, r, data)
@@ -313,8 +290,8 @@ func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request, typ d
 		ProjectName:  project.Name,
 		Kind:         project.Kind,
 		Mode:         "quick",
-		Command:      quickInstallCommand(s.baseURL(r), token, console, instance, parent, accel, s.cfg.AllowPlaintext),
-		GuideURL:     setupGuideURL(project.Kind),
+		Command:      quickInstallCommand(install, s.baseURL(r), token, console, instance, parent, accel, s.cfg.AllowPlaintext),
+		GuideURL:     typ.GuideURL,
 		Console:      console,
 		InstanceName: instance,
 		TokenExpires: s.cfg.Enroll.ExpiresAt(s.now()),
@@ -349,8 +326,8 @@ func (s *Server) renderDeploymentForm(w http.ResponseWriter, r *http.Request, da
 	s.render(w, "deployment_form", data)
 }
 
-func deploymentTarget(r *http.Request) (deploymentType, string, bool) {
-	typ, ok := findDeploymentType(r.PathValue("kind"))
+func (s *Server) deploymentTarget(r *http.Request) (deploymentType, string, bool) {
+	typ, ok := s.deploymentType(r.PathValue("kind"))
 	if !ok {
 		return deploymentType{}, "", false
 	}
@@ -365,14 +342,15 @@ func deploymentTarget(r *http.Request) (deploymentType, string, bool) {
 	return deploymentType{}, "", false
 }
 
-func deploymentCounts(projects []store.ProjectView) map[string]int {
-	known := make(map[string]bool, len(deploymentTypes))
-	for _, t := range deploymentTypes {
+func (s *Server) deploymentCounts(projects []store.ProjectView) map[string]int {
+	types := s.integrationTypes()
+	known := make(map[string]bool, len(types))
+	for _, t := range types {
 		if t.Kind != "" {
 			known[t.Kind] = true
 		}
 	}
-	counts := make(map[string]int, len(deploymentTypes))
+	counts := make(map[string]int, len(types))
 	for _, p := range projects {
 		if isHostProject(p) {
 			continue

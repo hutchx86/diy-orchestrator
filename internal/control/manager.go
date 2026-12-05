@@ -62,6 +62,13 @@ var (
 	ErrAlreadyRevealed = errors.New("control: secret result was already revealed")
 )
 
+// Catalog resolves a kind's action list. The integrations registry implements
+// it; the core catalogs stay available as the fallback.
+type Catalog interface {
+	Actions(kind string) []Action
+	FindAction(kind, name string) (Action, bool)
+}
+
 // Manager owns the in-memory command queue. Nothing is persisted, so pending
 // commands and history are lost on restart. Secrets never reach disk.
 type Manager struct {
@@ -74,6 +81,7 @@ type Manager struct {
 	pendingTTL    time.Duration
 	now           func() time.Time
 	audit         func(string, map[string]any)
+	catalog       Catalog
 }
 
 // New builds a manager. audit may be nil.
@@ -90,9 +98,26 @@ func New(audit func(string, map[string]any)) *Manager {
 	}
 }
 
+// SetCatalog points the manager at the integration registry.
+func (m *Manager) SetCatalog(catalog Catalog) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.catalog = catalog
+}
+
+func (m *Manager) find(kind, action string) (Action, bool) {
+	m.mu.Lock()
+	catalog := m.catalog
+	m.mu.Unlock()
+	if catalog != nil {
+		return catalog.FindAction(kind, action)
+	}
+	return Find(kind, action)
+}
+
 // Submit validates and queues a command.
 func (m *Manager) Submit(projectID, kind, action string, raw map[string]any, confirm bool, requestedBy string) (Command, error) {
-	a, ok := Find(kind, action)
+	a, ok := m.find(kind, action)
 	if !ok {
 		return Command{}, fmt.Errorf("%w: %q", ErrInvalidAction, action)
 	}

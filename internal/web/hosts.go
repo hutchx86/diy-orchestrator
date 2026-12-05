@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
-	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -332,7 +332,8 @@ func (s *Server) handleRetryHostDeploy(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !hostDeployKind(project.HostInstall.Kind) {
+	hostInstall, supported := s.integrations.Install(project.HostInstall.Kind)
+	if !supported || hostInstall.Host.Installer == "" {
 		http.Error(w, "this deployment's integration has no host installer", http.StatusConflict)
 		return
 	}
@@ -420,13 +421,14 @@ func (s *Server) handleHostDeployForm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this host has not advertised host.deploy", http.StatusConflict)
 		return
 	}
+	kinds := s.integrations.HostDeployKinds()
 	kind := ""
-	if len(control.HostDeployKinds) > 0 {
-		kind = control.HostDeployKinds[0]
+	if len(kinds) > 0 {
+		kind = kinds[0]
 	}
 	s.renderHostDeployPage(w, r, p, hostDeployData{
 		Host:     hostViewFor(p, s.now(), 0),
-		Kinds:    control.HostDeployKinds,
+		Kinds:    kinds,
 		Kind:     kind,
 		Instance: "main",
 		Accel:    "auto",
@@ -449,7 +451,7 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 	}
 	data := hostDeployData{
 		Host:     hostViewFor(p, s.now(), 0),
-		Kinds:    control.HostDeployKinds,
+		Kinds:    s.integrations.HostDeployKinds(),
 		Kind:     strings.TrimSpace(r.PostFormValue("kind")),
 		Name:     strings.TrimSpace(r.PostFormValue("name")),
 		Console:  strings.TrimSpace(r.PostFormValue("console")),
@@ -468,15 +470,16 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 		s.renderHostDeployPage(w, r, p, data)
 		return
 	}
-	if !hostDeployKind(data.Kind) {
+	install, supported := s.integrations.Install(data.Kind)
+	if !supported || install.Host.Installer == "" {
 		data.Error = "This host agent cannot install that integration yet."
 		s.renderHostDeployPage(w, r, p, data)
 		return
 	}
-	if data.Kind == "diy-sdwan" {
+	if install.Console == integrations.ConsoleIgnored {
 		data.Console = ""
 	}
-	if err := validateQuickForm(data.Kind, data.Console, data.Instance, data.Parent, data.Accel); err != nil {
+	if err := validateQuickForm(install, data.Console, data.Instance, data.Parent, data.Accel); err != nil {
 		data.Error = err.Error()
 		s.renderHostDeployPage(w, r, p, data)
 		return
@@ -497,10 +500,10 @@ func (s *Server) queueHostDeploy(host store.ProjectView, data hostDeployData, ac
 		if p.HostID != host.ID || p.HostInstall == nil || p.HostInstall.Kind != data.Kind {
 			continue
 		}
-		// sdwand is a single system service with one /etc/sdwand/env, so a
-		// host can run only one hub whatever the instance name.
-		if data.Kind == "diy-sdwan" {
-			return store.ProjectView{}, fmt.Errorf("this host already runs the diy-sdwan hub %q", p.Name)
+		// Some integrations are a single system service with one env file, so a
+		// host can run only one whatever the instance name.
+		if install, ok := s.integrations.Install(data.Kind); ok && install.Host.SingleInstance {
+			return store.ProjectView{}, fmt.Errorf("this host already runs the %s hub %q", data.Kind, p.Name)
 		}
 		if p.HostInstall.Instance == data.Instance {
 			return store.ProjectView{}, fmt.Errorf("instance %q is already assigned to this host", data.Instance)
@@ -638,15 +641,6 @@ func (s *Server) renderHostDeployPage(w http.ResponseWriter, r *http.Request, p 
 	base.DevicesCount = len(integrationProjects(snapshot))
 	data.baseData = base
 	s.render(w, "host_deploy", data)
-}
-
-func hostDeployKind(kind string) bool {
-	for _, k := range control.HostDeployKinds {
-		if k == kind {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) handleNewHostForm(w http.ResponseWriter, r *http.Request) {

@@ -9,11 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 )
 
 func controlAction(kind, name string) (control.Action, bool) {
-	return control.Find(kind, name)
+	return builtin.MustNew().FindAction(kind, name)
 }
 
 func testSettingsSnapshot() map[string]any {
