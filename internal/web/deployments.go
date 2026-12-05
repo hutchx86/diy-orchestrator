@@ -46,6 +46,7 @@ type deploymentDisabledData struct {
 func (s *Server) renderDeploymentDisabled(w http.ResponseWriter, r *http.Request, project store.ProjectView, kind string) {
 	base := s.newBase(w, r, project.Name, "Integration disabled", "deployments")
 	base.BackURL = "/deployments"
+	base.DevicesCount = len(integrationProjects(s.cfg.Store.Snapshot()))
 	s.render(w, "deployment_disabled", deploymentDisabledData{
 		baseData: base,
 		Project:  project,
