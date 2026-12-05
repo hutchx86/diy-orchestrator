@@ -53,6 +53,8 @@ func (Integration) GroupSummary(group string) string {
 
 func (Integration) PrimaryMetric() string { return "npu.percent" }
 
+func (Integration) NavNodes() []string { return []string{"deployments"} }
+
 func (Integration) EntityMeta(project store.ProjectView) (string, int) {
 	if project.Report == nil {
 		return "Work items", 0

@@ -32,4 +32,6 @@ func (Integration) GroupSummary(group string) string {
 
 func (Integration) PrimaryMetric() string { return "" }
 
+func (Integration) NavNodes() []string { return []string{"deployments"} }
+
 func (Integration) Actions() []control.Action { return nil }

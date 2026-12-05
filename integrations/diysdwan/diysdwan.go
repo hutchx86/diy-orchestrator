@@ -59,6 +59,8 @@ func (Integration) GroupSummary(group string) string {
 
 func (Integration) PrimaryMetric() string { return "rx.bytes_per_second" }
 
+func (Integration) NavNodes() []string { return []string{"deployments"} }
+
 func (Integration) Actions() []control.Action {
 	return []control.Action{
 		{

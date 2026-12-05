@@ -77,6 +77,9 @@ type Integration interface {
 	Install() Install
 	GroupSummary(group string) string
 	PrimaryMetric() string
+	// NavNodes are the core navigation nodes this integration contributes to.
+	// A gated node appears only while at least one enabled integration lists it.
+	NavNodes() []string
 }
 
 // SiteProvider is implemented by integrations whose deployment page is
@@ -188,6 +191,24 @@ func (r *Registry) Enabled(kind string) bool {
 func (r *Registry) enabledLocked(kind string) bool {
 	_, known := r.byKind[kind]
 	return known && r.enabled[kind]
+}
+
+// ReferencesNode reports whether an enabled integration contributes to a nav
+// node.
+func (r *Registry) ReferencesNode(nodeKey string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, item := range r.items {
+		if !r.enabled[item.Metadata().Kind] {
+			continue
+		}
+		for _, key := range item.NavNodes() {
+			if key == nodeKey {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Get returns the integration for a kind.

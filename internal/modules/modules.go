@@ -17,8 +17,11 @@ import (
 type Kind int
 
 const (
-	// Builtin nodes are served by core code.
+	// Builtin nodes are served by core code and are always visible.
 	Builtin Kind = iota
+	// GatedBuiltin nodes are served by core code but appear only while at
+	// least one enabled module references them.
+	GatedBuiltin
 	// SectionHost nodes are served by the shared section container. Modules
 	// declare these and register sections into them.
 	SectionHost
@@ -28,6 +31,8 @@ func (k Kind) String() string {
 	switch k {
 	case Builtin:
 		return "builtin"
+	case GatedBuiltin:
+		return "gated-builtin"
 	case SectionHost:
 		return "section-host"
 	}
@@ -246,7 +251,7 @@ func validateNode(node Node) error {
 	if node.Label == "" {
 		return fmt.Errorf("label is required")
 	}
-	if node.Kind != Builtin && node.Kind != SectionHost {
+	if node.Kind != Builtin && node.Kind != GatedBuiltin && node.Kind != SectionHost {
 		return fmt.Errorf("unknown kind %d", node.Kind)
 	}
 	if !validRoute(node.Route) {
@@ -324,26 +329,33 @@ func validRoute(route string) bool {
 	return true
 }
 
-// Nav returns the visible node tree in deterministic order.
+// Nav returns the visible node tree in deterministic order. Gated builtins are
+// hidden because no external gate was supplied.
 func (r *Registry) Nav() []NavItem {
+	return r.NavWithGate(nil)
+}
+
+// NavWithGate builds the tree with an external gate for gated builtin nodes.
+// The web layer supplies the integration registry here.
+func (r *Registry) NavWithGate(gate func(Node) bool) []NavItem {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	var top []string
 	for _, key := range r.order {
-		if r.nodes[key].Parent == "" && r.visibleLocked(key) {
+		if r.nodes[key].Parent == "" && r.visibleLocked(key, gate) {
 			top = append(top, key)
 		}
 	}
-	return r.buildNav(top)
+	return r.buildNav(top, gate)
 }
 
-func (r *Registry) buildNav(keys []string) []NavItem {
+func (r *Registry) buildNav(keys []string, gate func(Node) bool) []NavItem {
 	items := make([]NavItem, 0, len(keys))
 	for _, key := range keys {
 		node := r.nodes[key]
 		var children []string
 		for _, candidate := range r.order {
-			if r.nodes[candidate].Parent == key && r.visibleLocked(candidate) {
+			if r.nodes[candidate].Parent == key && r.visibleLocked(candidate, gate) {
 				children = append(children, candidate)
 			}
 		}
@@ -353,26 +365,35 @@ func (r *Registry) buildNav(keys []string) []NavItem {
 			Href:     node.Route,
 			Icon:     node.Icon,
 			Order:    node.Order,
-			Children: r.buildNav(children),
+			Children: r.buildNav(children, gate),
 		})
 	}
 	return items
 }
 
-// Visible reports whether a node currently has a reason to appear.
+// Visible reports whether a node currently has a reason to appear. Gated
+// builtins need VisibleWithGate.
 func (r *Registry) Visible(key string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.visibleLocked(key)
+	return r.VisibleWithGate(key, nil)
 }
 
-func (r *Registry) visibleLocked(key string) bool {
+// VisibleWithGate reports whether a node appears under the supplied gate.
+func (r *Registry) VisibleWithGate(key string, gate func(Node) bool) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.visibleLocked(key, gate)
+}
+
+func (r *Registry) visibleLocked(key string, gate func(Node) bool) bool {
 	node, ok := r.nodes[key]
 	if !ok {
 		return false
 	}
-	if node.Kind == Builtin {
+	switch node.Kind {
+	case Builtin:
 		return true
+	case GatedBuiltin:
+		return gate != nil && gate(node)
 	}
 	for _, section := range r.sections[key] {
 		if r.enabled[section.ModuleID] {

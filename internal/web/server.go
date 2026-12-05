@@ -487,9 +487,7 @@ func (s *Server) newBase(w http.ResponseWriter, r *http.Request, title, subtitle
 		Now:      s.now(),
 		DevMode:  s.cfg.DevNoAuth && s.cfg.Auth == nil && s.cfg.OIDC == nil,
 	}
-	if s.modules != nil {
-		b.Nav = navTree(s.modules.Nav(), active)
-	}
+	b.Nav = s.navItems(active)
 	if sess, ok := oidcauth.SessionFromContext(r.Context()); ok {
 		b.SessionEmail = sess.Email
 		if b.SessionEmail == "" {

@@ -52,6 +52,8 @@ func (Integration) GroupSummary(group string) string {
 
 func (Integration) PrimaryMetric() string { return "npu.percent" }
 
+func (Integration) NavNodes() []string { return []string{"deployments"} }
+
 func (Integration) Actions() []control.Action {
 	return []control.Action{
 		{

@@ -222,6 +222,29 @@ func TestSetEnabledUnknownModule(t *testing.T) {
 	}
 }
 
+func TestGatedBuiltinFollowsGate(t *testing.T) {
+	reg, err := New([]Node{
+		{Key: "fleet", Label: "Overview", Route: "/", Order: 10, Kind: Builtin},
+		{Key: "deployments", Label: "Deployments", Route: "/deployments", Order: 20, Kind: GatedBuiltin},
+	}, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if got := navKeys(reg.Nav()); len(got) != 1 || got[0] != "fleet" {
+		t.Fatalf("nav without a gate = %v, want [fleet]", got)
+	}
+	gate := func(node Node) bool { return node.Key == "deployments" }
+	if got := navKeys(reg.NavWithGate(gate)); len(got) != 2 || got[1] != "deployments" {
+		t.Fatalf("nav with a gate = %v, want [fleet deployments]", got)
+	}
+	if !reg.VisibleWithGate("deployments", gate) {
+		t.Fatal("gated node should be visible when the gate allows it")
+	}
+	if reg.Visible("deployments") {
+		t.Fatal("gated node should be hidden without a gate")
+	}
+}
+
 func TestAllNodesIncludesHiddenModules(t *testing.T) {
 	reg := mustNew(t, module("targets",
 		[]Node{{Key: "targets", Label: "Targets", Route: "/targets", Kind: SectionHost}},

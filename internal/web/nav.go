@@ -22,12 +22,26 @@ type navItem struct {
 func coreNodes() []modules.Node {
 	return []modules.Node{
 		{Key: "fleet", Label: "Overview", Route: "/", Order: 10, Kind: modules.Builtin},
-		{Key: "deployments", Label: "Deployments", Route: "/deployments", Order: 20, Kind: modules.Builtin},
+		// Deployments exists only while an integration contributes a
+		// deployment type. With no integration there is nothing to deploy.
+		{Key: "deployments", Label: "Deployments", Route: "/deployments", Order: 20, Kind: modules.GatedBuiltin},
 		{Key: "hosts", Label: "Hosts", Route: "/hosts", Order: 30, Kind: modules.Builtin},
 		{Key: "alerts", Label: "Alerts", Route: "/alerts", Order: 40, Kind: modules.Builtin},
 		{Key: "activity", Label: "Activity", Route: "/activity", Order: 50, Kind: modules.Builtin},
 		{Key: "settings", Label: "Settings", Route: "/settings", Order: 60, Kind: modules.Builtin},
 	}
+}
+
+// navItems builds the sidebar from the module registry, with the integration
+// registry deciding whether a gated builtin has any contributor.
+func (s *Server) navItems(active string) []navItem {
+	if s.modules == nil {
+		return nil
+	}
+	gate := func(node modules.Node) bool {
+		return s.integrations != nil && s.integrations.ReferencesNode(node.Key)
+	}
+	return navTree(s.modules.NavWithGate(gate), active)
 }
 
 func navTree(items []modules.NavItem, active string) []navItem {

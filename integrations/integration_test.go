@@ -11,6 +11,7 @@ type fake struct {
 	actions []control.Action
 	install Install
 	metric  string
+	nav     []string
 }
 
 func (f fake) Metadata() Metadata         { return f.meta }
@@ -18,6 +19,7 @@ func (f fake) Actions() []control.Action  { return f.actions }
 func (f fake) Install() Install           { return f.install }
 func (f fake) GroupSummary(string) string { return "" }
 func (f fake) PrimaryMetric() string      { return f.metric }
+func (f fake) NavNodes() []string         { return f.nav }
 
 func TestNewRejectsDuplicateKind(t *testing.T) {
 	_, err := New(
@@ -100,6 +102,31 @@ func TestDisableHidesIntegration(t *testing.T) {
 	}
 	if _, ok := reg.Get("a"); !ok {
 		t.Fatal("reenabled integration is missing")
+	}
+}
+
+func TestReferencesNodeFollowsEnablement(t *testing.T) {
+	reg, err := New(fake{
+		meta: Metadata{Kind: "a", Path: "a", Name: "A", Class: "k-a"},
+		nav:  []string{"deployments"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reg.ReferencesNode("deployments") {
+		t.Fatal("enabled integration should reference deployments")
+	}
+	if err := reg.SetEnabled("a", false); err != nil {
+		t.Fatal(err)
+	}
+	if reg.ReferencesNode("deployments") {
+		t.Fatal("disabled integration still references deployments")
+	}
+	if err := reg.SetEnabled("a", true); err != nil {
+		t.Fatal(err)
+	}
+	if !reg.ReferencesNode("deployments") {
+		t.Fatal("reenabled integration lost its nav reference")
 	}
 }
 
