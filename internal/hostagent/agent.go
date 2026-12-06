@@ -32,6 +32,7 @@ import (
 const (
 	maxRememberedCommands = 128
 	maxResponseBytes      = 1 << 20
+	maxPendingSamples     = 1440
 )
 
 var (
@@ -110,6 +111,9 @@ type Agent struct {
 	updatedPath string
 	history     map[string]string
 	historyErr  string
+	// pendingSamples holds readings taken while reports could not be delivered.
+	// The first accepted report sends them so the orchestrator can backfill.
+	pendingSamples []info.Sample
 }
 
 type command struct {
@@ -522,6 +526,20 @@ func (a *Agent) reportOnce(ctx context.Context) error {
 		a.outage.fail(now, err)
 		return err
 	}
+	if len(report.Metrics) > 0 {
+		if sample := sampleMetrics(report.Metrics); len(sample) > 0 {
+			a.pendingSamples = append(a.pendingSamples, info.Sample{
+				CollectedAt: report.CollectedAt,
+				Metrics:     sample,
+			})
+		}
+		if len(a.pendingSamples) > maxPendingSamples {
+			a.pendingSamples = a.pendingSamples[len(a.pendingSamples)-maxPendingSamples:]
+		}
+		if len(a.pendingSamples) > 1 {
+			report.Samples = append([]info.Sample(nil), a.pendingSamples[:len(a.pendingSamples)-1]...)
+		}
+	}
 	body, err := json.Marshal(report)
 	if err != nil {
 		err = fmt.Errorf("report: encode: %w", err)
@@ -558,6 +576,7 @@ func (a *Agent) reportOnce(ctx context.Context) error {
 		return err
 	}
 	a.outage.succeed()
+	a.pendingSamples = nil
 	return nil
 }
 
@@ -1224,6 +1243,17 @@ func paramInto(raw map[string]any, key string, target any) error {
 		return fmt.Errorf("%s: %w", key, err)
 	}
 	return nil
+}
+
+// sampleMetrics keeps only numeric readings for the historical buffer.
+func sampleMetrics(metrics []info.Metric) map[string]float64 {
+	out := make(map[string]float64, len(metrics))
+	for _, metric := range metrics {
+		if value, ok := info.Number(metric.Value); ok {
+			out[metric.Key] = value
+		}
+	}
+	return out
 }
 
 func deployEnv(token string) []string {

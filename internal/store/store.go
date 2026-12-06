@@ -611,7 +611,9 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 	prevHistory, prevTimes := proj.History, proj.HistoryTimes
 	latest := proj.Report == nil || !collected.Before(proj.Report.CollectedAt)
 	if latest {
-		proj.Report = &d
+		stored := d
+		stored.Samples = nil
+		proj.Report = &stored
 	}
 	proj.LastReportAt = &at
 	key.LastUsedAt = &at
@@ -624,16 +626,18 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 		proj.History, proj.HistoryTimes = prevHistory, prevTimes
 	}
 
-	sample := numericMetrics(d)
+	samples := reportSamples(d)
 	tx, err := s.db.Begin()
 	if err != nil {
 		restore()
 		return fmt.Errorf("store: begin sample write: %w", err)
 	}
-	if err := s.insertSamples(tx, projectID, collected, at, sample); err != nil {
-		tx.Rollback()
-		restore()
-		return err
+	for _, sample := range samples {
+		if err := s.insertSamples(tx, projectID, sample.at, at, sample.metrics); err != nil {
+			tx.Rollback()
+			restore()
+			return err
+		}
 	}
 	if latest {
 		if err := s.saveReportLocked(proj); err != nil {
@@ -652,8 +656,10 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 		return fmt.Errorf("store: commit samples: %w", err)
 	}
 
-	proj.History, proj.HistoryTimes = appendHistory(
-		proj.History, proj.HistoryTimes, sample, collected, s.opts.MaxHistory)
+	for _, sample := range samples {
+		proj.History, proj.HistoryTimes = appendHistory(
+			proj.History, proj.HistoryTimes, sample.metrics, sample.at, s.opts.MaxHistory)
+	}
 	return nil
 }
 
@@ -1117,13 +1123,36 @@ func cleanKind(s string) (string, error) {
 }
 
 func numericMetrics(d info.DeviceInfo) map[string]float64 {
-	m := make(map[string]float64, len(d.Metrics))
+	metrics := make(map[string]float64, len(d.Metrics))
 	for _, metric := range d.Metrics {
 		if v, ok := info.Number(metric.Value); ok {
-			m[metric.Key] = v
+			metrics[metric.Key] = v
 		}
 	}
-	return m
+	return metrics
+}
+
+type reportSample struct {
+	at      time.Time
+	metrics map[string]float64
+}
+
+// reportSamples returns the buffered samples plus the current report, ordered
+// oldest first. The current report wins if it shares a timestamp with a
+// buffered sample because it is appended last and appendHistory replaces by
+// timestamp.
+func reportSamples(d info.DeviceInfo) []reportSample {
+	out := make([]reportSample, 0, len(d.Samples)+1)
+	for _, sample := range d.Samples {
+		metrics := make(map[string]float64, len(sample.Metrics))
+		for key, value := range sample.Metrics {
+			metrics[key] = value
+		}
+		out = append(out, reportSample{at: sample.CollectedAt.UTC(), metrics: metrics})
+	}
+	out = append(out, reportSample{at: d.CollectedAt.UTC(), metrics: numericMetrics(d)})
+	sort.SliceStable(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
+	return out
 }
 
 func writeAtomic(path string, data []byte, perm os.FileMode) error {

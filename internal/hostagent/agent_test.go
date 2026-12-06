@@ -1059,3 +1059,61 @@ func TestLoopsRetryAtTheFlatInterval(t *testing.T) {
 		t.Fatalf("control wait = %s, want 5s", controlWait)
 	}
 }
+
+func TestReportBackfillsBufferedSamples(t *testing.T) {
+	f, srv := newFakeOrchestrator(t)
+	c := testCollector(t)
+	if _, err := c.Collect(); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, c.ProcStat, "cpu  200 0 200 1400 0 0 0 0 0 0\n")
+	a := newTestAgent(t, srv, c, nil)
+	base := time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC)
+	current := base
+	a.now = func() time.Time { return current }
+
+	f.mu.Lock()
+	f.reportStatus = http.StatusServiceUnavailable
+	f.mu.Unlock()
+	current = base.Add(time.Minute)
+	if err := a.reportOnce(context.Background()); err == nil {
+		t.Fatal("first report unexpectedly succeeded")
+	}
+	current = base.Add(2 * time.Minute)
+	if err := a.reportOnce(context.Background()); err == nil {
+		t.Fatal("second report unexpectedly succeeded")
+	}
+
+	f.mu.Lock()
+	f.reportStatus = http.StatusAccepted
+	f.mu.Unlock()
+	current = base.Add(3 * time.Minute)
+	if err := a.reportOnce(context.Background()); err != nil {
+		t.Fatalf("recovery report: %v", err)
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.reports) != 3 {
+		t.Fatalf("reports = %d, want 3", len(f.reports))
+	}
+	if len(f.reports[0].Samples) != 0 {
+		t.Fatalf("first failed report carried samples: %+v", f.reports[0].Samples)
+	}
+	samples := f.reports[2].Samples
+	if len(samples) != 2 {
+		t.Fatalf("recovery report samples = %d, want 2", len(samples))
+	}
+	want := []time.Time{base.Add(time.Minute), base.Add(2 * time.Minute)}
+	for i := range want {
+		if !samples[i].CollectedAt.Equal(want[i]) {
+			t.Errorf("sample[%d] at %s, want %s", i, samples[i].CollectedAt, want[i])
+		}
+		if len(samples[i].Metrics) == 0 {
+			t.Errorf("sample[%d] has no metrics", i)
+		}
+	}
+	if !f.reports[2].CollectedAt.Equal(base.Add(3 * time.Minute)) {
+		t.Errorf("recovery report collected at %s", f.reports[2].CollectedAt)
+	}
+}

@@ -660,3 +660,44 @@ func TestScopeSeparation(t *testing.T) {
 		t.Fatal("control key authenticated with the report scope")
 	}
 }
+
+func TestRecordReportBackfillsBufferedSamples(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	project, _, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	received := time.Now().UTC()
+	report := doc("diy-key")
+	report.CollectedAt = received
+	report.Samples = []info.Sample{
+		{
+			CollectedAt: received.Add(-3 * time.Minute),
+			Metrics:     map[string]float64{"cpu.percent": 10},
+		},
+		{
+			CollectedAt: received.Add(-2 * time.Minute),
+			Metrics:     map[string]float64{"cpu.percent": 20},
+		},
+	}
+	if err := s.RecordReport(project.ID, project.Keys[0].ID, report, received); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := s.Get(project.ID)
+	if len(view.HistoryTimes) != 3 {
+		t.Fatalf("history = %d samples, want 3", len(view.HistoryTimes))
+	}
+	wantTimes := []time.Time{received.Add(-3 * time.Minute), received.Add(-2 * time.Minute), received}
+	wantValues := []float64{10, 20, 12}
+	for i := range wantTimes {
+		if !view.HistoryTimes[i].Equal(wantTimes[i]) {
+			t.Errorf("time[%d] = %s, want %s", i, view.HistoryTimes[i], wantTimes[i])
+		}
+		if got := view.History[i]["cpu.percent"]; got != wantValues[i] {
+			t.Errorf("value[%d] = %v, want %v", i, got, wantValues[i])
+		}
+	}
+	if view.Report == nil || len(view.Report.Samples) != 0 {
+		t.Fatal("stored report kept the buffered samples")
+	}
+}

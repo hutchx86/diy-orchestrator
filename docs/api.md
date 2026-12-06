@@ -212,6 +212,17 @@ A report replaces the previous report for the project. There is no history
 endpoint in v1; the orchestrator keeps the newest 120 numeric samples per
 project in memory and restores them from `orchestrator.db` on restart.
 
+A report may also carry `samples`, a bounded buffer the agent collected while it
+could not deliver a report. The orchestrator inserts each one at its own
+`collected_at` before the current reading, so reconnecting fills the gap with
+real points. The outage marker stays on the chart: the data gap is a transport
+event, not missing readings.
+
+Each sample is `{"collected_at": "...", "metrics": {"cpu.percent": 31.2}}`.
+Limits: at most 480 samples, at most 64 numeric keys per sample, each sample no
+older than 7 days and not more than 5 minutes after the report's `collected_at`.
+Keep the buffer compact; the whole report body is limited to 256 KiB.
+
 Status codes:
 
 | Code | Meaning |
@@ -317,6 +328,9 @@ Agents should treat `unknown_integration` as permanent until reconfigured and
 | `states[]` | array | no | Named facts with a severity |
 | `entities[]` | array | no | Sub-devices or work units |
 | `links` | object | no | Relative links for the UI |
+| `samples[]` | array | no | Buffered history for backfill; see above |
+| `samples[].collected_at` | RFC 3339 | yes | When the agent took the reading |
+| `samples[].metrics` | object | yes | Up to 64 `key: number` pairs |
 
 A metric:
 

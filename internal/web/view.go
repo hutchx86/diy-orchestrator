@@ -215,7 +215,7 @@ func (s *Server) deviceView(p store.ProjectView, now time.Time) deviceView {
 		}
 	}
 	points := series(p.History, p.HistoryTimes, s.integrations.PrimaryMetric(d.Kind))
-	v.SparkLine, v.SparkArea, v.Gaps, v.GapLabel = spark(points)
+	v.SparkLine, v.SparkArea, v.Gaps, v.GapLabel = spark(points, p.LastOutage)
 	return v
 }
 
@@ -424,7 +424,7 @@ func series(samples []map[string]float64, times []time.Time, key string) []serie
 	return out
 }
 
-func spark(points []seriesPoint) (string, string, []sparkGap, string) {
+func spark(points []seriesPoint, outage *info.Outage) (string, string, []sparkGap, string) {
 	const w, h, pad = 300.0, 42.0, 3.0
 	if len(points) == 0 {
 		return "", "", nil, ""
@@ -447,9 +447,12 @@ func spark(points []seriesPoint) (string, string, []sparkGap, string) {
 
 	t0, t1 := points[0].At, points[len(points)-1].At
 	timeAxis := !t0.IsZero() && t1.After(t0)
+	xAt := func(t time.Time) float64 {
+		return pad + float64(t.Sub(t0))/float64(t1.Sub(t0))*(w-2*pad)
+	}
 	x := func(i int) float64 {
 		if timeAxis {
-			return pad + float64(points[i].At.Sub(t0))/float64(t1.Sub(t0))*(w-2*pad)
+			return xAt(points[i].At)
 		}
 		return pad + float64(i)*(w-2*pad)/float64(len(points)-1)
 	}
@@ -458,7 +461,7 @@ func spark(points []seriesPoint) (string, string, []sparkGap, string) {
 	}
 
 	var gaps []sparkGap
-	gapLabel := ""
+	var widest time.Duration
 	if timeAxis {
 		deltas := make([]time.Duration, 0, len(points)-1)
 		for i := 1; i < len(points); i++ {
@@ -476,7 +479,6 @@ func spark(points []seriesPoint) (string, string, []sparkGap, string) {
 			if threshold < 60*time.Second {
 				threshold = 60 * time.Second
 			}
-			var widest time.Duration
 			for i := 1; i < len(points); i++ {
 				d := points[i].At.Sub(points[i-1].At)
 				if d <= threshold {
@@ -487,10 +489,28 @@ func spark(points []seriesPoint) (string, string, []sparkGap, string) {
 					widest = d
 				}
 			}
-			if widest > 0 {
-				gapLabel = shortDuration(widest)
+		}
+		// Buffered samples can fill a transport gap with real points. Keep the
+		// outage marked so a filled chart still says when contact was lost.
+		if outage != nil && !outage.End.IsZero() && outage.End.After(outage.Start) {
+			start, end := outage.Start, outage.End
+			if start.Before(t0) {
+				start = t0
+			}
+			if end.After(t1) {
+				end = t1
+			}
+			if end.After(start) {
+				gaps = append(gaps, sparkGap{X: xAt(start), Width: xAt(end) - xAt(start)})
+				if d := outage.End.Sub(outage.Start); d > widest {
+					widest = d
+				}
 			}
 		}
+	}
+	gapLabel := ""
+	if widest > 0 {
+		gapLabel = shortDuration(widest)
 	}
 
 	var b strings.Builder
