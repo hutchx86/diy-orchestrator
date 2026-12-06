@@ -151,6 +151,18 @@ func TestProjectAccessFiltersListsAndRoutes(t *testing.T) {
 	if strings.Contains(body, "gamma") || strings.Contains(body, "delta") {
 		t.Error("fleet leaked another project")
 	}
+
+	// Admin grants a group, and the group member immediately sees the project.
+	rr = postAs(t, handler, auth, "admin", "/deployments/"+gamma.ID+"/access", url.Values{
+		"subject": {"group:" + group.ID}, "level": {"view"},
+	})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("grant access = %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = requestAs(t, handler, auth, alice.ID, http.MethodGet, "/deployments/"+gamma.ID, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("group grant did not open the project: %d", rr.Code)
+	}
 }
 
 func requestAs(t *testing.T, handler http.Handler, auth *authn.Manager, userID, method, path string, form url.Values) *httptest.ResponseRecorder {
