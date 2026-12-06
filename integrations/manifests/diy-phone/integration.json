@@ -1,0 +1,28 @@
+{
+  "schema": "diy.orchestrator.integration/v1",
+  "id": "diy-phone",
+  "kind": "diy-phone",
+  "path": "diy-phone",
+  "name": "diy-phone",
+  "mark": "PH",
+  "class": "k-phone",
+  "summary": "UniFi Talk phone emulator with SIP and handset provisioning.",
+  "requirements": "See the project's setup guide.",
+  "dependencies": null,
+  "min_version": "",
+  "guide_url": "https://github.com/hutchx86/diy-phone",
+  "order": 50,
+  "group_order": 50,
+  "hidden": false,
+  "quick": false,
+  "nav_nodes": [
+    "deployments"
+  ],
+  "group_summaries": null,
+  "primary_metric": "",
+  "install": null,
+  "actions": null,
+  "entity": null,
+  "panels": null,
+  "plugin": null
+}

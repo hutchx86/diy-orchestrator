@@ -253,9 +253,13 @@ Plugin code is trusted local code. It runs as the orchestrator user with the
 same filesystem and network access; there is no sandbox yet. Only install
 manifests and binaries you trust.
 
-The six original adapters (`diy-port`, `diy-key`, `diy-switch`, `diy-sdwan`,
-`diy-phone`, `diy-host`) still link into the server while they are migrated to
-manifests and sidecars. New integrations should use the plugin contract.
+The six original adapters ship as manifests in `integrations/manifests`.
+diy-switch, diy-phone and diy-host are manifest-only. diy-port, diy-key and
+diy-sdwan add sidecars (`cmd/diy-port-plugin`, `cmd/diy-key-plugin`,
+`cmd/diy-sdwan-plugin`) for their custom views. Copy each sidecar into its
+manifest directory and point `-integration-dir` at the parent. The Go packages
+remain only as libraries for those sidecars, the tests, and the host agent's
+local installer catalog; the orchestrator server does not link them.
 
 ## Limits
 

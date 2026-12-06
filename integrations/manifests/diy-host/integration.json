@@ -1,0 +1,195 @@
+{
+  "schema": "diy.orchestrator.integration/v1",
+  "id": "diy-host",
+  "kind": "diy-host",
+  "path": "diy-host",
+  "name": "diy-host",
+  "mark": "DH",
+  "class": "k-host",
+  "summary": "Host agent that reports resources and installs integrations on this machine.",
+  "requirements": "Linux or macOS with systemd or launchd.",
+  "dependencies": null,
+  "min_version": "",
+  "guide_url": "",
+  "order": 0,
+  "group_order": 0,
+  "hidden": true,
+  "quick": false,
+  "nav_nodes": [
+    "hosts"
+  ],
+  "group_summaries": null,
+  "primary_metric": "",
+  "install": {
+    "script": "install.sh",
+    "script_name": "diy-host.sh",
+    "console": "ignored",
+    "parent": false,
+    "accel": false,
+    "quick": false,
+    "host_installer": "",
+    "unit_pattern": "",
+    "source_dir": "",
+    "interface": "",
+    "single_instance": false,
+    "result": null
+  },
+  "actions": [
+    {
+      "name": "host.update",
+      "group": "Host",
+      "label": "Update host agent",
+      "description": "Download the orchestrator's current diy-host binary, verify it and restart the agent.",
+      "destructive": false,
+      "interruptive": true,
+      "long_running": false,
+      "secret_results": null,
+      "fields": null
+    },
+    {
+      "name": "host.deploy",
+      "group": "Host",
+      "label": "Deploy integration",
+      "description": "Install and enroll an integration on this host.",
+      "destructive": false,
+      "interruptive": true,
+      "long_running": true,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "project_id",
+          "label": "Deployment ID",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "project_name",
+          "label": "Deployment name",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "kind",
+          "label": "Integration",
+          "type": "select",
+          "required": true,
+          "options": null,
+          "options_from": "integration",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "token",
+          "label": "Enrollment token",
+          "type": "secret",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "console",
+          "label": "Protect console",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Console IP or hostname, optionally with a port."
+        },
+        {
+          "name": "instance_name",
+          "label": "Instance name",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "1 to 12 letters, digits, '-' or '_'."
+        },
+        {
+          "name": "parent_iface",
+          "label": "Parent interface",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "accel",
+          "label": "Detector backend",
+          "type": "select",
+          "required": false,
+          "options": [
+            "auto",
+            "rknn",
+            "edgetpu",
+            "openvino",
+            "cpu",
+            "none"
+          ],
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "force",
+          "label": "Reinstall even if already deployed",
+          "type": "bool",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        }
+      ]
+    },
+    {
+      "name": "host.undeploy",
+      "group": "Host",
+      "label": "Uninstall deployment",
+      "description": "Stop and remove a deployment that this host installed.",
+      "destructive": false,
+      "interruptive": true,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "project_id",
+          "label": "Deployment ID",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        }
+      ]
+    },
+    {
+      "name": "orchestrator.retry",
+      "group": "Status",
+      "label": "Retry now",
+      "description": "Queue a wake-up for the host agent's next control poll. It reports immediately after, instead of waiting out its backoff.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": null
+    }
+  ],
+  "entity": null,
+  "panels": null,
+  "plugin": null
+}

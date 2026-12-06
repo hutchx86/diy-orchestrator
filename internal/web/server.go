@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/integrations"
-	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
@@ -131,7 +130,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.Modules = registry
 	}
 	if cfg.Integrations == nil {
-		registry, err := builtin.New()
+		registry, err := integrations.New()
 		if err != nil {
 			return nil, fmt.Errorf("web: integrations: %w", err)
 		}

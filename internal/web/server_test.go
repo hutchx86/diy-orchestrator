@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
@@ -27,6 +28,7 @@ func testServer(t *testing.T, perMinute int, now time.Time) (*Server, *store.Sto
 	srv, err := New(Config{
 		Store:            st,
 		DevNoAuth:        true,
+		Integrations:     builtin.MustNew(),
 		StaleAfter:       time.Minute,
 		ReportsPerMinute: perMinute,
 		Now:              func() time.Time { return now },

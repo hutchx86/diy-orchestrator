@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/integrations"
-	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	"github.com/hutchx86/diy-orchestrator/integrations/spec"
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
@@ -235,7 +234,7 @@ func run() error {
 		}
 	}
 
-	items := builtin.Items()
+	items := []integrations.Integration{}
 	if *integrationDir != "" {
 		discovered, errs := spec.LoadDir(*integrationDir)
 		for _, err := range errs {
@@ -245,6 +244,9 @@ func run() error {
 			log.Printf("diy-orchestrator: loaded %d integration manifest(s) from %s", len(discovered), *integrationDir)
 		}
 		items = append(items, discovered...)
+	}
+	if len(items) == 0 {
+		log.Printf("diy-orchestrator: no integrations loaded; set -integration-dir or DIY_ORCH_INTEGRATION_DIR")
 	}
 	integrationRegistry, err := integrations.New(items...)
 	if err != nil {

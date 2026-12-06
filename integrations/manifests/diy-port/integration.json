@@ -1,0 +1,276 @@
+{
+  "schema": "diy.orchestrator.integration/v1",
+  "id": "diy-port",
+  "kind": "diy-port",
+  "path": "diy-port",
+  "name": "diy-port",
+  "mark": "AP",
+  "class": "k-port",
+  "summary": "AI Port emulator: pairs cameras, relays streams and runs local object detection.",
+  "requirements": "Root on the target host, a Protect console address, and a supported SBC or PC.",
+  "dependencies": null,
+  "min_version": "",
+  "guide_url": "https://github.com/hutchx86/diy-port#quick-start",
+  "order": 10,
+  "group_order": 30,
+  "hidden": false,
+  "quick": true,
+  "nav_nodes": [
+    "deployments"
+  ],
+  "group_summaries": null,
+  "primary_metric": "npu.percent",
+  "install": {
+    "script": "install.sh",
+    "script_name": "diy-port.sh",
+    "console": "required",
+    "parent": true,
+    "accel": true,
+    "quick": true,
+    "host_installer": "/install/diy-port.sh",
+    "unit_pattern": "aiport-instance-%s.service",
+    "source_dir": "/opt/diy-port",
+    "interface": "",
+    "single_instance": false,
+    "result": null
+  },
+  "actions": [
+    {
+      "name": "instance.create",
+      "group": "Instances",
+      "label": "Create instance",
+      "description": "Create a new emulated AI Port instance on this host.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "name",
+          "label": "Instance name",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "iface",
+          "label": "Interface",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Optional; the agent uses its default."
+        },
+        {
+          "name": "mac",
+          "label": "MAC address",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Optional."
+        }
+      ]
+    },
+    {
+      "name": "instance.restart",
+      "group": "Instances",
+      "label": "Restart instance",
+      "description": "Restart one instance's process group.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "name",
+          "label": "Instance name",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        }
+      ]
+    },
+    {
+      "name": "instance.rename",
+      "group": "Instances",
+      "label": "Rename advertised device",
+      "description": "Change the advertised device name. Refused while a camera is paired.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "name",
+          "label": "Instance name",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "new_name",
+          "label": "New device name",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "For example AI PORT X."
+        }
+      ]
+    },
+    {
+      "name": "instance.destroy",
+      "group": "Instances",
+      "label": "Destroy instance",
+      "description": "Stop and remove one instance. The state directory is left in place.",
+      "destructive": true,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "name",
+          "label": "Instance name",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "confirm_name",
+          "label": "Type the instance name",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        }
+      ]
+    },
+    {
+      "name": "instance.list",
+      "group": "Instances",
+      "label": "List instances",
+      "description": "Return the instance registry from this host.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": null
+    },
+    {
+      "name": "settings.get",
+      "group": "Settings",
+      "label": "Read device settings",
+      "description": "Return the editable settings catalog and current values for this instance.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": null
+    },
+    {
+      "name": "settings.set",
+      "group": "Settings",
+      "label": "Apply device settings",
+      "description": "Validate and write settings to this instance's env file. Use the Device settings page for the rendered form.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "values",
+          "label": "Settings JSON",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "JSON object of setting key to value. Only changed keys need to be present."
+        },
+        {
+          "name": "restart",
+          "label": "Restart after saving",
+          "type": "bool",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Restart the instance unit so the new values take effect."
+        }
+      ]
+    },
+    {
+      "name": "settings.restart",
+      "group": "Settings",
+      "label": "Restart the instance",
+      "description": "Restart this instance's unit so saved settings take effect.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": null
+    },
+    {
+      "name": "settings.set_interval",
+      "group": "Settings",
+      "label": "Set report interval",
+      "description": "Change how often this deployment posts a report to the orchestrator.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "seconds",
+          "label": "Interval (seconds)",
+          "type": "number",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "1 to 86400. The reporter applies it on its next cycle."
+        }
+      ]
+    },
+    {
+      "name": "orchestrator.retry",
+      "group": "Status",
+      "label": "Retry now",
+      "description": "Queue a wake-up for the agent's next control poll. It reports immediately after, instead of waiting out its backoff.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": null
+    }
+  ],
+  "entity": null,
+  "panels": null,
+  "plugin": {
+    "command": "diy-port-plugin",
+    "args": null,
+    "providers": [
+      "entity_meta",
+      "cameras",
+      "inference"
+    ]
+  }
+}
