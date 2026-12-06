@@ -68,6 +68,12 @@ func (s *Store) SetProtect(projectID string, settings ProtectSettings) error {
 	if err := writeAtomic(s.protectPath(projectID), data, 0o600); err != nil {
 		return fmt.Errorf("store: write protect settings: %w", err)
 	}
+	if proj := s.projects[projectID]; proj.ProtectHintDismissed {
+		proj.ProtectHintDismissed = false
+		if err := s.saveLocked(); err != nil {
+			return fmt.Errorf("store: clear protect hint: %w", err)
+		}
+	}
 	s.audit.Log("protect_key_set", map[string]any{"project_id": projectID, "insecure": settings.Insecure})
 	return nil
 }
@@ -82,6 +88,40 @@ func (s *Store) ClearProtect(projectID string) error {
 	if err := os.Remove(s.protectPath(projectID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("store: remove protect settings: %w", err)
 	}
+	if proj := s.projects[projectID]; proj.ProtectHintDismissed {
+		proj.ProtectHintDismissed = false
+		if err := s.saveLocked(); err != nil {
+			return fmt.Errorf("store: clear protect hint: %w", err)
+		}
+	}
 	s.audit.Log("protect_key_cleared", map[string]any{"project_id": projectID})
+	return nil
+}
+
+// ProtectHintDismissed reports whether the operator chose not to be reminded
+// about the missing Protect key on this deployment.
+func (s *Store) ProtectHintDismissed(projectID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	proj, ok := s.projects[projectID]
+	return ok && proj.ProtectHintDismissed
+}
+
+// SetProtectHintDismissed persists the operator's choice for this deployment.
+func (s *Store) SetProtectHintDismissed(projectID string, dismissed bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	proj, ok := s.projects[projectID]
+	if !ok {
+		return ErrNotFound
+	}
+	if proj.ProtectHintDismissed == dismissed {
+		return nil
+	}
+	proj.ProtectHintDismissed = dismissed
+	if err := s.saveLocked(); err != nil {
+		proj.ProtectHintDismissed = !dismissed
+		return fmt.Errorf("store: save protect hint: %w", err)
+	}
 	return nil
 }

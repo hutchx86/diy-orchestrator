@@ -701,3 +701,39 @@ func TestRecordReportBackfillsBufferedSamples(t *testing.T) {
 		t.Fatal("stored report kept the buffered samples")
 	}
 }
+
+func TestProtectHintDismissal(t *testing.T) {
+	s, dir := openTest(t, time.Hour)
+	p, _, err := s.CreateProject("port-1", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetProtectHintDismissed(p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if !s.ProtectHintDismissed(p.ID) {
+		t.Fatal("dismissal was not set")
+	}
+	reopened, err := Open(dir, testPepper, Options{KeyTTL: time.Hour, KeyRenewWindow: time.Hour / 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reopened.ProtectHintDismissed(p.ID) {
+		t.Fatal("dismissal did not survive reopen")
+	}
+	if err := reopened.SetProtect(p.ID, ProtectSettings{APIKey: "key", Host: "https://console"}); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.ProtectHintDismissed(p.ID) {
+		t.Fatal("setting a key did not clear the dismissal")
+	}
+	if err := reopened.SetProtectHintDismissed(p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.ClearProtect(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.ProtectHintDismissed(p.ID) {
+		t.Fatal("clearing the key did not clear the dismissal")
+	}
+}

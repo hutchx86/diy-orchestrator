@@ -229,6 +229,7 @@ type deploymentPage struct {
 	Cameras          []integrations.Camera
 	CamerasConnected int
 	Protect          protectView
+	ShowProtectHint  bool
 	AddInstance      bool
 	SettingsParity   bool
 	ManageTitle      string
@@ -615,6 +616,8 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		cameraProvider.ApplyCameraNames(cameras, names)
 		protectState = state
 	}
+	showProtectHint := cameraFirst && len(cameras) > 0 && !protectState.Configured &&
+		!s.cfg.Store.ProtectHintDismissed(project.ID) && !protectHintMuted(r, project.ID)
 	caps := capabilities(project)
 	allowed := make(map[string]bool, len(caps))
 	for _, c := range caps {
@@ -697,6 +700,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		Cameras:          cameras,
 		CamerasConnected: integrations.CamerasConnected(cameras),
 		Protect:          protectState,
+		ShowProtectHint:  showProtectHint,
 		AddInstance:      addInstance,
 		SettingsParity:   settingsParity,
 		ManageTitle:      manageTitle,

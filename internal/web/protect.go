@@ -14,6 +14,50 @@ import (
 
 const protectCacheTTL = 5 * time.Minute
 
+const protectHintCookiePrefix = "diy_protect_hint_"
+
+func protectHintCookieName(projectID string) string {
+	return protectHintCookiePrefix + projectID
+}
+
+// protectHintMuted is the session-scoped "remind me next time" choice. The
+// cookie has no Max-Age, so it disappears with the browser session.
+func protectHintMuted(r *http.Request, projectID string) bool {
+	_, err := r.Cookie(protectHintCookieName(projectID))
+	return err == nil
+}
+
+// handleProtectHint hides the missing-key prompt either for this browser
+// session or persistly for the deployment.
+func (s *Server) handleProtectHint(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	name := protectHintCookieName(project.ID)
+	switch r.PostFormValue("mode") {
+	case "later":
+		http.SetCookie(w, &http.Cookie{
+			Name: name, Value: "1", Path: "/", HttpOnly: true,
+			SameSite: http.SameSiteLaxMode, Secure: s.cfg.CookieSecure,
+		})
+	case "never":
+		if err := s.cfg.Store.SetProtectHintDismissed(project.ID, true); err != nil {
+			http.Error(w, "could not save the preference", http.StatusInternalServerError)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: name, Path: "/", MaxAge: -1})
+	default:
+		http.Error(w, "unknown reminder choice", http.StatusBadRequest)
+		return
+	}
+	s.cfg.Store.Audit("protect_hint_dismissed", map[string]any{
+		"project_id": project.ID, "mode": r.PostFormValue("mode"), "actor": requestActor(r),
+	})
+	http.Redirect(w, r, "/deployments/"+project.ID, http.StatusSeeOther)
+}
+
 type protectView struct {
 	Configured bool
 	Insecure   bool

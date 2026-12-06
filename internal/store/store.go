@@ -81,6 +81,10 @@ type Project struct {
 	HistoryTimes []time.Time          `json:"-"`
 	// LastOutage is the most recent transport outage the agent reported.
 	LastOutage *info.Outage `json:"last_outage,omitempty"`
+
+	// ProtectHintDismissed hides the "no Protect API key" prompt for this
+	// deployment. Setting a key, or clearing one, resets it.
+	ProtectHintDismissed bool `json:"protect_hint_dismissed,omitempty"`
 }
 
 // ProjectView is the safe external shape.

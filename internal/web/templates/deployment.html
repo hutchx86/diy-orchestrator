@@ -90,7 +90,16 @@
         {{if .AddInstance}}<div class="right"><a class="btn small" href="/deployments/{{.Project.ID}}/actions/instance.create" data-nav>Create another instance</a></div>{{end}}
       </div>
       {{if .Cameras}}
-      {{if not .Protect.Configured}}<div class="alert warn">Camera names are unavailable because no Protect API key is set. Add the console and key under Protect integration below.</div>{{end}}
+      {{if .ShowProtectHint}}
+      <div class="alert warn protect-hint">
+        <span>Camera names are unavailable because no Protect API key is set. Add the console and key under Protect integration below.</span>
+        <form method="post" action="/deployments/{{.Project.ID}}/protect-hint" class="protect-hint-actions">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <button class="btn small ghost" type="submit" name="mode" value="later">Remind me next time</button>
+          <button class="btn small" type="submit" name="mode" value="never">Don't remind me again</button>
+        </form>
+      </div>
+      {{end}}
       {{if .Protect.Error}}<div class="alert warn">{{.Protect.Error}}</div>{{end}}
       <div class="site-grid">
         {{range .Cameras}}

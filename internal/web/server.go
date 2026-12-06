@@ -280,6 +280,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /deployments/{id}/host", s.admin(s.csrfHTML(deployment(s.handleAssignDeploymentHost))))
 	mux.Handle("POST /deployments/{id}/delete", s.admin(s.csrfHTML(deployment(s.handleDeleteDeployment))))
 	mux.Handle("POST /deployments/{id}/protect", s.admin(s.csrfHTML(deployment(s.handleProtectSettings))))
+	mux.Handle("POST /deployments/{id}/protect-hint", s.admin(s.csrfHTML(deployment(s.handleProtectHint))))
 	mux.Handle("POST /deployments/{id}/keys", s.admin(s.csrfHTML(deployment(s.handleAddKeyForm))))
 	mux.Handle("POST /deployments/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(deployment(s.handleRevokeKeyForm))))
 	mux.Handle("POST /deployments/{id}/keys/{keyID}/delete", s.admin(s.csrfHTML(deployment(s.handleDeleteKeyForm))))
