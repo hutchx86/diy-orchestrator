@@ -85,6 +85,15 @@ type Integration interface {
 	NavNodes() []string
 }
 
+// ManagedIntegration is implemented by an integration whose code runs as a
+// separate process. The server starts it when the integration is enabled and
+// stops it when disabled or at shutdown.
+type ManagedIntegration interface {
+	Start() error
+	Stop() error
+	Running() bool
+}
+
 // SiteProvider is implemented by integrations whose deployment page is
 // site-first, such as diy-sdwan.
 type SiteProvider interface {
@@ -109,25 +118,89 @@ type EntityMetaProvider interface {
 	EntityMeta(store.ProjectView) (label string, count int)
 }
 
+// Optional capabilities a plugin or a manifest-backed integration can provide.
+// The registry gates each provider getter on this list, so an item that
+// implements every interface does not claim every capability.
+const (
+	CapabilityEntityMeta = "entity_meta"
+	CapabilityPanels     = "panels"
+	CapabilitySites      = "sites"
+	CapabilityCameras    = "cameras"
+	CapabilityInference  = "inference"
+)
+
+// OptionalCapabilities is the complete set, in a stable order.
+var OptionalCapabilities = []string{
+	CapabilityEntityMeta,
+	CapabilityPanels,
+	CapabilitySites,
+	CapabilityCameras,
+	CapabilityInference,
+}
+
+// CapabilityProvider declares which optional providers an integration supports.
+// Items that implement it are not inferred from their method set.
+type CapabilityProvider interface {
+	Provides(capability string) bool
+}
+
+// ValidCapability reports whether name is a known optional capability.
+func ValidCapability(name string) bool {
+	for _, capability := range OptionalCapabilities {
+		if capability == name {
+			return true
+		}
+	}
+	return false
+}
+
+func integrationCapabilities(item Integration) map[string]bool {
+	caps := make(map[string]bool, len(OptionalCapabilities))
+	if provider, ok := item.(CapabilityProvider); ok {
+		for _, capability := range OptionalCapabilities {
+			if provider.Provides(capability) {
+				caps[capability] = true
+			}
+		}
+		return caps
+	}
+	if _, ok := item.(EntityMetaProvider); ok {
+		caps[CapabilityEntityMeta] = true
+	}
+	if _, ok := item.(PanelProvider); ok {
+		caps[CapabilityPanels] = true
+	}
+	if _, ok := item.(SiteProvider); ok {
+		caps[CapabilitySites] = true
+	}
+	if _, ok := item.(CameraProvider); ok {
+		caps[CapabilityCameras] = true
+	}
+	if _, ok := item.(InferenceProvider); ok {
+		caps[CapabilityInference] = true
+	}
+	return caps
+}
+
 // PanelColumn is one column in a generic integration panel.
 type PanelColumn struct {
-	Label string
+	Label string `json:"label"`
 }
 
 // PanelRow is one row in a generic integration panel.
 type PanelRow struct {
-	Cells []string
-	Class string
+	Cells []string `json:"cells"`
+	Class string   `json:"class,omitempty"`
 }
 
 // Panel is a generic table the core can render for an integration that only
 // supplies a manifest. No integration-specific template is needed.
 type Panel struct {
-	Title   string
-	Sub     string
-	Empty   string
-	Columns []PanelColumn
-	Rows    []PanelRow
+	Title   string        `json:"title"`
+	Sub     string        `json:"sub,omitempty"`
+	Empty   string        `json:"empty,omitempty"`
+	Columns []PanelColumn `json:"columns"`
+	Rows    []PanelRow    `json:"rows"`
 }
 
 // PanelProvider is implemented by integrations that render generic panels.
@@ -138,22 +211,24 @@ type PanelProvider interface {
 // Registry resolves a kind to its integration. Disabling a kind hides it from
 // the catalog and every provider lookup without changing the validated set.
 type Registry struct {
-	mu      sync.RWMutex
-	items   []Integration
-	byKind  map[string]Integration
-	byPath  map[string]Integration
-	enabled map[string]bool
-	blocked map[string]string
+	mu       sync.RWMutex
+	items    []Integration
+	byKind   map[string]Integration
+	byPath   map[string]Integration
+	enabled  map[string]bool
+	blocked  map[string]string
+	provides map[string]map[string]bool
 }
 
 // New validates the integration set. A bad catalog is a startup error, not a
 // runtime surprise.
 func New(items ...Integration) (*Registry, error) {
 	r := &Registry{
-		byKind:  make(map[string]Integration, len(items)),
-		byPath:  make(map[string]Integration, len(items)),
-		enabled: make(map[string]bool, len(items)),
-		blocked: make(map[string]string, len(items)),
+		byKind:   make(map[string]Integration, len(items)),
+		byPath:   make(map[string]Integration, len(items)),
+		enabled:  make(map[string]bool, len(items)),
+		blocked:  make(map[string]string, len(items)),
+		provides: make(map[string]map[string]bool, len(items)),
 	}
 	installers := make(map[string]string)
 	for _, item := range items {
@@ -165,6 +240,7 @@ func New(items ...Integration) (*Registry, error) {
 		r.byKind[meta.Kind] = item
 		r.byPath[meta.Path] = item
 		r.enabled[meta.Kind] = true
+		r.provides[meta.Kind] = integrationCapabilities(item)
 	}
 	r.sortLocked()
 	return r, nil
@@ -261,6 +337,7 @@ func (r *Registry) Add(items ...Integration) ([]string, error) {
 		r.byKind[meta.Kind] = item
 		r.byPath[meta.Path] = item
 		r.enabled[meta.Kind] = true
+		r.provides[meta.Kind] = integrationCapabilities(item)
 		added = append(added, meta.Kind)
 	}
 	r.sortLocked()
@@ -313,6 +390,31 @@ func (r *Registry) Integration(kind string) (Integration, bool) {
 	defer r.mu.RUnlock()
 	item, ok := r.byKind[kind]
 	return item, ok
+}
+
+// Managed returns the process-backed integration for a kind.
+func (r *Registry) Managed(kind string) (ManagedIntegration, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	item, ok := r.byKind[kind]
+	if !ok {
+		return nil, false
+	}
+	managed, ok := item.(ManagedIntegration)
+	return managed, ok
+}
+
+// ManagedAll returns every process-backed integration, for shutdown.
+func (r *Registry) ManagedAll() []ManagedIntegration {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]ManagedIntegration, 0)
+	for _, item := range r.items {
+		if managed, ok := item.(ManagedIntegration); ok {
+			out = append(out, managed)
+		}
+	}
+	return out
 }
 
 // IntegrationStatus is one Settings row.
@@ -592,7 +694,7 @@ func (r *Registry) GuideURL(kind string) string {
 func (r *Registry) Sites(kind string) (SiteProvider, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if !r.enabledLocked(kind) {
+	if !r.enabledLocked(kind) || !r.provides[kind][CapabilitySites] {
 		return nil, false
 	}
 	provider, ok := r.byKind[kind].(SiteProvider)
@@ -603,7 +705,7 @@ func (r *Registry) Sites(kind string) (SiteProvider, bool) {
 func (r *Registry) Cameras(kind string) (CameraProvider, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if !r.enabledLocked(kind) {
+	if !r.enabledLocked(kind) || !r.provides[kind][CapabilityCameras] {
 		return nil, false
 	}
 	provider, ok := r.byKind[kind].(CameraProvider)
@@ -614,7 +716,7 @@ func (r *Registry) Cameras(kind string) (CameraProvider, bool) {
 func (r *Registry) InferenceFor(kind string) (InferenceProvider, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if !r.enabledLocked(kind) {
+	if !r.enabledLocked(kind) || !r.provides[kind][CapabilityInference] {
 		return nil, false
 	}
 	provider, ok := r.byKind[kind].(InferenceProvider)
@@ -625,7 +727,7 @@ func (r *Registry) InferenceFor(kind string) (InferenceProvider, bool) {
 func (r *Registry) PanelsFor(kind string) (PanelProvider, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if !r.enabledLocked(kind) {
+	if !r.enabledLocked(kind) || !r.provides[kind][CapabilityPanels] {
 		return nil, false
 	}
 	provider, ok := r.byKind[kind].(PanelProvider)
@@ -636,7 +738,7 @@ func (r *Registry) PanelsFor(kind string) (PanelProvider, bool) {
 func (r *Registry) EntityMetaFor(kind string) (EntityMetaProvider, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if !r.enabledLocked(kind) {
+	if !r.enabledLocked(kind) || !r.provides[kind][CapabilityEntityMeta] {
 		return nil, false
 	}
 	provider, ok := r.byKind[kind].(EntityMetaProvider)
@@ -666,20 +768,20 @@ func DefaultGroupSummary(group string) string {
 
 // Camera is one row in a camera grid.
 type Camera struct {
-	ID          string
-	Name        string
-	MAC         string
-	Health      string
-	HealthLabel string
-	HealthClass string
-	FPS         string
-	Inference   string
-	Detections  string
-	Plates      string
-	Faces       string
-	Stream      string
-	IP          string
-	Offline     string
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	MAC         string `json:"mac,omitempty"`
+	Health      string `json:"health,omitempty"`
+	HealthLabel string `json:"health_label,omitempty"`
+	HealthClass string `json:"health_class,omitempty"`
+	FPS         string `json:"fps,omitempty"`
+	Inference   string `json:"inference,omitempty"`
+	Detections  string `json:"detections,omitempty"`
+	Plates      string `json:"plates,omitempty"`
+	Faces       string `json:"faces,omitempty"`
+	Stream      string `json:"stream,omitempty"`
+	IP          string `json:"ip,omitempty"`
+	Offline     string `json:"offline,omitempty"`
 }
 
 // CamerasConnected counts cameras that are neither failed nor offline.
@@ -695,31 +797,31 @@ func CamerasConnected(cameras []Camera) int {
 
 // Site is one SD-WAN site row.
 type Site struct {
-	ID             string
-	Name           string
-	Role           string
-	Health         string
-	HealthLabel    string
-	HealthClass    string
-	Sync           string
-	Peers          string
-	RX             string
-	TX             string
-	Handshake      string
-	Subnets        string
-	DisabledPeers  []string
-	RoutesKnown    bool
-	RoutesDisabled bool
-	CertStatus     string
-	CertChanged    bool
-	Exposure       string
-	ExposurePolicy *ExposurePolicy
-	SubnetsList    []string
-	ConsoleCertURL string
-	Endpoint       string
-	Kind           string
-	Fritz          bool
-	Hub            bool
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Role           string          `json:"role,omitempty"`
+	Health         string          `json:"health,omitempty"`
+	HealthLabel    string          `json:"health_label,omitempty"`
+	HealthClass    string          `json:"health_class,omitempty"`
+	Sync           string          `json:"sync,omitempty"`
+	Peers          string          `json:"peers,omitempty"`
+	RX             string          `json:"rx,omitempty"`
+	TX             string          `json:"tx,omitempty"`
+	Handshake      string          `json:"handshake,omitempty"`
+	Subnets        string          `json:"subnets,omitempty"`
+	DisabledPeers  []string        `json:"disabled_peers,omitempty"`
+	RoutesKnown    bool            `json:"routes_known,omitempty"`
+	RoutesDisabled bool            `json:"routes_disabled,omitempty"`
+	CertStatus     string          `json:"cert_status,omitempty"`
+	CertChanged    bool            `json:"cert_changed,omitempty"`
+	Exposure       string          `json:"exposure,omitempty"`
+	ExposurePolicy *ExposurePolicy `json:"exposure_policy,omitempty"`
+	SubnetsList    []string        `json:"subnets_list,omitempty"`
+	ConsoleCertURL string          `json:"console_cert_url,omitempty"`
+	Endpoint       string          `json:"endpoint,omitempty"`
+	Kind           string          `json:"kind,omitempty"`
+	Fritz          bool            `json:"fritz,omitempty"`
+	Hub            bool            `json:"hub,omitempty"`
 }
 
 // PeerExposure is one peer in an exposure policy.
@@ -739,26 +841,26 @@ type ExposurePolicy struct {
 
 // ExposurePeerView is one editable peer in the exposure editor.
 type ExposurePeerView struct {
-	ID       string
-	Name     string
-	Subnets  []string
-	Selected bool
-	Egress   map[string]bool
-	Ingress  map[string]bool
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Subnets  []string        `json:"subnets"`
+	Selected bool            `json:"selected"`
+	Egress   map[string]bool `json:"egress"`
+	Ingress  map[string]bool `json:"ingress"`
 }
 
 // ExposureView is the exposure editor model.
 type ExposureView struct {
-	Open  bool
-	Peers []ExposurePeerView
+	Open  bool               `json:"open"`
+	Peers []ExposurePeerView `json:"peers"`
 }
 
 // RouteView is one row in the route override table.
 type RouteView struct {
-	PeerID   string
-	PeerName string
-	Subnets  string
-	Disabled bool
+	PeerID   string `json:"peer_id"`
+	PeerName string `json:"peer_name"`
+	Subnets  string `json:"subnets"`
+	Disabled bool   `json:"disabled"`
 }
 
 // FindSite returns a site by ID.
@@ -924,13 +1026,13 @@ func FilterSubnets(want, allowed []string) []string {
 
 // InferenceMetric is one value in an inference panel.
 type InferenceMetric struct {
-	Label string
-	Value string
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 // Inference is the integration-owned inference panel.
 type Inference struct {
-	Title   string
-	Sub     string
-	Metrics []InferenceMetric
+	Title   string            `json:"title"`
+	Sub     string            `json:"sub,omitempty"`
+	Metrics []InferenceMetric `json:"metrics"`
 }

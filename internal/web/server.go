@@ -192,6 +192,17 @@ func New(cfg Config) (*Server, error) {
 	return srv, nil
 }
 
+// Close stops process-backed integrations. The HTTP server must be drained
+// first, so no request can start a new call while a process is going away.
+func (s *Server) Close() {
+	if s.integrations == nil {
+		return
+	}
+	for _, managed := range s.integrations.ManagedAll() {
+		_ = managed.Stop()
+	}
+}
+
 // Handler returns the route table.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()

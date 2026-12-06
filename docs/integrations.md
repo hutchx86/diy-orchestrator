@@ -195,15 +195,77 @@ A manifest is registered when it loads. It is loaded unless disabled with
 receive `422 unknown_integration`; installed but unloaded kinds receive `503
 integration_not_loaded` with `Retry-After`. See `docs/api.md`.
 
+## Plugin sidecars
+
+Custom view code does not have to be linked into the orchestrator. A manifest
+may name a sidecar process that supplies the optional providers:
+
+```json
+"plugin": {
+  "command": "diy-port-plugin",
+  "args": [],
+  "providers": ["entity_meta", "cameras", "inference"]
+}
+```
+
+`command` is resolved relative to the manifest directory and may not escape it;
+an absolute path is also accepted. `providers` is the capability list the core
+exposes, one or more of `entity_meta`, `panels`, `sites`, `cameras`,
+`inference`. Static metadata, actions and install data stay in the manifest, so
+a disabled integration can be listed and toggled without starting any code.
+
+The core starts the process only when the integration is enabled and installed.
+Disabling it stops the process, and shutdown stops every sidecar. On Linux the
+child also receives a parent-death signal, so a crashed orchestrator does not
+leave adapters behind. A process that fails the handshake is not enabled; the
+toggle reports the error and the plugin stays off. A crash is logged, later view
+calls fail closed, and a restart re-launches the sidecar.
+
+The wire contract is newline-delimited JSON-RPC over stdin/stdout, version
+`diy.orchestrator.integration.plugin/v1`. The process answers `describe` with its
+contract and provider list, then the view methods `entity_meta`, `panels`,
+`sites`, `exposure`, `routes`, `cameras`, `apply_camera_names` and `inference`.
+Each request carries a sanitized project snapshot: ID, name, kind, host ID, last
+report time, report and last outage, never keys or history. The protocol is
+language-neutral; a sidecar can be Python, Go, or anything else that reads and
+writes JSON lines.
+
+A Go adapter can use `integrations/plugin` directly:
+
+```go
+type handler struct{}
+
+func (handler) Providers() []string { return []string{integrations.CapabilityEntityMeta} }
+func (handler) EntityMeta(p plugin.Project) (string, int) { ... }
+
+func main() {
+    if err := plugin.Serve(handler{}, os.Stdin, os.Stdout); err != nil {
+        log.Fatal(err)
+    }
+}
+```
+
+`examples/integrations/diy-plugin-demo` is a working manifest, and
+`cmd/diy-plugin-demo` is its sidecar. Build the command, copy it next to the
+manifest, and Refresh. The server binary does not link it.
+
+Plugin code is trusted local code. It runs as the orchestrator user with the
+same filesystem and network access; there is no sandbox yet. Only install
+manifests and binaries you trust.
+
+The six original adapters (`diy-port`, `diy-key`, `diy-switch`, `diy-sdwan`,
+`diy-phone`, `diy-host`) still link into the server while they are migrated to
+manifests and sidecars. New integrations should use the plugin contract.
+
 ## Limits
 
 - The manifest path covers metadata, actions, installers and generic entity
-  tables. Custom editors or non-generic visualisations still need a compiled
-  integration until the out-of-process view contract exists.
+  tables. Custom editors or non-generic visualisations belong in a plugin
+  sidecar; the core keeps generic templates.
 - The core stores generic projects, keys, reports, samples and commands. A
   manifest integration does not get its own table. If it needs one, it should
   own that schema in its own service.
-- Manifests are trusted local configuration. Signing and capability scoping are
-  a later step.
+- Manifests and plugin binaries are trusted local configuration. Signing and
+  capability scoping are a later step.
 - Refresh only adds new kinds. Edits to an already loaded manifest, and removals,
   need a restart.

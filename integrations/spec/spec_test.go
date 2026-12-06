@@ -159,3 +159,78 @@ func TestLoadManifestRejectsBadSchemaAndEscape(t *testing.T) {
 		t.Fatal("escaping install script was accepted")
 	}
 }
+
+const pluginManifest = `{
+  "schema": "diy.orchestrator.integration/v1",
+  "kind": "diy-plugin",
+  "path": "diy-plugin",
+  "name": "diy-plugin",
+  "class": "k-other",
+  "plugin": {
+    "command": "plugin.bin",
+    "providers": ["entity_meta", "cameras"]
+  }
+}`
+
+func TestPluginManifestWraps(t *testing.T) {
+	dir := t.TempDir()
+	writeManifest(t, dir, pluginManifest, "#!/bin/sh\nexit 0\n")
+	item, err := LoadFile(filepath.Join(dir, "integration.json"))
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	wrapped, err := item.Item()
+	if err != nil {
+		t.Fatalf("Item: %v", err)
+	}
+	provider, ok := wrapped.(integrations.CapabilityProvider)
+	if !ok {
+		t.Fatal("wrapped integration does not declare capabilities")
+	}
+	if !provider.Provides(integrations.CapabilityEntityMeta) || !provider.Provides(integrations.CapabilityCameras) {
+		t.Fatal("wrapped integration lost a declared provider")
+	}
+	if provider.Provides(integrations.CapabilityInference) {
+		t.Fatal("wrapped integration claims inference it did not declare")
+	}
+	if _, ok := wrapped.(integrations.ManagedIntegration); !ok {
+		t.Fatal("wrapped integration is not process-managed")
+	}
+}
+
+func TestPluginManifestValidation(t *testing.T) {
+	dir := t.TempDir()
+	bad := []byte(`{
+  "schema": "diy.orchestrator.integration/v1",
+  "kind": "diy-plugin",
+  "path": "diy-plugin",
+  "name": "diy-plugin",
+  "class": "k-other",
+  "plugin": {"command": "plugin.bin", "providers": ["nope"]}
+}`)
+	if err := os.WriteFile(filepath.Join(dir, "integration.json"), bad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(filepath.Join(dir, "integration.json")); err == nil {
+		t.Fatal("LoadFile accepted an unknown provider")
+	}
+
+	escape := []byte(`{
+  "schema": "diy.orchestrator.integration/v1",
+  "kind": "diy-plugin",
+  "path": "diy-plugin",
+  "name": "diy-plugin",
+  "class": "k-other",
+  "plugin": {"command": "../../plugin.bin", "providers": ["entity_meta"]}
+}`)
+	if err := os.WriteFile(filepath.Join(dir, "integration.json"), escape, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	item, err := LoadFile(filepath.Join(dir, "integration.json"))
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if _, err := item.Item(); err == nil {
+		t.Fatal("Item accepted a command that escapes the integration directory")
+	}
+}

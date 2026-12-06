@@ -320,6 +320,25 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	defer srv.Close()
+
+	// Start process-backed integrations only now that the enabled set is final.
+	for _, status := range integrationRegistry.Status() {
+		kind := status.Metadata.Kind
+		if !status.Enabled {
+			continue
+		}
+		managed, ok := integrationRegistry.Managed(kind)
+		if !ok {
+			continue
+		}
+		if err := managed.Start(); err != nil {
+			log.Printf("diy-orchestrator: integration %s plugin failed: %v", kind, err)
+			_ = integrationRegistry.SetBlocked(kind,
+				"plugin failed to start: "+err.Error()+"; fix it and restart.")
+			_ = integrationRegistry.SetEnabled(kind, false)
+		}
+	}
 
 	httpSrv := &http.Server{
 		Addr:              *listen,

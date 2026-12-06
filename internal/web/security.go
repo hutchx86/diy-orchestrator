@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -88,14 +89,35 @@ func (s *Server) handleIntegrationToggle(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
+	if enabled {
+		if reason := s.integrations.Blocked(kind); reason != "" {
+			settingsError(w, r, "Cannot enable "+kind+" yet: "+reason)
+			return
+		}
+		if managed, ok := s.integrations.Managed(kind); ok {
+			if err := managed.Start(); err != nil {
+				settingsError(w, r, "Could not start "+kind+": "+err.Error())
+				return
+			}
+		}
+	}
 	if err := s.integrations.SetEnabled(kind, enabled); err != nil {
+		if enabled {
+			s.stopIntegration(kind)
+		}
 		settingsError(w, r, err.Error())
 		return
 	}
 	if err := s.saveIntegrationPrefsLocked(); err != nil {
 		_ = s.integrations.SetEnabled(kind, !enabled)
+		if enabled {
+			s.stopIntegration(kind)
+		}
 		settingsError(w, r, "Could not save the integration state: "+err.Error())
 		return
+	}
+	if !enabled {
+		s.stopIntegration(kind)
 	}
 	event, notice := "integration_disabled", kind+" disabled."
 	if enabled {
@@ -103,6 +125,19 @@ func (s *Server) handleIntegrationToggle(w http.ResponseWriter, r *http.Request,
 	}
 	s.cfg.Store.Audit(event, map[string]any{"actor": requestActor(r), "kind": kind})
 	settingsNotice(w, r, notice)
+}
+
+// stopIntegration terminates a process-backed integration. A failure is logged:
+// the integration is already disabled in the registry, but a lingering process
+// would still be running code that should be off.
+func (s *Server) stopIntegration(kind string) {
+	managed, ok := s.integrations.Managed(kind)
+	if !ok {
+		return
+	}
+	if err := managed.Stop(); err != nil {
+		log.Printf("web: stop integration %s: %v", kind, err)
+	}
 }
 
 func (s *Server) handleIntegrationsRefresh(w http.ResponseWriter, r *http.Request) {
@@ -144,13 +179,30 @@ func (s *Server) handleIntegrationsRefresh(w http.ResponseWriter, r *http.Reques
 			_ = s.integrations.SetEnabled(kind, false)
 		}
 	}
+	// A refreshed plugin starts only if it ended up enabled.
+	var failed []string
+	for _, kind := range added {
+		if !s.integrations.Enabled(kind) || s.integrations.Blocked(kind) != "" {
+			continue
+		}
+		managed, ok := s.integrations.Managed(kind)
+		if !ok {
+			continue
+		}
+		if err := managed.Start(); err != nil {
+			reason := "plugin failed to start: " + err.Error() + "; fix it and restart."
+			_ = s.integrations.SetBlocked(kind, reason)
+			_ = s.integrations.SetEnabled(kind, false)
+			failed = append(failed, kind)
+		}
+	}
 
 	// A dependency may have been installed since the last refresh. The block
 	// stays until restart, but the message can now say the restart is the only
 	// step left.
 	var ready []string
 	for _, status := range s.integrations.Status() {
-		if status.Blocked == "" {
+		if status.Blocked == "" || strings.HasPrefix(status.Blocked, "plugin failed to start:") {
 			continue
 		}
 		item, ok := s.integrations.Integration(status.Metadata.Kind)
@@ -168,6 +220,9 @@ func (s *Server) handleIntegrationsRefresh(w http.ResponseWriter, r *http.Reques
 	msg := fmt.Sprintf("Rescanned %s: %d new integration(s).", s.cfg.IntegrationDir, len(added))
 	if len(blocked) > 0 {
 		msg += " Blocked pending dependencies: " + strings.Join(blocked, ", ") + "."
+	}
+	if len(failed) > 0 {
+		msg += " Plugin start failed: " + strings.Join(failed, ", ") + "."
 	}
 	if len(ready) > 0 {
 		msg += " Dependencies now satisfied for " + strings.Join(ready, ", ") + "; restart to load."

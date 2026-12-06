@@ -1,0 +1,14 @@
+{
+  "schema": "diy.orchestrator.integration/v1",
+  "kind": "diy-plugin-demo",
+  "path": "diy-plugin-demo",
+  "name": "Plugin demo",
+  "mark": "pd",
+  "class": "k-other",
+  "summary": "Reference integration whose view code runs as a separate process.",
+  "nav_nodes": ["deployments"],
+  "plugin": {
+    "command": "diy-plugin-demo",
+    "providers": ["entity_meta"]
+  }
+}

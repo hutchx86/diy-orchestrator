@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/hutchx86/diy-orchestrator/integrations"
+	"github.com/hutchx86/diy-orchestrator/integrations/plugin"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
@@ -48,6 +49,16 @@ type Manifest struct {
 	Actions        []ActionSpec      `json:"actions"`
 	Entity         *EntitySpec       `json:"entity"`
 	Panels         []PanelSpec       `json:"panels"`
+	Plugin         *PluginSpec       `json:"plugin"`
+}
+
+// PluginSpec runs custom view code as a separate process. The manifest still
+// carries the static metadata and install data, so a disabled plugin can be
+// listed without starting it.
+type PluginSpec struct {
+	Command   string   `json:"command"`
+	Args      []string `json:"args"`
+	Providers []string `json:"providers"`
 }
 
 // InstallSpec points at a script next to the manifest.
@@ -116,6 +127,7 @@ type ColumnSpec struct {
 type Integration struct {
 	manifest Manifest
 	install  integrations.Install
+	dir      string
 }
 
 // LoadDir loads every integration.json under dir. A missing directory is not
@@ -163,7 +175,12 @@ func LoadDir(dir string) ([]integrations.Integration, []error) {
 		}
 		seenKind[meta.Kind] = path
 		seenPath[meta.Path] = path
-		items = append(items, item)
+		wrapped, err := item.Item()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
+			return nil
+		}
+		items = append(items, wrapped)
 		return nil
 	})
 	if err != nil {
@@ -188,7 +205,7 @@ func LoadFile(path string) (Integration, error) {
 		return Integration{}, fmt.Errorf("%s: %w", path, err)
 	}
 
-	item := Integration{manifest: m}
+	item := Integration{manifest: m, dir: filepath.Dir(path)}
 	if m.Install != nil {
 		install, err := buildInstall(filepath.Dir(path), m)
 		if err != nil {
@@ -197,6 +214,22 @@ func LoadFile(path string) (Integration, error) {
 		item.install = install
 	}
 	return item, nil
+}
+
+// Item returns the concrete integration. A manifest with a plugin block is
+// wrapped in a process-backed client; otherwise the manifest alone is enough.
+func (i Integration) Item() (integrations.Integration, error) {
+	if i.manifest.Plugin == nil {
+		return i, nil
+	}
+	spec := i.manifest.Plugin
+	return plugin.New(i, plugin.Config{
+		Kind:      i.manifest.Kind,
+		Command:   spec.Command,
+		Args:      spec.Args,
+		Dir:       i.dir,
+		Providers: spec.Providers,
+	})
 }
 
 func (m *Manifest) normalizeAndValidate() error {
@@ -277,6 +310,24 @@ func (m *Manifest) normalizeAndValidate() error {
 		case "", "ignored", "optional", "required":
 		default:
 			return fmt.Errorf("install console %q must be ignored, optional or required", m.Install.Console)
+		}
+	}
+	if m.Plugin != nil {
+		if strings.TrimSpace(m.Plugin.Command) == "" {
+			return fmt.Errorf("plugin command is required")
+		}
+		if len(m.Plugin.Providers) == 0 {
+			return fmt.Errorf("plugin must list at least one provider")
+		}
+		seen := make(map[string]bool, len(m.Plugin.Providers))
+		for _, provider := range m.Plugin.Providers {
+			if !integrations.ValidCapability(provider) {
+				return fmt.Errorf("plugin provider %q is unknown", provider)
+			}
+			if seen[provider] {
+				return fmt.Errorf("plugin provider %q is listed twice", provider)
+			}
+			seen[provider] = true
 		}
 	}
 	return nil
