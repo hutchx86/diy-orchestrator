@@ -410,6 +410,31 @@ func (s *Server) deviceSettingsPageData(w http.ResponseWriter, r *http.Request, 
 	return data
 }
 
+// autoLoadDeviceSettings populates a page that has never loaded a snapshot.
+// A snapshot that is merely old is left alone: refreshing it automatically
+// could reload the page while the operator is editing. The Reload button is
+// the explicit refresh.
+func (s *Server) autoLoadDeviceSettings(r *http.Request, project store.ProjectView) {
+	snap, _ := s.latestDeviceSettings(project)
+	if snap != nil {
+		return
+	}
+	if newest := s.newestSettingsCommand(project.ID); newest != nil {
+		switch newest.Status {
+		case control.StatusPending, control.StatusDelivered, control.StatusFailed, control.StatusExpired:
+			return
+		}
+	}
+	kind := projectKind(project)
+	if kind == "" {
+		return
+	}
+	if err := s.checkAction(project, "settings.get"); err != nil {
+		return
+	}
+	_, _ = s.cfg.Control.Submit(project.ID, kind, "settings.get", nil, false, requestActor(r))
+}
+
 func (s *Server) handleDeviceSettings(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok {
@@ -424,6 +449,7 @@ func (s *Server) handleDeviceSettings(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "device_settings", s.deviceSettingsPageData(w, r, project, "", err.Error()))
 		return
 	}
+	s.autoLoadDeviceSettings(r, project)
 	notice := ""
 	if q := r.URL.Query().Get("queued"); q != "" {
 		notice = "Queued " + q + ". The agent runs it on its next poll."

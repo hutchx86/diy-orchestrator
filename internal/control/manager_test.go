@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -333,5 +334,37 @@ func TestFinishedCommandsDropSecretsAndAreCapped(t *testing.T) {
 	}
 	if _, ok := m.Get("busy", pending.ID); !ok {
 		t.Fatal("pruning dropped a pending command")
+	}
+}
+
+func TestWaitWakesOnSubmit(t *testing.T) {
+	m, _ := newTestManager()
+	woken := make(chan bool, 1)
+	go func() {
+		_, ok := m.WaitNext(context.Background(), "p", time.Second)
+		woken <- ok
+	}()
+	time.Sleep(10 * time.Millisecond)
+	if _, err := m.Submit("p", "diy-key", "host.reboot", nil, true, "test"); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	select {
+	case ok := <-woken:
+		if !ok {
+			t.Fatal("Wait returned false after a submit")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Wait did not wake on submit")
+	}
+}
+
+func TestWaitTimesOut(t *testing.T) {
+	m, _ := newTestManager()
+	start := time.Now()
+	if _, ok := m.WaitNext(context.Background(), "p", 20*time.Millisecond); ok {
+		t.Fatal("WaitNext returned a command without a submit")
+	}
+	if elapsed := time.Since(start); elapsed < 15*time.Millisecond {
+		t.Fatalf("Wait returned after %s, want about 20ms", elapsed)
 	}
 }

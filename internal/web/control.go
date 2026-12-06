@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,30 @@ var (
 	errNoCapabilities    = errors.New("the agent has not advertised control capabilities")
 	errUnsupportedAction = errors.New("the agent does not advertise this action")
 )
+
+// maxCommandWait stays below the HTTP server's 30 second write timeout.
+const maxCommandWait = 25 * time.Second
+
+func commandWait(raw string) (time.Duration, error) {
+	if strings.TrimSpace(raw) == "" {
+		return 0, nil
+	}
+	wait, err := time.ParseDuration(raw)
+	if err != nil {
+		seconds, secondsErr := strconv.Atoi(raw)
+		if secondsErr != nil {
+			return 0, fmt.Errorf("wait must be a duration or number of seconds")
+		}
+		wait = time.Duration(seconds) * time.Second
+	}
+	if wait < 0 {
+		return 0, fmt.Errorf("wait must not be negative")
+	}
+	if wait > maxCommandWait {
+		wait = maxCommandWait
+	}
+	return wait, nil
+}
 
 func (s *Server) handleCommandNext(w http.ResponseWriter, r *http.Request) {
 	token, ok := bearerToken(r)
@@ -48,7 +73,12 @@ func (s *Server) handleCommandNext(w http.ResponseWriter, r *http.Request) {
 		problem.write(w)
 		return
 	}
-	cmd, ok := s.cfg.Control.Next(project.ID)
+	wait, err := commandWait(r.URL.Query().Get("wait"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_wait", err.Error())
+		return
+	}
+	cmd, ok := s.cfg.Control.WaitNext(r.Context(), project.ID, wait)
 	if !ok {
 		w.WriteHeader(http.StatusNoContent)
 		return

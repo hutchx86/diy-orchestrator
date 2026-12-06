@@ -483,10 +483,14 @@ func (a *Agent) controlLoop(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		// The server holds an empty long-poll for 25 seconds. A one second
+		// idle pause bounds the next poll without making a queued command wait.
+		wait := time.Second
 		if err != nil {
 			a.logf("control poll failed: %v; retrying in %s", err, a.control)
+			wait = a.control
 		}
-		if !a.wait(ctx, a.control, a.wakeControl) {
+		if !a.wait(ctx, wait, a.wakeControl) {
 			return
 		}
 	}
@@ -657,7 +661,7 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 }
 
 func (a *Agent) pollOnce(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.commandsURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.commandsURL+"?wait=25s", nil)
 	if err != nil {
 		return fmt.Errorf("commands: request: %w", err)
 	}

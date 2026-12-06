@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -82,6 +83,7 @@ type Manager struct {
 	now           func() time.Time
 	audit         func(string, map[string]any)
 	catalog       Catalog
+	notify        chan struct{}
 }
 
 // New builds a manager. audit may be nil.
@@ -95,7 +97,15 @@ func New(audit func(string, map[string]any)) *Manager {
 		pendingTTL:    10 * time.Minute,
 		now:           time.Now,
 		audit:         audit,
+		notify:        make(chan struct{}),
 	}
+}
+
+// broadcastLocked wakes every long-poll waiter. The channel is replaced under
+// the manager lock, so a waiter that missed the close sees the new channel.
+func (m *Manager) broadcastLocked() {
+	close(m.notify)
+	m.notify = make(chan struct{})
 }
 
 // SetCatalog points the manager at the integration registry.
@@ -186,6 +196,7 @@ func (m *Manager) submit(projectID, kind, action string, raw map[string]any, con
 	}
 	m.commands[id] = cmd
 	m.byProject[projectID] = append(m.byProject[projectID], id)
+	m.broadcastLocked()
 	m.log("command_created", map[string]any{
 		"project_id": projectID, "command_id": id, "action": action,
 		"destructive": a.Destructive, "interruptive": a.Interruptive,
@@ -199,6 +210,10 @@ func (m *Manager) submit(projectID, kind, action string, raw map[string]any, con
 func (m *Manager) Next(projectID string) (Command, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.nextLocked(projectID)
+}
+
+func (m *Manager) nextLocked(projectID string) (Command, bool) {
 	now := m.now()
 	m.sweepLocked(now)
 
@@ -228,6 +243,40 @@ func (m *Manager) Next(projectID string) (Command, bool) {
 		return fullCopy(cmd), true
 	}
 	return Command{}, false
+}
+
+// WaitNext returns a pending command immediately, or waits up to timeout for
+// one to be queued. The queue check and the notification channel are captured
+// under the same lock, so a submit cannot slip between them.
+func (m *Manager) WaitNext(ctx context.Context, projectID string, timeout time.Duration) (Command, bool) {
+	if timeout <= 0 {
+		return m.Next(projectID)
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		m.mu.Lock()
+		if cmd, ok := m.nextLocked(projectID); ok {
+			m.mu.Unlock()
+			return cmd, true
+		}
+		ch := m.notify
+		m.mu.Unlock()
+
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return Command{}, false
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-ch:
+			timer.Stop()
+		case <-timer.C:
+			return Command{}, false
+		case <-ctx.Done():
+			timer.Stop()
+			return Command{}, false
+		}
+	}
 }
 
 // Result completes a delivered command. A repeat result for a completed

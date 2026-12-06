@@ -1,6 +1,6 @@
 {{define "device_settings"}}<!doctype html>
 <html lang="en" data-theme="dark">
-<head>{{template "head" .}}{{if .Waiting}}<meta http-equiv="refresh" content="5">{{end}}</head>
+<head>{{template "head" .}}{{if .Waiting}}<meta http-equiv="refresh" content="2">{{end}}</head>
 <body>
 <div class="app">
   {{template "sidebar" .}}
@@ -12,21 +12,10 @@
 
       <div class="page-head">
         <h1>Device settings</h1>
-        <p class="hint">The catalog and values the local console on <b>{{.Project.Name}}</b> edits. The agent returns them through the control channel; nothing is written here.</p>
+        <p class="hint">{{.Project.Name}}{{if .Kind}} · <span class="kind {{.KindClass}}">{{.Kind}}</span>{{end}} · ID {{.Project.ID}}</p>
       </div>
 
-      <section class="detail-card">
-        <div class="detail-row">
-          <div>
-            <span class="detail-label">Deployment</span>
-            <h1 class="detail-title">{{.Project.Name}}</h1>
-            <div class="sub">ID: {{.Project.ID}}</div>
-          </div>
-          <div class="actions">
-            {{if .Kind}}<span class="kind {{.KindClass}}">{{.Kind}}</span>{{end}}
-            <a class="btn ghost" href="/deployments/{{.Project.ID}}" data-nav>Back to deployment</a>
-          </div>
-        </div>
+      <section class="panel settings-meta">
         <div class="meta-row">
           <span>Target <b>{{if .Target.Kind}}{{.Target.Kind}}{{else}}unknown{{end}}</b></span>
           <span>Env file <b>{{if .Target.EnvFile}}{{.Target.EnvFile}}{{else}}not detected{{end}}</b></span>
@@ -37,64 +26,75 @@
         {{if .Target.Error}}<div class="alert warn">{{.Target.Error}}</div>{{end}}
         {{if .HasSnapshot}}{{if not .Target.EnvWritable}}<div class="alert warn">The env file is not writable by the agent. Applying is refused.</div>{{end}}{{end}}
         {{if .Target.Pending}}<div class="alert warn">{{.Target.Pending}} saved setting(s) differ from the running process. Restart to apply them.</div>{{end}}
-        {{if .Waiting}}<div class="alert warn">Waiting for the agent to run {{.PendingAction}}. This page refreshes every 5 seconds.</div>{{end}}
+        {{if .Waiting}}<div class="alert warn">Waiting for the agent to run {{.PendingAction}}. This page refreshes every 2 seconds.</div>{{end}}
         {{if .LastError}}<div class="alert bad">{{.LastError}}</div>{{end}}
-        <form method="post" action="/device-settings/{{.Project.ID}}" class="inline-form">
-          <input type="hidden" name="csrf" value="{{.CSRF}}">
-          <input type="hidden" name="op" value="refresh">
-          <button class="btn small" type="submit">Load settings</button>
-        </form>
+        <div class="actions">
+          <a class="btn ghost small" href="/deployments/{{.Project.ID}}" data-nav>Back to deployment</a>
+          {{if not .Waiting}}
+          <form method="post" action="/device-settings/{{.Project.ID}}" class="inline-form">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <input type="hidden" name="op" value="refresh">
+            <button class="btn small" type="submit">Reload</button>
+          </form>
+          {{end}}
+        </div>
       </section>
 
       {{if not .HasSnapshot}}
-      <div class="empty">
+      <section class="panel">
+        {{if .Waiting}}
+        <h3>Loading settings</h3>
+        <p class="hint">The agent is returning its catalog and current values. This page refreshes automatically.</p>
+        {{else}}
         <h3>No settings loaded yet</h3>
-        <p>Press Load settings. The agent returns its catalog and current values on its next poll, then this page shows the same form as the local console.</p>
-      </div>
+        <p class="hint">Reload to ask the agent for its catalog and current values.</p>
+        {{end}}
+      </section>
       {{else}}
-      <form method="post" action="/device-settings/{{.Project.ID}}">
+      <form method="post" action="/device-settings/{{.Project.ID}}" class="settings-form">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <input type="hidden" name="op" value="apply">
         {{range .Modules}}
-        <section class="panel">
+        <section class="panel settings-module">
           <div class="panel-head">
             <h2>{{.Name}}</h2>
-            <span class="hint">
+            <span class="module-badges">
               {{if .On}}<span class="pill ok">on</span>{{else}}<span class="pill warn">off</span>{{end}}
               {{if .Ready}}<span class="pill ok">ready</span>{{else}}<span class="pill warn">needs setup</span>{{end}}
             </span>
           </div>
-          <p class="hint">{{.What}}{{if .Runs}} Runs in {{.Runs}}.{{end}}{{if .Needs}} Needs {{.Needs}}.{{end}}</p>
+          <p class="hint module-desc">{{.What}}{{if .Runs}} Runs in {{.Runs}}.{{end}}{{if .Needs}} Needs {{.Needs}}.{{end}}</p>
           {{if .BuildNote}}<p class="hint">{{.BuildNote}}</p>{{end}}
-          <div class="grid-form">
-            {{with .Enable}}{{template "settings_field" .}}{{end}}
-            {{range .Fields}}{{template "settings_field" .}}{{end}}
-          </div>
+          {{with .Enable}}<div class="module-enable">{{template "settings_field" .}}</div>{{end}}
+          {{if .Fields}}
+          <div class="settings-form-grid">{{range .Fields}}{{template "settings_field" .}}{{end}}</div>
+          {{end}}
           {{if .Advanced}}
-          <details>
+          <details class="settings-advanced">
             <summary>Advanced</summary>
-            <div class="grid-form">{{range .Advanced}}{{template "settings_field" .}}{{end}}</div>
+            <div class="settings-form-grid">{{range .Advanced}}{{template "settings_field" .}}{{end}}</div>
           </details>
           {{end}}
         </section>
         {{end}}
 
-        <section class="panel">
+        {{if .System}}
+        <section class="panel settings-module">
           <div class="panel-head"><h2>System</h2><span class="hint">Process-wide settings</span></div>
-          <div class="grid-form">{{range .System}}{{template "settings_field" .}}{{end}}</div>
+          <div class="settings-form-grid">{{range .System}}{{template "settings_field" .}}{{end}}</div>
         </section>
+        {{end}}
 
-        <section class="panel">
-          <div class="actions">
-            <button class="btn primary" type="submit"{{if not .Target.EnvWritable}} disabled{{end}}>Save settings</button>
-            <button class="btn warn" type="submit" name="restart" value="1"{{if not .Target.EnvWritable}} disabled{{end}}>Save and restart</button>
-          </div>
-          <p class="hint">Only changed fields are sent. A blank secret keeps the stored value. A restart drops the instance's streams and re-dials Protect.</p>
-        </section>
+        <div class="settings-savebar">
+          <span class="hint">Only changed fields are sent. A blank secret keeps the stored value.</span>
+          <button class="btn primary" type="submit"{{if not .Target.EnvWritable}} disabled{{end}}>Save settings</button>
+          <button class="btn warn" type="submit" name="restart" value="1"{{if not .Target.EnvWritable}} disabled{{end}}>Save and restart</button>
+        </div>
       </form>
 
       <section class="panel">
         <div class="panel-head"><h2>Restart</h2><span class="hint">{{if .Target.Restart}}{{.Target.Restart}}{{else}}no restart mechanism detected{{end}}</span></div>
+        <p class="hint">A restart drops the instance's streams and re-dials Protect.</p>
         <form method="post" action="/device-settings/{{.Project.ID}}" class="inline-form">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="op" value="restart">
@@ -110,14 +110,18 @@
 </html>{{end}}
 
 {{define "settings_field"}}
+{{if eq .Kind "bool"}}
+<div class="field field-bool">
+  <label class="check"><input type="checkbox" id="{{.FormName}}" name="{{.FormName}}" value="1"{{if .Checked}} checked{{end}}> {{.Label}}</label>
+  {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
+</div>
+{{else}}
 <div class="field">
   <label for="{{.FormName}}">{{.Label}}{{if .Unit}} <span class="sub">({{.Unit}})</span>{{end}}</label>
   {{if eq .Kind "select"}}
     <select id="{{.FormName}}" name="{{.FormName}}">
       {{range .Choices}}<option value="{{.}}"{{if eq . $.Value}} selected{{end}}>{{.}}</option>{{end}}
     </select>
-  {{else if eq .Kind "bool"}}
-    <label class="check"><input type="checkbox" id="{{.FormName}}" name="{{.FormName}}" value="1"{{if .Checked}} checked{{end}}> Enabled</label>
   {{else if eq .Kind "number"}}
     <input id="{{.FormName}}" type="number" name="{{.FormName}}" value="{{.Value}}" step="{{.Step}}"{{if .Min}} min="{{.Min}}"{{end}}{{if .Max}} max="{{.Max}}"{{end}}{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}>
   {{else if eq .Kind "password"}}
@@ -127,4 +131,5 @@
   {{end}}
   {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
 </div>
+{{end}}
 {{end}}

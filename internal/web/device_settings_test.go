@@ -281,3 +281,58 @@ func TestDeviceSettingsRefreshRequiresCapability(t *testing.T) {
 		t.Fatal("expected an unsupported action notice")
 	}
 }
+
+func TestDeviceSettingsAutoLoadsOnOpen(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	recordCaps(t, st, p, "diy-key", now, "settings.get", "settings.set", "settings.restart")
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("settings status = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "Loading settings") && !strings.Contains(body, "Waiting for the agent") {
+		t.Fatalf("auto-load did not show a waiting state:\n%s", body)
+	}
+	var cmd *control.Command
+	for _, c := range srv.cfg.Control.List(p.ID, 20) {
+		if c.Action == "settings.get" {
+			cc := c
+			cmd = &cc
+			break
+		}
+	}
+	if cmd == nil {
+		t.Fatal("settings.get was not queued on page open")
+	}
+	next, ok := srv.cfg.Control.Next(p.ID)
+	if !ok {
+		t.Fatal("settings.get was not delivered")
+	}
+	if _, err := srv.cfg.Control.Result(p.ID, next.ID, "succeeded",
+		map[string]any{"settings": testSettingsSnapshot()}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	rr = serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil))
+	body = rr.Body.String()
+	for _, want := range []string{"Faces", "AIPORT_FACE_THRESH", "Save settings"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("loaded page missing %q", want)
+		}
+	}
+	if strings.Contains(body, "Loading settings") {
+		t.Error("loaded page still shows the waiting state")
+	}
+	count := 0
+	for _, c := range srv.cfg.Control.List(p.ID, 20) {
+		if c.Action == "settings.get" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("settings.get queued %d times, want once", count)
+	}
+}

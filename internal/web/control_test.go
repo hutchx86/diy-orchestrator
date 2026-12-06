@@ -785,3 +785,64 @@ func TestProjectPageUnknown(t *testing.T) {
 		t.Fatalf("status = %d, want 404", rr.Code)
 	}
 }
+
+func TestCommandLongPollDeliversQueuedCommand(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	key := controlKey(t, st, p.ID)
+	h := srv.Handler()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/commands?wait=2s", nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		done <- serve(h, req)
+	}()
+	time.Sleep(25 * time.Millisecond)
+	if _, err := srv.cfg.Control.Submit(p.ID, "diy-key", "host.reboot", nil, true, "test"); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	select {
+	case rr := <-done:
+		if rr.Code != http.StatusOK {
+			t.Fatalf("long poll status = %d body=%s", rr.Code, rr.Body.String())
+		}
+		var got struct {
+			Command struct {
+				Action string `json:"action"`
+			} `json:"command"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Command.Action != "host.reboot" {
+			t.Fatalf("command = %+v", got.Command)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("long poll did not return")
+	}
+}
+
+func TestCommandWaitTimesOut(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	key := controlKey(t, st, p.ID)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/commands?wait=20ms", nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusNoContent {
+		t.Fatalf("wait timeout status = %d", rr.Code)
+	}
+}
+
+func TestCommandWaitRejectsInvalidValue(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	key := controlKey(t, st, p.ID)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/commands?wait=soon", nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusBadRequest {
+		t.Fatalf("invalid wait status = %d", rr.Code)
+	}
+}

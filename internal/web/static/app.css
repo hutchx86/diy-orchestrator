@@ -527,3 +527,17 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
   .site-grid, .action-grid { grid-template-columns: 1fr; }
   .usage-grid, .site-stats { grid-template-columns: 1fr; }
 }
+
+.settings-meta { padding: 14px 16px; }
+.settings-meta .meta-row { margin-top: 0; }
+.settings-meta .actions { margin-top: 10px; }
+.settings-module .panel-head { margin-bottom: 2px; }
+.module-badges { display: flex; gap: 6px; margin-left: auto; }
+.module-desc { margin: 4px 0 10px; }
+.module-enable { max-width: 360px; margin: 6px 0 10px; }
+.settings-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; align-items: start; margin-top: 8px; }
+.settings-form-grid .field { margin-bottom: 12px; }
+.settings-advanced summary { cursor: pointer; color: var(--muted); font-size: 12px; margin: 8px 0; }
+.settings-savebar { position: sticky; bottom: 12px; z-index: 3; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; box-shadow: var(--shadow); margin: 8px 0 14px; }
+.settings-savebar .hint { margin-right: auto; }
+@media (max-width: 820px) { .settings-form-grid { grid-template-columns: 1fr; } }
