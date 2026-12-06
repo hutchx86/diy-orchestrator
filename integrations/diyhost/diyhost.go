@@ -80,5 +80,11 @@ func (Integration) Actions() []control.Action {
 			Interruptive: true,
 			Fields:       []control.Field{{Name: "project_id", Label: "Deployment ID", Type: "text", Required: true}},
 		},
+		{
+			Name:        "orchestrator.retry",
+			Group:       "Status",
+			Label:       "Retry now",
+			Description: "Queue a wake-up for the host agent's next control poll. It reports immediately after, instead of waiting out its backoff.",
+		},
 	}
 }

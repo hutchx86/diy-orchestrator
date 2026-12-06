@@ -226,6 +226,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /hosts/new", s.admin(s.csrfHTML(hosts(s.handleCreateHost))))
 	mux.Handle("GET /hosts/{id}", s.admin(hosts(s.handleHost)))
 	mux.Handle("POST /hosts/{id}/update", s.admin(s.csrfHTML(hosts(s.handleUpdateHost))))
+	mux.Handle("POST /hosts/{id}/retry", s.admin(s.csrfHTML(hosts(s.handleRetryHost))))
 	mux.Handle("GET /hosts/{id}/rename", s.admin(hosts(s.handleHostRenameForm)))
 	mux.Handle("POST /hosts/{id}/rename", s.admin(s.csrfHTML(hosts(s.handleRenameHost))))
 	mux.Handle("POST /hosts/{id}/delete", s.admin(s.csrfHTML(hosts(s.handleDeleteHost))))

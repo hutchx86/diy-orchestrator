@@ -28,6 +28,12 @@
               <button class="btn warn" type="submit">Update host agent</button>
             </form>
             {{end}}
+            {{if .CanRetry}}
+            <form class="inline" method="post" action="/hosts/{{.Host.ID}}/retry">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <button class="btn primary" type="submit">Retry now</button>
+            </form>
+            {{end}}
             <a class="btn ghost" href="/hosts" data-nav>Back to hosts</a>
           </div>
         </div>

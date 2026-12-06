@@ -473,6 +473,8 @@ func submitLabel(action string) string {
 		return "Pin certificate"
 	case "site.sync":
 		return "Sync now"
+	case "orchestrator.retry":
+		return "Retry now"
 	case "site.config":
 		return "Get config"
 	case "host.deploy":
@@ -493,6 +495,8 @@ func actionVerb(action string) string {
 		return "Delete"
 	case "site.sync":
 		return "Sync now"
+	case "orchestrator.retry":
+		return "Retry"
 	case "site.config":
 		return "View config"
 	case "routes.set_enabled":

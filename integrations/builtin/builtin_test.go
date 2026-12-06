@@ -94,3 +94,20 @@ func TestInstallScripts(t *testing.T) {
 		}
 	}
 }
+
+func TestRetryActionCatalog(t *testing.T) {
+	reg := MustNew()
+	for _, kind := range []string{"diy-port", "diy-sdwan", "diy-host"} {
+		action, ok := reg.FindAction(kind, "orchestrator.retry")
+		if !ok {
+			t.Errorf("%s has no orchestrator.retry action", kind)
+			continue
+		}
+		if action.Destructive || action.Interruptive {
+			t.Errorf("%s orchestrator.retry must not need confirmation", kind)
+		}
+	}
+	if _, ok := reg.FindAction("diy-key", "orchestrator.retry"); ok {
+		t.Error("diy-key must not gain the retry action")
+	}
+}

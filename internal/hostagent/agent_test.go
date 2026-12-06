@@ -963,3 +963,36 @@ func TestIntegrationBoundaryCodes(t *testing.T) {
 		t.Fatalf("Error() = %q", got)
 	}
 }
+
+func TestRetryCommandWakesTheReportLoop(t *testing.T) {
+	a := &Agent{retry: make(chan struct{}, 1)}
+	res := a.execute(context.Background(), command{Action: "orchestrator.retry"})
+	if res.Status != "succeeded" || res.Result["retry"] != true {
+		t.Fatalf("result = %+v", res)
+	}
+	select {
+	case <-a.retry:
+	default:
+		t.Fatal("the retry signal was not delivered")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if !a.waitOrWake(ctx, time.Minute) {
+			t.Error("waitOrWake returned false after a retry signal")
+		}
+	}()
+	// The execute above already consumed the buffered signal; send another.
+	select {
+	case a.retry <- struct{}{}:
+	default:
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("waitOrWake did not return after the retry signal")
+	}
+}

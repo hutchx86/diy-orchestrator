@@ -513,6 +513,8 @@ func DefaultGroupSummary(group string) string {
 		return "Create, restart, rename, destroy, list."
 	case "Host":
 		return "Update the agent, deploy and uninstall integrations."
+	case "Status":
+		return "Wake the agent and retry now."
 	}
 	return "Deployment actions."
 }

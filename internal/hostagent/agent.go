@@ -104,6 +104,8 @@ type Agent struct {
 	logger    *log.Logger
 	now       func() time.Time
 	outage    *outageTracker
+	// retry wakes the report loop from an orchestrator.retry command.
+	retry chan struct{}
 
 	done        map[string]commandResult
 	order       []string
@@ -223,6 +225,7 @@ func New(cfg Config) (*Agent, error) {
 		outage:       outage,
 		done:         make(map[string]commandResult),
 		history:      make(map[string]string),
+		retry:        make(chan struct{}, 1),
 	}
 	agent.loadCommandHistory()
 	return agent, nil
@@ -363,7 +366,7 @@ func (a *Agent) reportLoop(ctx context.Context) {
 			}
 			a.logf("report failed: %v; retrying in %s", err, delay)
 		}
-		if !sleep(ctx, delay) {
+		if !a.waitOrWake(ctx, delay) {
 			return
 		}
 	}
@@ -386,14 +389,35 @@ func (a *Agent) controlLoop(ctx context.Context) {
 			if retry := retryAfter(err); retry > 0 {
 				delay = retry
 			}
+			// The control poll is the only channel the orchestrator has to
+			// wake this agent, so it must never back off for long even when
+			// the integration is rejected.
 			if integrationCode(err) == "unknown_integration" {
-				delay = 30 * time.Minute
+				delay = 60 * time.Second
 			}
 			a.logf("control poll failed: %v; retrying in %s", err, delay)
 		}
-		if !sleep(ctx, delay) {
+		if !a.waitOrWake(ctx, delay) {
 			return
 		}
+	}
+}
+
+// waitOrWake sleeps for d, but returns early when a retry command signals the
+// agent to report immediately.
+func (a *Agent) waitOrWake(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-a.retry:
+		return true
+	case <-timer.C:
+		return true
 	}
 }
 
@@ -516,7 +540,7 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 		Metrics:      metrics,
 		States:       states,
 		Entities:     []info.Entity{},
-		Capabilities: []string{"host.update", "host.deploy", "host.undeploy"},
+		Capabilities: []string{"host.update", "host.deploy", "host.undeploy", "orchestrator.retry"},
 		Outage:       a.outage.pending(now),
 	}
 }
@@ -619,6 +643,12 @@ func (a *Agent) execute(ctx context.Context, cmd command) commandResult {
 		return a.deploy(ctx, cmd.Params)
 	case "host.undeploy":
 		return a.undeploy(ctx, cmd.Params)
+	case "orchestrator.retry":
+		select {
+		case a.retry <- struct{}{}:
+		default:
+		}
+		return commandResult{Status: "succeeded", Result: map[string]any{"retry": true}}
 	default:
 		return commandResult{
 			Status: "failed",

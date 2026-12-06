@@ -173,5 +173,11 @@ func (Integration) Actions() []control.Action {
 			Description: "Regenerate and apply the hub's own wg0 interface.",
 			Destructive: true,
 		},
+		{
+			Name:        "orchestrator.retry",
+			Group:       "Status",
+			Label:       "Retry now",
+			Description: "Queue a wake-up for the agent's next control poll. It reports immediately after, instead of waiting out its backoff.",
+		},
 	}
 }

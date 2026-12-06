@@ -49,6 +49,7 @@ type hostPage struct {
 	Commands    []commandView
 	Usage       []usageView
 	CanUpdate   bool
+	CanRetry    bool
 	CanDeploy   bool
 	CanUndeploy bool
 	Notice      string
@@ -216,6 +217,8 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		notice = "Deployment queued. The host agent will install it on its next poll."
 	case "host.undeploy":
 		notice = "Uninstall queued. The host agent will stop and remove the deployment on its next poll."
+	case "orchestrator.retry":
+		notice = "Retry queued. The host agent will report on its next poll instead of waiting out its backoff."
 	}
 	s.render(w, "host", hostPage{
 		baseData:    base,
@@ -224,6 +227,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		Commands:    s.commandViews(p.ID, 10),
 		Usage:       s.buildUsage(p),
 		CanUpdate:   hasCapability(p, "host.update"),
+		CanRetry:    hasCapability(p, "orchestrator.retry"),
 		CanDeploy:   hasCapability(p, "host.deploy"),
 		CanUndeploy: hasCapability(p, "host.undeploy"),
 		Notice:      notice,
@@ -247,6 +251,24 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg.Store.Audit("host_update_queued", map[string]any{"project_id": p.ID, "actor": requestActor(r)})
 	http.Redirect(w, r, "/hosts/"+p.ID+"?queued=host.update", http.StatusSeeOther)
+}
+
+func (s *Server) handleRetryHost(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok || !isHostProject(p) {
+		http.NotFound(w, r)
+		return
+	}
+	if !hasCapability(p, "orchestrator.retry") {
+		http.Error(w, "this host has not advertised orchestrator.retry", http.StatusConflict)
+		return
+	}
+	if _, err := s.cfg.Control.Submit(p.ID, "diy-host", "orchestrator.retry", nil, false, requestActor(r)); err != nil {
+		http.Error(w, controlFormError(err), http.StatusBadRequest)
+		return
+	}
+	s.cfg.Store.Audit("host_retry_queued", map[string]any{"project_id": p.ID, "actor": requestActor(r)})
+	http.Redirect(w, r, "/hosts/"+p.ID+"?queued=orchestrator.retry", http.StatusSeeOther)
 }
 
 func (s *Server) handleHostRenameForm(w http.ResponseWriter, r *http.Request) {
