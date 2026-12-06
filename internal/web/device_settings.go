@@ -419,11 +419,10 @@ func (s *Server) autoLoadDeviceSettings(r *http.Request, project store.ProjectVi
 	if snap != nil {
 		return
 	}
-	if newest := s.newestSettingsCommand(project.ID); newest != nil {
-		switch newest.Status {
-		case control.StatusPending, control.StatusDelivered, control.StatusFailed, control.StatusExpired:
-			return
-		}
+	// Any existing settings command is a reason not to queue another: it is
+	// pending, failed, or returned no snapshot. Reload is the explicit retry.
+	if s.newestSettingsCommand(project.ID) != nil {
+		return
 	}
 	kind := projectKind(project)
 	if kind == "" {
