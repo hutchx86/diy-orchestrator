@@ -312,6 +312,9 @@ func TestProjectMetaByKind(t *testing.T) {
 		if c.kind == "diy-sdwan" && strings.Contains(body, "Paired cameras") {
 			t.Error("diy-sdwan page shows a paired camera count")
 		}
+		if c.kind == "diy-port" && !strings.Contains(body, "no Protect API key is set") {
+			t.Error("diy-port page does not explain the missing Protect key")
+		}
 	}
 }
 
