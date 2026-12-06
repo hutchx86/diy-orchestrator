@@ -11,7 +11,6 @@
         <div class="kpi"><div class="k">Deployments</div><div class="v">{{.DevicesCount}}</div><div class="d">enrolled</div></div>
         <div class="kpi"><div class="k">Healthy</div><div class="v good">{{.HealthyCount}}</div><div class="d good">reporting normally</div></div>
         <div class="kpi"><div class="k">Degraded</div><div class="v warn">{{.DegradedCount}}</div><div class="d">stale, awaiting or error</div></div>
-        <div class="kpi"><div class="k">Disabled</div><div class="v warn">{{.DisabledCount}}</div><div class="d">integration not loaded</div></div>
         <div class="kpi"><div class="k">Open alerts</div><div class="v bad">{{.AlertCount}}</div><div class="d bad">stale, warn or error</div></div>
       </section>
 
@@ -24,12 +23,11 @@
       {{if .Devices}}
       <section class="grid">
         {{range .Devices}}
-        <article class="card{{if .Stale}} is-stale{{end}}{{if .Disabled}} is-disabled{{end}}">
+        <article class="card{{if .Stale}} is-stale{{end}}">
           <div class="card-top"><span class="kind {{.KindClass}}">{{.KindLabel}}</span><span class="pill {{.HealthClass}}">{{.HealthLabel}}</span></div>
           {{with .Outage}}<div class="relay-note" title="Last failed-report period: {{.Start}} to {{.End}}">relay outage {{.Duration}}{{if .Failures}} · {{.Failures}} failed{{end}}</div>{{end}}
           <h3>{{.Name}}</h3>
           <p class="addr" title="{{.Sub}}">{{.Sub}}</p>
-          {{if not .Disabled}}
           {{if .Metrics}}
           <div class="metrics">
             {{range .Metrics}}<div title="{{.Label}}"><span class="m-label">{{.Label}}</span><span class="m-val">{{.Value}}</span></div>{{end}}
@@ -45,13 +43,10 @@
           {{else}}
           <div class="spark-empty"></div>
           {{end}}
-          {{end}}
           <div class="card-foot">
             <span>{{.Footer}}</span>
-            {{if not .Disabled}}
             {{if .Error}}<span class="err" title="{{.Error}}">error</span>{{end}}
             <a href="/deployments/{{.ID}}" data-nav>Manage</a>
-            {{end}}
           </div>
         </article>
         {{end}}

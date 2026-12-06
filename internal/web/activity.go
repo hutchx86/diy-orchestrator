@@ -45,13 +45,28 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	projects := s.cfg.Store.Snapshot()
 	s.syncAlerts(projects)
 	names := make(map[string]string, len(projects))
+	hidden := make(map[string]bool)
 	for _, p := range projects {
+		if s.integrationDisabled(projectKind(p)) {
+			// Activity for a masked deployment would reveal it again.
+			hidden[p.ID] = true
+			continue
+		}
 		names[p.ID] = p.Name
 	}
 	items, err := readActivity(s.cfg.AuditPath, names, activityLimit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if len(hidden) > 0 {
+		visible := items[:0]
+		for _, a := range items {
+			if !hidden[a.ProjectID] {
+				visible = append(visible, a)
+			}
+		}
+		items = visible
 	}
 	counts := map[string]int{"all": len(items)}
 	for _, a := range items {

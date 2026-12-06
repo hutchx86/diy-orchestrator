@@ -37,23 +37,6 @@ func (s *Server) integrationTypes() []deploymentType {
 	return append(s.integrations.Types(), otherDeploymentType)
 }
 
-type deploymentDisabledData struct {
-	baseData
-	Project store.ProjectView
-	Kind    string
-}
-
-func (s *Server) renderDeploymentDisabled(w http.ResponseWriter, r *http.Request, project store.ProjectView, kind string) {
-	base := s.newBase(w, r, project.Name, "Integration disabled", "deployments")
-	base.BackURL = "/deployments"
-	base.DevicesCount = len(integrationProjects(s.cfg.Store.Snapshot()))
-	s.render(w, "deployment_disabled", deploymentDisabledData{
-		baseData: base,
-		Project:  project,
-		Kind:     kind,
-	})
-}
-
 // integrationDisabled reports whether a kind is registered but not loaded.
 // Unknown and empty kinds are not considered disabled.
 func (s *Server) integrationDisabled(kind string) bool {
@@ -62,6 +45,23 @@ func (s *Server) integrationDisabled(kind string) bool {
 
 func (s *Server) kindLoaded(kind string) bool {
 	return !s.integrationDisabled(kind)
+}
+
+// visibleDeploymentProjects drops host projects and deployments whose
+// integration is not loaded. The latter are not shown anywhere in the UI.
+func (s *Server) visibleDeploymentProjects(projects []store.ProjectView) []store.ProjectView {
+	out := make([]store.ProjectView, 0, len(projects))
+	for _, project := range projects {
+		if isHostProject(project) || s.integrationDisabled(projectKind(project)) {
+			continue
+		}
+		out = append(out, project)
+	}
+	return out
+}
+
+func (s *Server) visibleDeploymentCount() int {
+	return len(s.visibleDeploymentProjects(s.cfg.Store.Snapshot()))
 }
 
 type deploymentTypeView struct {
@@ -115,7 +115,7 @@ func (s *Server) handleDeploymentTypes(w http.ResponseWriter, r *http.Request) {
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, "New deployment", "Choose the diy-suite project to deploy", "deployments")
 	base.BackURL = "/deployments"
-	base.DevicesCount = len(integrationProjects(snapshot))
+	base.DevicesCount = s.visibleDeploymentCount()
 	base.AlertCount = alerts
 	s.render(w, "deployment_types", deploymentTypesData{baseData: base, Types: types})
 }
@@ -134,7 +134,7 @@ func (s *Server) handleDeploymentType(w http.ResponseWriter, r *http.Request) {
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, typ.Name, typ.Summary, "deployments")
 	base.BackURL = "/deployments/new"
-	base.DevicesCount = len(integrationProjects(snapshot))
+	base.DevicesCount = s.visibleDeploymentCount()
 	base.AlertCount = alerts
 	s.render(w, "deployment_type", deploymentTypePage{baseData: base, Type: typ})
 }
@@ -347,7 +347,7 @@ func (s *Server) renderDeploymentForm(w http.ResponseWriter, r *http.Request, da
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, title, subtitle, "deployments")
 	base.BackURL = "/setup/" + data.Type.Path
-	base.DevicesCount = len(integrationProjects(snapshot))
+	base.DevicesCount = s.visibleDeploymentCount()
 	base.AlertCount = alerts
 	data.baseData = base
 	s.render(w, "deployment_form", data)

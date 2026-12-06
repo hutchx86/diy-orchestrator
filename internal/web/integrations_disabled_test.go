@@ -2,7 +2,9 @@ package web
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,9 +41,11 @@ func TestUIRespondsWithIntegrationsDisabled(t *testing.T) {
 			t.Fatalf("disable %s: %v", kind, err)
 		}
 	}
+	auditPath := filepath.Join(t.TempDir(), "audit.json")
 	srv, err := New(Config{
 		Store:            st,
 		Alerts:           alerts,
+		AuditPath:        auditPath,
 		DevNoAuth:        true,
 		Integrations:     reg,
 		StaleAfter:       time.Minute,
@@ -75,31 +79,59 @@ func TestUIRespondsWithIntegrationsDisabled(t *testing.T) {
 			t.Fatalf("create %s: %v", kind, err)
 		}
 		projects[kind] = project
-		rec := get(t, srv, "/deployments/"+project.ID)
-		if rec.Code != http.StatusOK {
-			t.Errorf("GET /deployments/%s for %s = %d", project.ID, kind, rec.Code)
-		}
-		body := rec.Body.String()
-		if !strings.Contains(body, "integration is disabled") {
-			t.Errorf("%s deployment page did not show the disabled notice", kind)
-		}
-		if strings.Contains(body, "AI workload") || strings.Contains(body, "No control actions") {
-			t.Errorf("%s deployment page rendered integration content:\n%s", kind, body)
+		if rec := get(t, srv, "/deployments/"+project.ID); rec.Code != http.StatusNotFound {
+			t.Errorf("GET /deployments/%s for %s = %d, want 404", project.ID, kind, rec.Code)
 		}
 	}
 
+	enabled, _, err := st.CreateProject("enabled-switch", "diy-switch", 0)
+	if err != nil {
+		t.Fatalf("create enabled project: %v", err)
+	}
+	ts := time.Unix(0, 0).UTC().Format(time.RFC3339Nano)
+	hidden := projects["diy-port"]
+	audit := fmt.Sprintf(
+		"{\"ts\":%q,\"event\":\"project_created\",\"project_id\":%q,\"name\":%q,\"kind\":\"diy-port\"}\n"+
+			"{\"ts\":%q,\"event\":\"project_created\",\"project_id\":%q,\"name\":%q,\"kind\":\"diy-switch\"}\n",
+		ts, hidden.ID, hidden.Name, ts, enabled.ID, enabled.Name,
+	)
+	if err := os.WriteFile(auditPath, []byte(audit), 0o600); err != nil {
+		t.Fatalf("write audit: %v", err)
+	}
+
 	list := get(t, srv, "/deployments").Body.String()
+	fleet := get(t, srv, "/").Body.String()
 	for _, kind := range disabled {
 		project := projects[kind]
-		if !strings.Contains(list, project.Name) {
-			t.Errorf("disabled deployment %s is missing from the list", project.Name)
+		for page, body := range map[string]string{"deployments": list, "fleet": fleet} {
+			if strings.Contains(body, project.Name) {
+				t.Errorf("disabled deployment %s appears on the %s page", project.Name, page)
+			}
+			if strings.Contains(body, project.ID) {
+				t.Errorf("disabled deployment id %s appears on the %s page", project.ID, page)
+			}
 		}
-		if !strings.Contains(list, "Enable the "+kind+" integration") {
-			t.Errorf("disabled deployment %s has no enable hint", project.Name)
+	}
+	for page, body := range map[string]string{"deployments": list, "fleet": fleet} {
+		if strings.Contains(body, "integration disabled") || strings.Contains(body, "Integration disabled") {
+			t.Errorf("the %s page still mentions a disabled integration", page)
 		}
-		if strings.Contains(list, `href="/deployments/`+project.ID+`"`) {
-			t.Errorf("disabled deployment %s is still a link", project.Name)
+	}
+
+	fleetJSON := get(t, srv, "/api/v1/fleet").Body.String()
+	for _, kind := range disabled {
+		project := projects[kind]
+		if strings.Contains(fleetJSON, project.Name) || strings.Contains(fleetJSON, project.ID) {
+			t.Errorf("fleet JSON still contains disabled deployment %s", project.Name)
 		}
+	}
+
+	activity := get(t, srv, "/activity").Body.String()
+	if strings.Contains(activity, hidden.Name) || strings.Contains(activity, hidden.ID) {
+		t.Error("activity page still shows the disabled deployment")
+	}
+	if !strings.Contains(activity, enabled.Name) {
+		t.Error("activity page lost the enabled deployment")
 	}
 
 	catalog := get(t, srv, "/deployments/new").Body.String()
@@ -171,7 +203,7 @@ func TestNavigationFollowsIntegrationContributions(t *testing.T) {
 	}
 }
 
-func TestFleetMarksDisabledIntegrations(t *testing.T) {
+func TestFleetHidesDisabledIntegrations(t *testing.T) {
 	now := time.Now().UTC()
 	st, err := store.Open(t.TempDir(), bytes.Repeat([]byte{9}, 32), store.Options{
 		KeyTTL:         24 * time.Hour,
@@ -216,33 +248,23 @@ func TestFleetMarksDisabledIntegrations(t *testing.T) {
 	if healthy+degraded != 1 {
 		t.Fatalf("healthy+degraded = %d, want only the enabled deployment", healthy+degraded)
 	}
-	for _, device := range devices {
-		if device.ID != port.ID {
-			continue
-		}
-		if !device.Disabled || len(device.Metrics) != 0 || device.SparkLine != "" || device.HealthLabel != "Integration disabled" {
-			t.Fatalf("disabled fleet device = %+v", device)
-		}
+	if len(devices) != 1 || devices[0].ID != key.ID {
+		t.Fatalf("fleet devices = %+v, want only %s", devices, key.ID)
 	}
 
 	body := get(t, srv, "/").Body.String()
-	for _, want := range []string{
-		"Integration disabled",
-		"Enable the diy-port integration",
-		"Enable the diy-sdwan integration",
-		`<div class="v warn">2</div>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("fleet page is missing %q", want)
+	for _, hidden := range []string{port.Name, hub.Name, port.ID, hub.ID, "Integration disabled", "PortOnlyMetric", "98765"} {
+		if strings.Contains(body, hidden) {
+			t.Errorf("fleet page still shows %q", hidden)
 		}
 	}
-	if strings.Contains(body, "PortOnlyMetric") || strings.Contains(body, "98765") {
-		t.Error("disabled fleet card rendered report metrics")
-	}
-	if strings.Contains(body, `href="/deployments/`+port.ID+`"`) || strings.Contains(body, `href="/deployments/`+hub.ID+`"`) {
-		t.Error("disabled fleet card is still a link")
+	if strings.Contains(body, `<div class="k">Disabled</div>`) {
+		t.Error("fleet page still has the Disabled KPI")
 	}
 	if !strings.Contains(body, `href="/deployments/`+key.ID+`"`) {
 		t.Error("enabled fleet card lost its link")
+	}
+	if rec := get(t, srv, "/deployments/"+port.ID); rec.Code != http.StatusNotFound {
+		t.Errorf("GET disabled deployment = %d, want 404", rec.Code)
 	}
 }

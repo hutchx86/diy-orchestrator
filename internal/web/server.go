@@ -364,7 +364,8 @@ func (s *Server) trustedProxy(ip net.IP) bool {
 }
 
 // requireLoadedDeployment keeps a deployment page closed while its integration
-// is disabled. It shows a warning page for GETs and refuses mutations.
+// is disabled. The deployment is masked: the UI answers 404 as if it did not
+// exist. The admin API keeps the project reachable for cleanup.
 func (s *Server) requireLoadedDeployment(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		project, ok := s.cfg.Store.Get(r.PathValue("id"))
@@ -377,11 +378,9 @@ func (s *Server) requireLoadedDeployment(next http.HandlerFunc) http.Handler {
 			next(w, r)
 			return
 		}
-		if r.Method != http.MethodGet {
-			http.Error(w, "the integration for this deployment is disabled", http.StatusConflict)
-			return
-		}
-		s.renderDeploymentDisabled(w, r, project, kind)
+		// A disabled integration is masked at the UI boundary: the deployment
+		// does not exist as far as the web console is concerned.
+		http.NotFound(w, r)
 	})
 }
 

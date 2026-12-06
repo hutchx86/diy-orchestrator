@@ -387,7 +387,7 @@ func (s *Server) actionPageData(w http.ResponseWriter, r *http.Request, project 
 	if av.SiteID != "" {
 		base.BackURL = "/deployments/" + project.ID + "/sites/" + av.SiteID
 	}
-	base.DevicesCount = len(snapshot)
+	base.DevicesCount = s.visibleDeploymentCount()
 	base.AlertCount = alerts
 	return actionPage{
 		baseData: base,
@@ -541,7 +541,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Deployment control", project.Name, "deployments")
 	base.BackURL = "/deployments"
-	base.DevicesCount = len(snapshot)
+	base.DevicesCount = s.visibleDeploymentCount()
 	base.AlertCount = alerts
 
 	kind := projectKind(project)

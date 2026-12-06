@@ -16,7 +16,6 @@ type fleetData struct {
 	baseData
 	HealthyCount  int
 	DegradedCount int
-	DisabledCount int
 	Devices       []deviceView
 }
 
@@ -40,7 +39,6 @@ type deviceView struct {
 	GapLabel    string
 	Outage      *outageView
 	Stale       bool
-	Disabled    bool
 	Error       string
 	LastReport  string
 	Alert       bool
@@ -114,26 +112,12 @@ func (s *Server) buildDevices(projects []store.ProjectView) ([]deviceView, int, 
 	if s.cfg.Alerts != nil {
 		s.syncAlerts(projects)
 	}
+	// Deployments of unloaded integrations are invisible in the console.
+	projects = s.loadedProjects(projects)
 	devices := make([]deviceView, 0, len(projects))
 	healthy, degraded, alerts := 0, 0, 0
 	for _, p := range projects {
 		if isHostProject(p) {
-			continue
-		}
-		kind := projectKind(p)
-		if s.integrationDisabled(kind) {
-			devices = append(devices, deviceView{
-				ID:          p.ID,
-				Name:        p.Name,
-				Kind:        kind,
-				KindClass:   s.integrations.Class(kind),
-				KindLabel:   kind,
-				Health:      "disabled",
-				HealthClass: "warn",
-				HealthLabel: "Integration disabled",
-				Disabled:    true,
-				Footer:      "Enable the " + kind + " integration to view this deployment.",
-			})
 			continue
 		}
 		v := s.deviceView(p, now)
@@ -255,7 +239,6 @@ type deploymentRow struct {
 	Kind       string
 	LastReport string
 	Stale      bool
-	Disabled   bool
 	Keys       []keyRow
 }
 
@@ -288,9 +271,10 @@ type createdData struct {
 }
 
 func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, projects []store.ProjectView, errMsg string) deploymentsData {
+	projects = s.visibleDeploymentProjects(projects)
 	base := s.newBase(w, r, "Deployments", fmt.Sprintf("%d enrolled", len(projects)), "deployments")
 	base.BackURL = "/"
-	base.DevicesCount = len(projects)
+	base.DevicesCount = s.visibleDeploymentCount()
 	rows := make([]deploymentRow, 0, len(projects))
 	now := s.now()
 	window := s.cfg.Store.KeyRenewWindow()
@@ -299,7 +283,6 @@ func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, project
 		if p.Kind == "" && p.Report != nil {
 			row.Kind = p.Report.Kind
 		}
-		row.Disabled = s.integrationDisabled(row.Kind)
 		if p.LastReportAt != nil {
 			age := now.Sub(*p.LastReportAt)
 			if age < 0 {

@@ -200,7 +200,6 @@ main { min-width: 0; overflow: auto; }
 }
 .card:hover { border-color: var(--dim); box-shadow: var(--shadow); }
 .card.is-stale { border-style: dashed; }
-.card.is-disabled { border-style: dashed; background: var(--panel-2); }
 
 .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .kind { font-size: 10.5px; font-weight: 700; letter-spacing: .02em; padding: 3px 8px; border-radius: 6px; }

@@ -182,14 +182,14 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	for _, p := range projects {
 		count := 0
 		for _, other := range snapshot {
-			if other.HostID == p.ID {
+			if other.HostID == p.ID && !s.integrationDisabled(projectKind(other)) {
 				count++
 			}
 		}
 		hosts = append(hosts, hostViewFor(p, now, count))
 	}
 	base := s.newBase(w, r, "Hosts", "Machines running the diy host agent.", "hosts")
-	base.DevicesCount = len(integrationProjects(snapshot))
+	base.DevicesCount = s.visibleDeploymentCount()
 	s.render(w, "hosts", hostsData{baseData: base, Hosts: hosts})
 }
 
@@ -202,13 +202,13 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	snapshot := s.cfg.Store.Snapshot()
 	deployments := make([]store.ProjectView, 0)
 	for _, p := range snapshot {
-		if p.HostID == r.PathValue("id") {
+		if p.HostID == r.PathValue("id") && !s.integrationDisabled(projectKind(p)) {
 			deployments = append(deployments, p)
 		}
 	}
 	base := s.newBase(w, r, "Host", p.Name, "hosts")
 	base.BackURL = "/hosts"
-	base.DevicesCount = len(integrationProjects(snapshot))
+	base.DevicesCount = s.visibleDeploymentCount()
 	notice := ""
 	switch r.URL.Query().Get("queued") {
 	case "host.update":
@@ -660,10 +660,9 @@ func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectV
 }
 
 func (s *Server) renderHostDeployPage(w http.ResponseWriter, r *http.Request, p store.ProjectView, data hostDeployData) {
-	snapshot := s.cfg.Store.Snapshot()
 	base := s.newBase(w, r, "Add deployment", "Install an integration on "+p.Name, "hosts")
 	base.BackURL = "/hosts/" + p.ID
-	base.DevicesCount = len(integrationProjects(snapshot))
+	base.DevicesCount = s.visibleDeploymentCount()
 	data.baseData = base
 	s.render(w, "host_deploy", data)
 }

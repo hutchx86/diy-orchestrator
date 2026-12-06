@@ -120,7 +120,7 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Site control", project.Name, "deployments")
 	base.BackURL = "/deployments/" + project.ID
-	base.DevicesCount = len(snapshot)
+	base.DevicesCount = s.visibleDeploymentCount()
 	base.AlertCount = alerts
 
 	commands := make([]commandView, 0)

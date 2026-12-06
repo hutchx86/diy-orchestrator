@@ -13,22 +13,15 @@ import (
 )
 
 func (s *Server) handleFleet(w http.ResponseWriter, r *http.Request) {
-	projects := integrationProjects(s.cfg.Store.Snapshot())
+	projects := s.visibleDeploymentProjects(s.cfg.Store.Snapshot())
 	devices, healthy, degraded, alerts := s.buildDevices(projects)
-	disabled := 0
-	for _, device := range devices {
-		if device.Disabled {
-			disabled++
-		}
-	}
 	base := s.newBase(w, r, "Fleet overview", fmt.Sprintf("%d deployments enrolled", len(projects)), "fleet")
-	base.DevicesCount = len(projects)
+	base.DevicesCount = s.visibleDeploymentCount()
 	base.AlertCount = alerts
 	s.render(w, "fleet", fleetData{
 		baseData:      base,
 		HealthyCount:  healthy,
 		DegradedCount: degraded,
-		DisabledCount: disabled,
 		Devices:       devices,
 	})
 }
@@ -145,7 +138,7 @@ func (s *Server) handleResultPage(w http.ResponseWriter, r *http.Request) {
 	_, _, _, alerts := s.buildDevices(projects)
 	base := s.newBase(w, r, item.Action, item.ProjectName, "deployments")
 	base.BackURL = "/deployments"
-	base.DevicesCount = len(projects)
+	base.DevicesCount = s.visibleDeploymentCount()
 	base.AlertCount = alerts
 	s.render(w, "result_reveal", resultRevealData{
 		baseData:    base,
@@ -188,7 +181,7 @@ func (s *Server) handleCreated(w http.ResponseWriter, r *http.Request) {
 	_, _, _, alerts := s.buildDevices(projects)
 	base := s.newBase(w, r, item.Action, item.ProjectName, "deployments")
 	base.BackURL = "/deployments"
-	base.DevicesCount = len(projects)
+	base.DevicesCount = s.visibleDeploymentCount()
 	base.AlertCount = alerts
 	tokenExpires := ""
 	if !item.TokenExpires.IsZero() {

@@ -39,17 +39,8 @@
             <tbody>
             {{range .Deployments}}
               <tr>
-                {{if .Disabled}}
-                <td>
-                  <div class="nm"><span class="pill warn">integration disabled</span> {{.Name}}</div>
-                  <div class="sub">ID: {{.ID}}</div>
-                  <div class="hint">Enable the {{.Kind}} integration to view this deployment.</div>
-                </td>
-                <td><span class="hint">-</span></td>
-                {{else}}
                 <td><div class="nm"><a href="/deployments/{{.ID}}" data-nav>{{.Name}}</a></div><div class="sub">ID: {{.ID}}</div></td>
                 <td>{{if .Stale}}<span class="status bad">{{.LastReport}}</span>{{else}}<span class="status ok">{{.LastReport}}</span>{{end}}</td>
-                {{end}}
               </tr>
             {{end}}
             </tbody>

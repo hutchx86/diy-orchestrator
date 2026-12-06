@@ -151,6 +151,10 @@ func (s *Server) refreshProtectAsync(project store.ProjectView, settings store.P
 // restart does not blank the names shown by the daemons.
 func (s *Server) warmProtect() {
 	for _, project := range s.cfg.Store.Snapshot() {
+		// A masked deployment must not be contacted either.
+		if s.integrationDisabled(projectKind(project)) {
+			continue
+		}
 		settings, ok, err := s.cfg.Store.Protect(project.ID)
 		if err != nil || !ok {
 			continue

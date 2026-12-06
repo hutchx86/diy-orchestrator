@@ -120,7 +120,7 @@ func (s *Server) handleFleetJSON(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"schema":       "diy.orchestrator.fleet/v1",
 		"generated_at": s.now().UTC(),
-		"projects":     s.cfg.Store.Snapshot(),
+		"projects":     s.visibleDeploymentProjects(s.cfg.Store.Snapshot()),
 	})
 }
 
