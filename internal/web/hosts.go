@@ -83,6 +83,13 @@ type hostDeployData struct {
 
 func isHostProject(p store.ProjectView) bool { return p.Kind == "diy-host" }
 
+// hostManagerEnabled reports whether the optional host-management capability
+// is loaded. Integrations never depend on it to function; host-based install
+// and assignment UI only exist while it is enabled.
+func (s *Server) hostManagerEnabled() bool {
+	return s.integrations != nil && s.integrations.Enabled("diy-host")
+}
+
 func integrationProjects(projects []store.ProjectView) []store.ProjectView {
 	out := make([]store.ProjectView, 0, len(projects))
 	for _, p := range projects {

@@ -82,16 +82,17 @@ type deploymentTypePage struct {
 
 type deploymentFormData struct {
 	baseData
-	Type     deploymentType
-	Mode     string
-	Error    string
-	Hosts    []hostOption
-	HostID   string
-	Name     string
-	Console  string
-	Instance string
-	Parent   string
-	Accel    string
+	Type        deploymentType
+	Mode        string
+	Error       string
+	HostManager bool
+	Hosts       []hostOption
+	HostID      string
+	Name        string
+	Console     string
+	Instance    string
+	Parent      string
+	Accel       string
 }
 
 type hostOption struct {
@@ -180,6 +181,13 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 	if kind == "" {
 		kind = strings.TrimSpace(r.PostFormValue("kind"))
 	}
+	if hostID != "" && !s.hostManagerEnabled() {
+		s.renderDeploymentForm(w, r, deploymentFormData{
+			Type: typ, Mode: mode, Error: "The host manager is disabled. Enable it in Settings, or leave Host blank.",
+			HostID: hostID, Name: r.PostFormValue("name"), Instance: "main", Accel: "auto",
+		})
+		return
+	}
 	project, reportKey, err := s.cfg.Store.CreateProject(r.PostFormValue("name"), kind, 0)
 	if err != nil {
 		s.renderDeploymentForm(w, r, deploymentFormData{
@@ -241,6 +249,11 @@ func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request, typ d
 	data := deploymentFormData{
 		Type: typ, Mode: "quick", HostID: hostID, Name: strings.TrimSpace(r.PostFormValue("name")),
 		Console: console, Instance: instance, Parent: parent, Accel: accel,
+	}
+	if hostID != "" && !s.hostManagerEnabled() {
+		data.Error = "The host manager is disabled. Enable it in Settings, or leave Host blank to get an install command."
+		s.renderDeploymentForm(w, r, data)
+		return
 	}
 	install, ok := s.integrations.Install(typ.Kind)
 	if !ok {
@@ -343,7 +356,10 @@ func (s *Server) renderDeploymentForm(w http.ResponseWriter, r *http.Request, da
 		subtitle = "Enroll a daemon that is already running"
 	}
 	snapshot := s.cfg.Store.Snapshot()
-	data.Hosts = hostOptions(snapshot)
+	data.HostManager = s.hostManagerEnabled()
+	if data.HostManager {
+		data.Hosts = hostOptions(snapshot)
+	}
 	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, title, subtitle, "deployments")
 	base.BackURL = "/setup/" + data.Type.Path

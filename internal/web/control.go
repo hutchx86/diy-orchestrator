@@ -315,6 +315,10 @@ func (s *Server) handleAssignDeploymentHost(w http.ResponseWriter, r *http.Reque
 		http.NotFound(w, r)
 		return
 	}
+	if !s.hostManagerEnabled() {
+		http.NotFound(w, r)
+		return
+	}
 	if project.HostInstall != nil {
 		http.Error(w, "uninstall the host deployment before reassigning it", http.StatusConflict)
 		return
@@ -545,11 +549,16 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	base.AlertCount = alerts
 
 	kind := projectKind(project)
-	hostName := ""
-	if project.HostID != "" {
-		if host, ok := s.cfg.Store.Get(project.HostID); ok && isHostProject(host) {
-			hostName = host.Name
+	hostID, hostName := "", ""
+	var hosts []hostOption
+	if s.hostManagerEnabled() {
+		hostID = project.HostID
+		if project.HostID != "" {
+			if host, ok := s.cfg.Store.Get(project.HostID); ok && isHostProject(host) {
+				hostName = host.Name
+			}
 		}
+		hosts = hostOptions(snapshot)
 	}
 	siteProvider, siteFirst := s.integrations.Sites(kind)
 	sites := []integrations.Site(nil)
@@ -638,9 +647,9 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		Project:          project,
 		Kind:             kind,
 		KindClass:        s.integrations.Class(kind),
-		HostID:           project.HostID,
+		HostID:           hostID,
 		HostName:         hostName,
-		Hosts:            hostOptions(snapshot),
+		Hosts:            hosts,
 		CanReassign:      project.HostInstall == nil,
 		Endpoint:         s.reportEndpoint(r),
 		LastReport:       last,

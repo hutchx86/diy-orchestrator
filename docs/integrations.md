@@ -144,6 +144,25 @@ A manifest can render tables from reported entities without a template:
 Column sources are `id`, `name`, `health`, `state:<key>` and `metric:<key>`.
 Metrics use the same unit formatting as the core pages.
 
+## Integration-to-integration dependencies
+
+Two relationships are possible, and they should not be conflated:
+
+- **Load prerequisite (hard).** The integration cannot work without another
+  kind. That belongs in metadata and gates enabling, like the manifest
+  dependency checks below.
+- **Capability (optional).** Another kind makes a feature richer but is not
+  needed for the integration's own report and control protocol.
+
+`diy-host` is a capability, not a prerequisite. diy-port, diy-key and the rest
+install and run without it. While `diy-host` is disabled, the deployment forms
+hide the Host selector (quick, manual and import), deployment pages hide host
+links and assignment, and a posted `host_id` is rejected. Quick install stays
+available as a standalone command for another machine. Enabling `diy-host` in
+Settings restores the host UI immediately; disabling it removes the UI and
+answers host assignment with 404. The check is `Registry.Enabled("diy-host")`,
+so a registry without the host module behaves the same way.
+
 ## Settings and rescan
 
 Settings has an Integrations panel. Enabling or disabling a kind there takes

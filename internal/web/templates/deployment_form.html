@@ -38,6 +38,9 @@
           {{end}}
 
           {{if eq .Mode "quick"}}
+          {{if not .Hosts}}
+          <p class="hint">{{if .HostManager}}No hosts are registered. Add one under Hosts to install automatically, or use the generated command on another machine.{{else}}The host manager is disabled, so this deployment cannot be installed through a host. The generated command works on any machine.{{end}}</p>
+          {{end}}
           <div class="field">
             <label for="console">Protect console</label>
             <input id="console" name="console" required maxlength="253" value="{{.Console}}" placeholder="192.0.2.1" autocomplete="off">
