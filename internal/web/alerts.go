@@ -40,11 +40,14 @@ type alertsData struct {
 	ResolvedCount  int
 }
 
-func (s *Server) syncAlerts(projects []store.ProjectView) {
+// syncAlerts always evaluates the whole store. The page may pass a filtered
+// project list, but resolving only that subset would hide alerts for projects
+// the viewer cannot see from the administrators.
+func (s *Server) syncAlerts(_ []store.ProjectView) {
 	if s.cfg.Alerts == nil {
 		return
 	}
-	if err := s.cfg.Alerts.Sync(buildAlerts(s.loadedProjects(projects), s.now(), s.cfg.StaleAfter)); err != nil {
+	if err := s.cfg.Alerts.Sync(buildAlerts(s.loadedProjects(s.cfg.Store.Snapshot()), s.now(), s.cfg.StaleAfter)); err != nil {
 		log.Printf("web: sync alerts: %v", err)
 	}
 }
