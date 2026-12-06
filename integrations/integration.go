@@ -143,6 +143,7 @@ type Registry struct {
 	byKind  map[string]Integration
 	byPath  map[string]Integration
 	enabled map[string]bool
+	blocked map[string]string
 }
 
 // New validates the integration set. A bad catalog is a startup error, not a
@@ -152,43 +153,57 @@ func New(items ...Integration) (*Registry, error) {
 		byKind:  make(map[string]Integration, len(items)),
 		byPath:  make(map[string]Integration, len(items)),
 		enabled: make(map[string]bool, len(items)),
+		blocked: make(map[string]string, len(items)),
 	}
 	installers := make(map[string]string)
 	for _, item := range items {
+		if err := validateIntegration(item, r.byKind, r.byPath, installers); err != nil {
+			return nil, err
+		}
 		meta := item.Metadata()
-		if meta.Kind == "" || meta.Path == "" || meta.Name == "" {
-			return nil, fmt.Errorf("integration %q has incomplete metadata", meta.Kind)
-		}
-		if meta.Class == "" {
-			return nil, fmt.Errorf("integration %q has no kind class", meta.Kind)
-		}
-		if _, ok := r.byKind[meta.Kind]; ok {
-			return nil, fmt.Errorf("integration %q is registered twice", meta.Kind)
-		}
-		if _, ok := r.byPath[meta.Path]; ok {
-			return nil, fmt.Errorf("integration path %q is registered twice", meta.Path)
-		}
-		install := item.Install()
-		if install.ScriptName != "" {
-			if len(install.Script) == 0 {
-				return nil, fmt.Errorf("integration %q has an empty installer", meta.Kind)
-			}
-			if owner, ok := installers[install.ScriptName]; ok {
-				return nil, fmt.Errorf("installer %q is used by both %s and %s", install.ScriptName, owner, meta.Kind)
-			}
-			installers[install.ScriptName] = meta.Kind
-		}
-		if install.Host.Installer != "" {
-			if owner, ok := installers[install.Host.Installer]; ok {
-				return nil, fmt.Errorf("host installer %q is used by both %s and %s", install.Host.Installer, owner, meta.Kind)
-			}
-			installers[install.Host.Installer] = meta.Kind
-		}
 		r.items = append(r.items, item)
 		r.byKind[meta.Kind] = item
 		r.byPath[meta.Path] = item
 		r.enabled[meta.Kind] = true
 	}
+	r.sortLocked()
+	return r, nil
+}
+
+func validateIntegration(item Integration, byKind, byPath map[string]Integration, installers map[string]string) error {
+	meta := item.Metadata()
+	if meta.Kind == "" || meta.Path == "" || meta.Name == "" {
+		return fmt.Errorf("integration %q has incomplete metadata", meta.Kind)
+	}
+	if meta.Class == "" {
+		return fmt.Errorf("integration %q has no kind class", meta.Kind)
+	}
+	if _, ok := byKind[meta.Kind]; ok {
+		return fmt.Errorf("integration %q is registered twice", meta.Kind)
+	}
+	if _, ok := byPath[meta.Path]; ok {
+		return fmt.Errorf("integration path %q is registered twice", meta.Path)
+	}
+	install := item.Install()
+	if install.ScriptName != "" {
+		if len(install.Script) == 0 {
+			return fmt.Errorf("integration %q has an empty installer", meta.Kind)
+		}
+		if owner, ok := installers[install.ScriptName]; ok {
+			return fmt.Errorf("installer %q is used by both %s and %s", install.ScriptName, owner, meta.Kind)
+		}
+		installers[install.ScriptName] = meta.Kind
+	}
+	if install.Host.Installer != "" {
+		if owner, ok := installers[install.Host.Installer]; ok {
+			return fmt.Errorf("host installer %q is used by both %s and %s", install.Host.Installer, owner, meta.Kind)
+		}
+		installers[install.Host.Installer] = meta.Kind
+	}
+	return nil
+}
+
+func (r *Registry) sortLocked() {
 	sort.SliceStable(r.items, func(i, j int) bool {
 		a, b := r.items[i].Metadata(), r.items[j].Metadata()
 		if a.Order != b.Order {
@@ -196,18 +211,148 @@ func New(items ...Integration) (*Registry, error) {
 		}
 		return a.Kind < b.Kind
 	})
-	return r, nil
+}
+
+// Add registers integrations discovered after startup. Existing kinds are
+// skipped so a rescan is idempotent. New kinds start enabled; the caller can
+// disable or block them before they are shown. Validation is atomic: a bad
+// item leaves the registry unchanged.
+func (r *Registry) Add(items ...Integration) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	byKind := make(map[string]Integration, len(r.byKind)+len(items))
+	for kind, item := range r.byKind {
+		byKind[kind] = item
+	}
+	byPath := make(map[string]Integration, len(r.byPath)+len(items))
+	for path, item := range r.byPath {
+		byPath[path] = item
+	}
+	installers := make(map[string]string)
+	for _, item := range r.items {
+		install := item.Install()
+		if install.ScriptName != "" {
+			installers[install.ScriptName] = item.Metadata().Kind
+		}
+		if install.Host.Installer != "" {
+			installers[install.Host.Installer] = item.Metadata().Kind
+		}
+	}
+
+	staged := make([]Integration, 0, len(items))
+	for _, item := range items {
+		meta := item.Metadata()
+		if _, exists := byKind[meta.Kind]; exists {
+			continue
+		}
+		if err := validateIntegration(item, byKind, byPath, installers); err != nil {
+			return nil, err
+		}
+		byKind[meta.Kind] = item
+		byPath[meta.Path] = item
+		staged = append(staged, item)
+	}
+
+	added := make([]string, 0, len(staged))
+	for _, item := range staged {
+		meta := item.Metadata()
+		r.items = append(r.items, item)
+		r.byKind[meta.Kind] = item
+		r.byPath[meta.Path] = item
+		r.enabled[meta.Kind] = true
+		added = append(added, meta.Kind)
+	}
+	r.sortLocked()
+	return added, nil
 }
 
 // SetEnabled hides or restores an integration without rebuilding the registry.
+// A blocked integration cannot be enabled until the process restarts.
 func (r *Registry) SetEnabled(kind string, enabled bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.byKind[kind]; !ok {
 		return fmt.Errorf("unknown integration %q", kind)
 	}
+	if enabled {
+		if reason := r.blocked[kind]; reason != "" {
+			return fmt.Errorf("integration %q cannot be enabled: %s", kind, reason)
+		}
+	}
 	r.enabled[kind] = enabled
 	return nil
+}
+
+// SetBlocked marks a registered integration as unloadable until the process
+// restarts. The reason is shown on Settings and is reused by SetEnabled.
+func (r *Registry) SetBlocked(kind, reason string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.byKind[kind]; !ok {
+		return fmt.Errorf("unknown integration %q", kind)
+	}
+	if strings.TrimSpace(reason) == "" {
+		delete(r.blocked, kind)
+		return nil
+	}
+	r.blocked[kind] = reason
+	return nil
+}
+
+// Blocked returns the restart reason for a kind, or an empty string.
+func (r *Registry) Blocked(kind string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.blocked[kind]
+}
+
+// Integration returns a registered integration regardless of enabled state.
+func (r *Registry) Integration(kind string) (Integration, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	item, ok := r.byKind[kind]
+	return item, ok
+}
+
+// IntegrationStatus is one Settings row.
+type IntegrationStatus struct {
+	Metadata Metadata
+	Enabled  bool
+	Blocked  string
+}
+
+// Status returns every registered integration in display order.
+func (r *Registry) Status() []IntegrationStatus {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]IntegrationStatus, 0, len(r.items))
+	for _, item := range r.items {
+		meta := item.Metadata()
+		out = append(out, IntegrationStatus{
+			Metadata: meta,
+			Enabled:  r.enabled[meta.Kind],
+			Blocked:  r.blocked[meta.Kind],
+		})
+	}
+	return out
+}
+
+// DisabledKinds returns the explicitly disabled kinds, for persistence.
+func (r *Registry) DisabledKinds() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]string, 0)
+	for _, item := range r.items {
+		kind := item.Metadata().Kind
+		// A blocked integration is off because the process cannot load it yet,
+		// not because the operator chose that. Do not persist it as a choice.
+		if !r.enabled[kind] && r.blocked[kind] == "" {
+			out = append(out, kind)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Enabled reports whether a kind is currently visible.

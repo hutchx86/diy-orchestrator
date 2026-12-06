@@ -1,30 +1,196 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 
+	"github.com/hutchx86/diy-orchestrator/integrations"
+	"github.com/hutchx86/diy-orchestrator/integrations/spec"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
+	"github.com/hutchx86/diy-orchestrator/internal/buildinfo"
+	"github.com/hutchx86/diy-orchestrator/internal/integrationprefs"
 )
 
 type settingsData struct {
 	baseData
-	Auth   authn.Status
-	Notice string
-	Error  string
+	Auth           authn.Status
+	Notice         string
+	Error          string
+	Version        string
+	IntegrationDir string
+	Integrations   []integrationSettingView
+	BlockedCount   int
+}
+
+type integrationSettingView struct {
+	Kind         string
+	Name         string
+	Mark         string
+	Class        string
+	Summary      string
+	Requirements string
+	Type         string
+	Enabled      bool
+	Blocked      string
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
-	base := s.newBase(w, r, "Settings", "Administrator access, OIDC and local login.", "settings")
+	base := s.newBase(w, r, "Settings", "Integrations, administrator access, OIDC and local login.", "settings")
 	data := settingsData{
-		baseData: base,
-		Notice:   r.URL.Query().Get("notice"),
-		Error:    r.URL.Query().Get("error"),
+		baseData:       base,
+		Notice:         r.URL.Query().Get("notice"),
+		Error:          r.URL.Query().Get("error"),
+		Version:        buildinfo.Version,
+		IntegrationDir: s.cfg.IntegrationDir,
 	}
 	if s.cfg.Auth != nil {
 		data.Auth = s.cfg.Auth.Status()
 	}
+	for _, status := range s.integrations.Status() {
+		kind := status.Metadata.Kind
+		label := "deployment"
+		if status.Metadata.Hidden {
+			label = "module"
+		}
+		view := integrationSettingView{
+			Kind:         kind,
+			Name:         status.Metadata.Name,
+			Mark:         status.Metadata.Mark,
+			Class:        status.Metadata.Class,
+			Summary:      status.Metadata.Summary,
+			Requirements: status.Metadata.Requirements,
+			Type:         label,
+			Enabled:      status.Enabled,
+			Blocked:      status.Blocked,
+		}
+		if status.Blocked != "" {
+			data.BlockedCount++
+		}
+		data.Integrations = append(data.Integrations, view)
+	}
 	s.render(w, "settings", data)
+}
+
+func (s *Server) handleIntegrationToggle(w http.ResponseWriter, r *http.Request, enabled bool) {
+	kind := r.PathValue("kind")
+	s.integrationMu.Lock()
+	defer s.integrationMu.Unlock()
+	if !s.integrations.Registered(kind) {
+		settingsError(w, r, "Unknown integration.")
+		return
+	}
+	if enabled {
+		if reason := s.integrations.Blocked(kind); reason != "" {
+			settingsError(w, r, "Cannot enable "+kind+" yet: "+reason)
+			return
+		}
+	}
+	if err := s.integrations.SetEnabled(kind, enabled); err != nil {
+		settingsError(w, r, err.Error())
+		return
+	}
+	if err := s.saveIntegrationPrefsLocked(); err != nil {
+		_ = s.integrations.SetEnabled(kind, !enabled)
+		settingsError(w, r, "Could not save the integration state: "+err.Error())
+		return
+	}
+	event, notice := "integration_disabled", kind+" disabled."
+	if enabled {
+		event, notice = "integration_enabled", kind+" enabled."
+	}
+	s.cfg.Store.Audit(event, map[string]any{"actor": requestActor(r), "kind": kind})
+	settingsNotice(w, r, notice)
+}
+
+func (s *Server) handleIntegrationsRefresh(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.IntegrationDir == "" {
+		settingsError(w, r, "No integration directory is configured; drop-in manifests cannot be rescanned.")
+		return
+	}
+	s.integrationMu.Lock()
+	defer s.integrationMu.Unlock()
+
+	discovered, errs := spec.LoadDir(s.cfg.IntegrationDir)
+	added, err := s.integrations.Add(discovered...)
+	if err != nil {
+		settingsError(w, r, "Could not load the new integrations: "+err.Error())
+		return
+	}
+
+	disabled, havePrefs, err := integrationprefs.Load(s.cfg.IntegrationPrefsPath)
+	if s.cfg.IntegrationPrefsPath == "" {
+		disabled, havePrefs, err = nil, false, nil
+	}
+	if err != nil {
+		settingsError(w, r, err.Error())
+		return
+	}
+	var blocked []string
+	for _, item := range discovered {
+		kind := item.Metadata().Kind
+		if !slices.Contains(added, kind) {
+			continue
+		}
+		if reason := integrations.DependencyProblem(item, buildinfo.Version); reason != "" {
+			_ = s.integrations.SetBlocked(kind, reason)
+			_ = s.integrations.SetEnabled(kind, false)
+			blocked = append(blocked, kind)
+			continue
+		}
+		if havePrefs && slices.Contains(disabled, kind) {
+			_ = s.integrations.SetEnabled(kind, false)
+		}
+	}
+
+	// A dependency may have been installed since the last refresh. The block
+	// stays until restart, but the message can now say the restart is the only
+	// step left.
+	var ready []string
+	for _, status := range s.integrations.Status() {
+		if status.Blocked == "" {
+			continue
+		}
+		item, ok := s.integrations.Integration(status.Metadata.Kind)
+		if !ok {
+			continue
+		}
+		if integrations.DependencyProblem(item, buildinfo.Version) == "" {
+			if err := s.integrations.SetBlocked(status.Metadata.Kind,
+				"dependencies are now satisfied; restart diyorchestrator to load this integration."); err == nil {
+				ready = append(ready, status.Metadata.Kind)
+			}
+		}
+	}
+
+	msg := fmt.Sprintf("Rescanned %s: %d new integration(s).", s.cfg.IntegrationDir, len(added))
+	if len(blocked) > 0 {
+		msg += " Blocked pending dependencies: " + strings.Join(blocked, ", ") + "."
+	}
+	if len(ready) > 0 {
+		msg += " Dependencies now satisfied for " + strings.Join(ready, ", ") + "; restart to load."
+	}
+	s.cfg.Store.Audit("integrations_rescanned", map[string]any{
+		"actor": requestActor(r), "dir": s.cfg.IntegrationDir, "added": added,
+	})
+	if len(errs) > 0 {
+		parts := make([]string, 0, len(errs))
+		for _, err := range errs {
+			parts = append(parts, err.Error())
+		}
+		settingsError(w, r, msg+" Rejected: "+strings.Join(parts, "; "))
+		return
+	}
+	settingsNotice(w, r, msg)
+}
+
+func (s *Server) saveIntegrationPrefsLocked() error {
+	if s.cfg.IntegrationPrefsPath == "" {
+		return nil
+	}
+	return integrationprefs.Save(s.cfg.IntegrationPrefsPath, s.integrations.DisabledKinds())
 }
 
 func (s *Server) handleSecurityPassword(w http.ResponseWriter, r *http.Request) {

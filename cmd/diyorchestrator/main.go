@@ -27,8 +27,10 @@ import (
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
+	"github.com/hutchx86/diy-orchestrator/internal/buildinfo"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/demo"
+	"github.com/hutchx86/diy-orchestrator/internal/integrationprefs"
 	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 	"github.com/hutchx86/diy-orchestrator/internal/notify"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
@@ -70,7 +72,7 @@ func run() error {
 		oidcDomains         = flag.String("oidc-allowed-domains", "", "comma-separated OIDC email domain allowlist")
 		oidcUnverified      = flag.Bool("oidc-allow-unverified-email", false, "accept allowlisted emails the provider does not mark email_verified (or DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL=1)")
 		alertWebhook        = flag.String("alert-webhook", "", "URL for alert lifecycle webhook events")
-		disableIntegrations = flag.String("disable-integrations", "", `comma-separated integration kinds to hide, or "all"`)
+		disableIntegrations = flag.String("disable-integrations", "", `comma-separated integration kinds to disable on first run, or "all"; later runs use <state>/integrations.json`)
 		integrationDir      = flag.String("integration-dir", "", "directory of drop-in integration manifests (or DIY_ORCH_INTEGRATION_DIR)")
 	)
 	flag.Parse()
@@ -248,31 +250,72 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("integrations: %w", err)
 	}
-	disabled, err := applyDisabledIntegrations(integrationRegistry, *disableIntegrations)
+	for _, item := range items {
+		meta := item.Metadata()
+		reason := integrations.DependencyProblem(item, buildinfo.Version)
+		if reason == "" {
+			continue
+		}
+		if err := integrationRegistry.SetBlocked(meta.Kind, reason); err != nil {
+			return err
+		}
+		// A blocked integration stays off until the process restarts with the
+		// dependency in place.
+		if err := integrationRegistry.SetEnabled(meta.Kind, false); err != nil {
+			return err
+		}
+		log.Printf("diy-orchestrator: integration %s is blocked: %s", meta.Kind, reason)
+	}
+	prefsPath := filepath.Join(stateDir, "integrations.json")
+	disabled, havePrefs, err := integrationprefs.Load(prefsPath)
 	if err != nil {
 		return err
+	}
+	if havePrefs {
+		if strings.TrimSpace(*disableIntegrations) != "" {
+			log.Printf("diy-orchestrator: -disable-integrations ignored; %s controls integration state", prefsPath)
+		}
+		for _, kind := range disabled {
+			if !integrationRegistry.Registered(kind) {
+				log.Printf("diy-orchestrator: %s names unknown integration %q; keeping the setting", prefsPath, kind)
+				continue
+			}
+			if err := integrationRegistry.SetEnabled(kind, false); err != nil {
+				return err
+			}
+		}
+	} else {
+		disabled, err = applyDisabledIntegrations(integrationRegistry, *disableIntegrations)
+		if err != nil {
+			return err
+		}
+		if err := integrationprefs.Save(prefsPath, disabled); err != nil {
+			return err
+		}
 	}
 	if len(disabled) > 0 {
 		log.Printf("diy-orchestrator: disabled integrations: %s", strings.Join(disabled, ", "))
 	}
 
 	srv, err := web.New(web.Config{
-		Store:            st,
-		AuditPath:        filepath.Join(stateDir, "audit.jsonl"),
-		HostBinDir:       *hostBinDir,
-		Control:          control.New(st.Audit),
-		Integrations:     integrationRegistry,
-		PublicURL:        *publicURL,
-		StaleAfter:       *staleAfter,
-		ReportsPerMinute: *reportRate,
-		Auth:             auth,
-		Alerts:           alertsStore,
-		OIDC:             provider,
-		DevNoAuth:        *devNoAuth,
-		CookieSecure:     cookieSecure,
-		BehindTLSProxy:   *behindTLSProxy,
-		TrustedProxies:   splitList(*trustedProxies),
-		AllowPlaintext:   *allowPlaintext,
+		Store:                st,
+		AuditPath:            filepath.Join(stateDir, "audit.jsonl"),
+		HostBinDir:           *hostBinDir,
+		Control:              control.New(st.Audit),
+		Integrations:         integrationRegistry,
+		IntegrationDir:       *integrationDir,
+		IntegrationPrefsPath: prefsPath,
+		PublicURL:            *publicURL,
+		StaleAfter:           *staleAfter,
+		ReportsPerMinute:     *reportRate,
+		Auth:                 auth,
+		Alerts:               alertsStore,
+		OIDC:                 provider,
+		DevNoAuth:            *devNoAuth,
+		CookieSecure:         cookieSecure,
+		BehindTLSProxy:       *behindTLSProxy,
+		TrustedProxies:       splitList(*trustedProxies),
+		AllowPlaintext:       *allowPlaintext,
 	})
 	if err != nil {
 		return err

@@ -146,3 +146,95 @@ func TestKindOrderAndClassFallback(t *testing.T) {
 		t.Fatalf("class fallback = %q", got)
 	}
 }
+
+func TestAddRegistersNewAndSkipsExisting(t *testing.T) {
+	original := fake{meta: Metadata{Kind: "a", Path: "a", Name: "A", Class: "k-a"}}
+	reg, err := New(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetEnabled("a", false); err != nil {
+		t.Fatal(err)
+	}
+	added, err := reg.Add(
+		fake{meta: Metadata{Kind: "a", Path: "a", Name: "A changed", Class: "k-a"}},
+		fake{meta: Metadata{Kind: "b", Path: "b", Name: "B", Class: "k-b", Order: 5}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(added) != 1 || added[0] != "b" {
+		t.Fatalf("added = %v, want [b]", added)
+	}
+	if reg.Enabled("a") {
+		t.Fatal("Add re-enabled an existing disabled integration")
+	}
+	if !reg.Enabled("b") {
+		t.Fatal("a new integration did not start enabled")
+	}
+	if got := reg.Kinds(); len(got) != 2 {
+		t.Fatalf("kinds = %v", got)
+	}
+}
+
+func TestAddIsAtomicOnBadItem(t *testing.T) {
+	reg, err := New(fake{meta: Metadata{Kind: "a", Path: "a", Name: "A", Class: "k-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = reg.Add(
+		fake{meta: Metadata{Kind: "b", Path: "b", Name: "B", Class: "k-b"}},
+		fake{meta: Metadata{Kind: "c", Path: "a", Name: "C", Class: "k-c"}},
+	)
+	if err == nil {
+		t.Fatal("a duplicate path was accepted")
+	}
+	if reg.Registered("b") {
+		t.Fatal("Add committed an item before rejecting the batch")
+	}
+}
+
+func TestBlockedIntegrationCannotBeEnabled(t *testing.T) {
+	reg, err := New(fake{meta: Metadata{Kind: "a", Path: "a", Name: "A", Class: "k-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetBlocked("a", "missing ffmpeg"); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetEnabled("a", true); err == nil {
+		t.Fatal("a blocked integration was enabled")
+	}
+	if !reg.Enabled("a") {
+		t.Fatal("the integration was disabled by the failed enable")
+	}
+	if got := reg.Blocked("a"); got != "missing ffmpeg" {
+		t.Fatalf("blocked = %q", got)
+	}
+	if err := reg.SetBlocked("a", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetEnabled("a", true); err != nil {
+		t.Fatalf("enable after unblock: %v", err)
+	}
+}
+
+func TestStatusAndDisabledKinds(t *testing.T) {
+	reg, err := New(
+		fake{meta: Metadata{Kind: "a", Path: "a", Name: "A", Class: "k-a"}},
+		fake{meta: Metadata{Kind: "b", Path: "b", Name: "B", Class: "k-b"}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetEnabled("b", false); err != nil {
+		t.Fatal(err)
+	}
+	status := reg.Status()
+	if len(status) != 2 || !status[0].Enabled || status[1].Enabled {
+		t.Fatalf("status = %+v", status)
+	}
+	if got := reg.DisabledKinds(); len(got) != 1 || got[0] != "b" {
+		t.Fatalf("disabled kinds = %v", got)
+	}
+}

@@ -34,6 +34,8 @@ type Manifest struct {
 	Class          string            `json:"class"`
 	Summary        string            `json:"summary"`
 	Requirements   string            `json:"requirements"`
+	Dependencies   []string          `json:"dependencies"`
+	MinVersion     string            `json:"min_version"`
 	GuideURL       string            `json:"guide_url"`
 	Order          int               `json:"order"`
 	GroupOrder     int               `json:"group_order"`
@@ -222,6 +224,14 @@ func (m *Manifest) normalizeAndValidate() error {
 	if m.Class == "" {
 		m.Class = "k-other"
 	}
+	for _, dependency := range m.Dependencies {
+		if strings.TrimSpace(dependency) == "" || strings.ContainsAny(dependency, " \t\r\n") {
+			return fmt.Errorf("dependency %q must be one command name", dependency)
+		}
+	}
+	if m.MinVersion != "" && !integrations.ValidVersion(m.MinVersion) {
+		return fmt.Errorf("min_version %q must be a dotted numeric version", m.MinVersion)
+	}
 	for i, action := range m.Actions {
 		if strings.TrimSpace(action.Name) == "" || strings.ContainsAny(action.Name, " \t\r\n") {
 			return fmt.Errorf("action %d has an invalid name %q", i, action.Name)
@@ -398,6 +408,15 @@ func (i Integration) GroupSummary(group string) string {
 func (i Integration) PrimaryMetric() string { return i.manifest.PrimaryMetric }
 
 func (i Integration) NavNodes() []string { return i.manifest.NavNodes }
+
+// Dependencies lists host commands that must exist before the integration can
+// be enabled.
+func (i Integration) Dependencies() []string {
+	return append([]string(nil), i.manifest.Dependencies...)
+}
+
+// MinVersion is the oldest orchestrator build that can load the manifest.
+func (i Integration) MinVersion() string { return i.manifest.MinVersion }
 
 func (i Integration) EntityMeta(project store.ProjectView) (string, int) {
 	if i.manifest.Entity == nil {

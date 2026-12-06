@@ -40,6 +40,8 @@ The current contract is `diy.orchestrator.integration/v1`.
       "class": "k-other",
       "summary": "Example manifest-only integration.",
       "requirements": "Nothing.",
+      "dependencies": [],
+      "min_version": "",
       "order": 100,
       "group_order": 100,
       "nav_nodes": ["deployments"],
@@ -64,6 +66,8 @@ The current contract is `diy.orchestrator.integration/v1`.
 | `id` | Stable identifier. Defaults to `kind`. |
 | `name`, `mark`, `class` | Deployment card and badge. `class` defaults to `k-other`. |
 | `summary`, `requirements`, `guide_url` | Setup text. |
+| `dependencies` | Host commands the orchestrator checks on `PATH` before enabling the integration. |
+| `min_version` | Oldest orchestrator version that can load the manifest, as a dotted numeric version. |
 | `order`, `group_order` | Catalog and deployment-group order. |
 | `hidden` | Keep it out of the deployment catalog (for UI-only modules). |
 | `nav_nodes` | Core nav keys this integration contributes, currently `deployments` and `hosts`. |
@@ -140,12 +144,37 @@ A manifest can render tables from reported entities without a template:
 Column sources are `id`, `name`, `health`, `state:<key>` and `metric:<key>`.
 Metrics use the same unit formatting as the core pages.
 
+## Settings and rescan
+
+Settings has an Integrations panel. Enabling or disabling a kind there takes
+effect immediately: the nav, deployment catalog, routes and masking all follow
+the registry. The choice is written to `<state-dir>/integrations.json`, so it
+survives a restart.
+
+`-disable-integrations` and `DIY_ORCH_DISABLE_INTEGRATIONS` only seed that file
+on the first run. Once the file exists it is authoritative and the flag is
+ignored with a log line. Delete the file to seed again.
+
+**Refresh** rescans `<integration-dir>` for new manifests and registers them
+without a restart, including their installer route. Manifests that were edited
+or removed are not reloaded; restart for those.
+
+A manifest with `dependencies` or `min_version` is checked when the server
+starts and when Refresh finds it. If a command is missing, or the running
+orchestrator is older than `min_version`, the integration is registered but
+blocked: it cannot be enabled, and Settings says what is missing. Install the
+command or upgrade the binary, then restart. Refresh after installing changes
+the message to say the restart is the only step left. A development build
+reports version `dev` and satisfies every `min_version`; release builds should
+stamp the real version with
+`-ldflags "-X github.com/hutchx86/diy-orchestrator/internal/buildinfo.Version=1.2.3"`.
+
 ## Loading boundary
 
 A manifest is registered when it loads. It is loaded unless disabled with
-`-disable-integrations <kind>` or `DIY_ORCH_DISABLE_INTEGRATIONS=<kind>`.
-Unknown kinds receive `422 unknown_integration`; installed but unloaded kinds
-receive `503 integration_not_loaded` with `Retry-After`. See `docs/api.md`.
+`-disable-integrations <kind>` on first run, or from Settings. Unknown kinds
+receive `422 unknown_integration`; installed but unloaded kinds receive `503
+integration_not_loaded` with `Retry-After`. See `docs/api.md`.
 
 ## Limits
 
@@ -157,3 +186,5 @@ receive `503 integration_not_loaded` with `Retry-After`. See `docs/api.md`.
   own that schema in its own service.
 - Manifests are trusted local configuration. Signing and capability scoping are
   a later step.
+- Refresh only adds new kinds. Edits to an already loaded manifest, and removals,
+  need a restart.

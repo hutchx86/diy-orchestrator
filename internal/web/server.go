@@ -49,11 +49,17 @@ type Config struct {
 	// Modules is optional. Without it the server builds the core navigation.
 	Modules *modules.Registry
 	// Integrations is optional. Without it the built-in integrations are used.
-	Integrations   *integrations.Registry
-	DevNoAuth      bool
-	CookieSecure   bool
-	BehindTLSProxy bool
-	TrustedProxies []string
+	Integrations *integrations.Registry
+	// IntegrationDir is rescanned by the Settings refresh button. Empty means
+	// drop-in manifests cannot be refreshed at runtime.
+	IntegrationDir string
+	// IntegrationPrefs persists the enabled/disabled state. Empty keeps the
+	// change in memory only, which tests use.
+	IntegrationPrefsPath string
+	DevNoAuth            bool
+	CookieSecure         bool
+	BehindTLSProxy       bool
+	TrustedProxies       []string
 	// AllowPlaintext adds --allow-plaintext to generated install commands
 	// when the public URL is http:// on a non-loopback host.
 	AllowPlaintext bool
@@ -80,6 +86,9 @@ type Server struct {
 	// host deployments, so two submissions cannot both pass the check.
 	hostDeployMu   sync.Mutex
 	trustedProxies []*net.IPNet
+
+	// integrationMu serialises toggles and rescans with the preferences file.
+	integrationMu sync.Mutex
 
 	retryMu          sync.Mutex
 	retryRevocations map[string]retryRevocation
@@ -189,15 +198,22 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("POST /api/v1/report", s.handleReport)
 	mux.HandleFunc("POST /api/v1/enroll", s.handleEnroll)
-	for _, install := range s.integrations.Installs() {
-		install := install
-		mux.HandleFunc("GET /install/"+install.ScriptName, func(w http.ResponseWriter, _ *http.Request) {
+	// A rescan can add an installer after startup, so the script is looked up
+	// per request instead of being bound to a route when the server starts.
+	mux.HandleFunc("GET /install/{script}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("script")
+		for _, install := range s.integrations.Installs() {
+			if install.ScriptName != name {
+				continue
+			}
 			w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Disposition", `inline; filename="`+install.ScriptName+`"`)
 			_, _ = w.Write(install.Script)
-		})
-	}
+			return
+		}
+		http.NotFound(w, r)
+	})
 	mux.HandleFunc("GET /install/diy-host/{asset}", s.handleHostAsset)
 	mux.HandleFunc("GET /api/v1/commands", s.handleCommandNext)
 	mux.HandleFunc("POST /api/v1/commands/{id}/result", s.handleCommandResult)
@@ -272,6 +288,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /settings/security/password", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityPassword))))
 	mux.Handle("POST /settings/security/oidc", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityOIDC))))
 	mux.Handle("POST /settings/security/local", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityLocalLogin))))
+	mux.Handle("POST /settings/integrations/refresh", s.admin(s.csrfHTML(http.HandlerFunc(s.handleIntegrationsRefresh))))
+	mux.Handle("POST /settings/integrations/{kind}/enable", s.admin(s.csrfHTML(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handleIntegrationToggle(w, r, true)
+	}))))
+	mux.Handle("POST /settings/integrations/{kind}/disable", s.admin(s.csrfHTML(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handleIntegrationToggle(w, r, false)
+	}))))
 
 	if s.modules != nil {
 		for _, node := range s.modules.AllNodes() {

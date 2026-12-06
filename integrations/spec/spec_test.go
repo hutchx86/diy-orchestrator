@@ -19,6 +19,8 @@ const testManifest = `{
   "class": "k-other",
   "nav_nodes": ["deployments"],
   "primary_metric": "demo.value",
+  "dependencies": ["sh"],
+  "min_version": "1.0.0",
   "install": {
     "script": "install.sh",
     "script_name": "diy-demo.sh",
@@ -78,6 +80,16 @@ func TestLoadManifest(t *testing.T) {
 	if item.PrimaryMetric() != "demo.value" {
 		t.Fatalf("primary metric = %q", item.PrimaryMetric())
 	}
+	provider, ok := item.(integrations.DependencyProvider)
+	if !ok {
+		t.Fatal("manifest integration does not expose its dependencies")
+	}
+	if deps := provider.Dependencies(); len(deps) != 1 || deps[0] != "sh" {
+		t.Fatalf("dependencies = %v", deps)
+	}
+	if provider.MinVersion() != "1.0.0" {
+		t.Fatalf("min version = %q", provider.MinVersion())
+	}
 	install := item.Install()
 	if install.ScriptName != "diy-demo.sh" || len(install.Script) == 0 {
 		t.Fatalf("install = %+v", install)
@@ -111,6 +123,21 @@ func TestLoadManifest(t *testing.T) {
 	cells := panels[0].Rows[0].Cells
 	if len(cells) != 4 || cells[0] != "W1" || cells[2] != "ready" || cells[3] != "7" {
 		t.Fatalf("row = %v", cells)
+	}
+}
+
+func TestLoadManifestRejectsBadDependencies(t *testing.T) {
+	cases := map[string]string{
+		"space-in-command": `{"schema":"diy.orchestrator.integration/v1","kind":"diy-demo","dependencies":["ffmpeg -version"]}`,
+		"empty-command":    `{"schema":"diy.orchestrator.integration/v1","kind":"diy-demo","dependencies":[" "]}`,
+		"bad-version":      `{"schema":"diy.orchestrator.integration/v1","kind":"diy-demo","min_version":"1.2-beta"}`,
+	}
+	for name, manifest := range cases {
+		dir := t.TempDir()
+		writeManifest(t, dir, manifest, "#!/bin/sh\n")
+		if _, errs := LoadDir(dir); len(errs) == 0 {
+			t.Errorf("%s: bad dependency declaration was accepted", name)
+		}
 	}
 }
 
