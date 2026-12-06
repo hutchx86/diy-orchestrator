@@ -115,8 +115,20 @@ func (m *Manager) find(kind, action string) (Action, bool) {
 	return catalog.FindAction(kind, action)
 }
 
-// Submit validates and queues a command.
+// Submit validates and queues a command from operator input. Parameters are
+// checked against the action's form fields.
 func (m *Manager) Submit(projectID, kind, action string, raw map[string]any, confirm bool, requestedBy string) (Command, error) {
+	return m.submit(projectID, kind, action, raw, confirm, requestedBy, true)
+}
+
+// SubmitInternal queues a command whose parameters are assembled by the server.
+// It still checks the action and confirmation, but skips form normalization
+// because the payload carries descriptors that are not operator fields.
+func (m *Manager) SubmitInternal(projectID, kind, action string, raw map[string]any, confirm bool, requestedBy string) (Command, error) {
+	return m.submit(projectID, kind, action, raw, confirm, requestedBy, false)
+}
+
+func (m *Manager) submit(projectID, kind, action string, raw map[string]any, confirm bool, requestedBy string, normalize bool) (Command, error) {
 	a, ok := m.find(kind, action)
 	if !ok {
 		return Command{}, fmt.Errorf("%w: %q", ErrInvalidAction, action)
@@ -124,9 +136,18 @@ func (m *Manager) Submit(projectID, kind, action string, raw map[string]any, con
 	if (a.Destructive || a.Interruptive) && !confirm {
 		return Command{}, ErrConfirmation
 	}
-	params, err := Normalize(a, raw)
-	if err != nil {
-		return Command{}, err
+	var params map[string]any
+	if normalize {
+		var err error
+		params, err = Normalize(a, raw)
+		if err != nil {
+			return Command{}, err
+		}
+	} else {
+		params = make(map[string]any, len(raw))
+		for key, value := range raw {
+			params[key] = value
+		}
 	}
 
 	m.mu.Lock()

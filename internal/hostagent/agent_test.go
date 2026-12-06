@@ -341,7 +341,7 @@ printf '%s' "${DIY_ORCHESTRATOR_TOKEN:-}" > "$DEPLOY_TOKEN_OUT"
 	t.Setenv("DEPLOY_TOKEN_OUT", tokenFile)
 
 	token := "diyoe_secret_token"
-	params := map[string]any{
+	params := withInstall(t, "diy-port", map[string]any{
 		"project_id":    "proj-1",
 		"project_name":  "Port One",
 		"kind":          "diy-port",
@@ -350,7 +350,7 @@ printf '%s' "${DIY_ORCHESTRATOR_TOKEN:-}" > "$DEPLOY_TOKEN_OUT"
 		"instance_name": "main",
 		"parent_iface":  "eth0",
 		"accel":         "rknn",
-	}
+	})
 	res := a.execute(context.Background(), command{Action: "host.deploy", Params: params})
 	if res.Status != "succeeded" {
 		t.Fatalf("deploy = %+v", res)
@@ -430,11 +430,11 @@ printf '%s\n' "$@" > "$DEPLOY_OUT"
 	}
 	argsFile := filepath.Join(t.TempDir(), "args")
 	t.Setenv("DEPLOY_OUT", argsFile)
-	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
+	res := a.execute(context.Background(), command{Action: "host.deploy", Params: withInstall(t, "diy-key", map[string]any{
 		"project_id": "proj-key", "project_name": "Key One", "kind": "diy-key",
 		"token": "diyoe_key_token", "console": "192.0.2.20", "instance_name": "main",
 		"parent_iface": "eth0", "accel": "auto",
-	}})
+	})})
 	if res.Status != "succeeded" {
 		t.Fatalf("deploy = %+v", res)
 	}
@@ -552,11 +552,11 @@ printf '%s\n' "$@" > "$DEPLOY_OUT"
 	}
 	argsFile := filepath.Join(t.TempDir(), "args")
 	t.Setenv("DEPLOY_OUT", argsFile)
-	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
+	res := a.execute(context.Background(), command{Action: "host.deploy", Params: withInstall(t, "diy-sdwan", map[string]any{
 		"project_id": "proj-sdwan", "project_name": "SD-WAN Hub", "kind": "diy-sdwan",
 		"token": "diyoe_sdwan_token", "console": "ignored", "instance_name": "main",
 		"parent_iface": "ignored", "accel": "auto",
-	}})
+	})})
 	if res.Status != "succeeded" {
 		t.Fatalf("deploy = %+v", res)
 	}
@@ -688,7 +688,7 @@ func TestDeployFailureDoesNotLeakToken(t *testing.T) {
 	}
 }
 
-func TestDeployRejectsUnsupportedKind(t *testing.T) {
+func TestDeployRejectsMissingInstallDescriptor(t *testing.T) {
 	a, err := New(Config{
 		Endpoint:   "https://orchestrator.example",
 		ReportKey:  "report-key",
@@ -702,8 +702,49 @@ func TestDeployRejectsUnsupportedKind(t *testing.T) {
 	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
 		"project_id": "proj-1", "kind": "diy-switch", "token": "diyoe_x",
 	}})
-	if res.Status != "failed" || !strings.Contains(res.Error, "unsupported integration") {
+	if res.Status != "failed" || !strings.Contains(res.Error, "install is required") {
 		t.Fatalf("deploy = %+v", res)
+	}
+}
+
+func TestDeployRejectsInvalidInstallDescriptor(t *testing.T) {
+	a, err := New(Config{
+		Endpoint:   "https://orchestrator.example",
+		ReportKey:  "report-key",
+		ControlKey: "control-key",
+		Hostname:   "host-a",
+		StateDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]map[string]any{
+		"installer path": {
+			"console": "required",
+			"host":    map[string]any{"installer": "https://evil.example/install/x.sh"},
+		},
+		"installer traversal": {
+			"console": "required",
+			"host":    map[string]any{"installer": "/install/../etc/passwd"},
+		},
+		"source dir": {
+			"console": "required",
+			"host":    map[string]any{"installer": "/install/x.sh", "source_dir": "../../etc"},
+		},
+		"console mode": {
+			"console": "sometimes",
+			"host":    map[string]any{"installer": "/install/x.sh"},
+		},
+	}
+	for name, descriptor := range cases {
+		params := map[string]any{
+			"project_id": "proj-1", "kind": "diy-port", "token": "diyoe_x",
+			"install": descriptor,
+		}
+		res := a.execute(context.Background(), command{Action: "host.deploy", Params: params})
+		if res.Status != "failed" || !strings.Contains(res.Error, "install.") {
+			t.Errorf("%s: deploy = %+v", name, res)
+		}
 	}
 }
 

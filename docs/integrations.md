@@ -258,8 +258,10 @@ diy-switch, diy-phone and diy-host are manifest-only. diy-port, diy-key and
 diy-sdwan add sidecars (`cmd/diy-port-plugin`, `cmd/diy-key-plugin`,
 `cmd/diy-sdwan-plugin`) for their custom views. Copy each sidecar into its
 manifest directory and point `-integration-dir` at the parent. The Go packages
-remain only as libraries for those sidecars, the tests, and the host agent's
-local installer catalog; the orchestrator server does not link them.
+remain only as libraries for those sidecars and the tests; neither the
+orchestrator server nor the host agent links them. The host agent receives the
+install descriptor with each `host.deploy` command and validates it before
+fetching the installer.
 
 ## Limits
 

@@ -161,7 +161,7 @@ Cancels a pending command. A delivered command is already in flight and returns
 | Action | Destructive | Parameters |
 | --- | --- | --- |
 | `host.update` | no, interruptive | none |
-| `host.deploy` | no, interruptive | `project_id`, `project_name`, `kind`, `token` (secret), `console`, `instance_name`, `parent_iface`, `accel`, `force` |
+| `host.deploy` | no, interruptive | `project_id`, `project_name`, `kind`, `token` (secret), `console`, `instance_name`, `parent_iface`, `accel`, `force`, plus the server-built `install` descriptor |
 | `host.undeploy` | no, interruptive | `project_id` |
 
 `host.update` downloads the orchestrator's current `diy-host` binary, verifies
@@ -170,9 +170,12 @@ same arguments.
 
 `host.deploy` installs an integration on the host. The orchestrator creates the
 deployment, assigns `HostID`, issues a one-time enrollment token and queues the
-command. The agent downloads the integration installer from the orchestrator,
-runs it with the token in `DIY_ORCHESTRATOR_TOKEN` rather than argv, and records
-a deployment marker so a redelivered command does not reinstall. `diy-port`,
+command. The command carries an `install` descriptor built from the integration
+manifest: console mode, parent/accel flags, installer path, unit pattern, source
+directory, interface, single-instance flag and result keys. The agent validates
+the descriptor, downloads the integration installer from the orchestrator, runs
+it with the token in `DIY_ORCHESTRATOR_TOKEN` rather than argv, and records a
+deployment marker so a redelivered command does not reinstall. `diy-port`,
 `diy-key` and `diy-sdwan` have host installers. The diy-key installer clones the
 project, builds a venv, creates the instance with its own instance manager and
 writes the orchestrator keys into the instance's `diykey.env`; PostgreSQL and
@@ -302,9 +305,12 @@ restart is applied after the result is posted.
 - Separate `control:execute` scope; the report key cannot fetch or complete
   commands.
 - Capability check before queueing and before the agent executes.
-- Fixed catalog, typed parameters, unknown fields rejected. `host.deploy` runs
-  the orchestrator-served installer for a supported integration; callers cannot
-  supply a command or script.
+- Fixed catalog, typed parameters, unknown operator fields rejected. Server
+  code queues `host.deploy` through `SubmitInternal` so it can add the install
+  descriptor; the action and confirmation are still validated, and API callers
+  cannot supply the descriptor. The agent validates the installer path,
+  source directory and unit pattern before running the orchestrator-served
+  script; callers cannot supply a command or script.
 - Destructive actions require `confirm:true` in the API and a checkbox in the
   UI.
 - Secret fields are redacted in admin list, get and create responses, and never

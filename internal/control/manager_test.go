@@ -2,6 +2,7 @@ package control
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -132,6 +133,30 @@ func TestHostDeployGetsLongLease(t *testing.T) {
 	}
 	if got := next.LeaseUntil.Sub(*now); got != longLease {
 		t.Fatalf("lease = %s, want %s", got, longLease)
+	}
+}
+
+func TestSubmitInternalAcceptsServerDescriptor(t *testing.T) {
+	m, _ := newTestManager()
+	params := map[string]any{
+		"project_id": "p", "project_name": "port-1", "kind": "diy-port",
+		"token": "diyoe_test", "instance_name": "main",
+		"install": map[string]any{"console": "required"},
+	}
+	cmd, err := m.Submit("host", "diy-host", "host.deploy", params, true, "admin")
+	if err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("Submit with a server descriptor = %v, want unknown field", err)
+	}
+	cmd, err = m.SubmitInternal("host", "diy-host", "host.deploy", params, true, "server")
+	if err != nil {
+		t.Fatalf("SubmitInternal: %v", err)
+	}
+	next, ok := m.Next("host")
+	if !ok || next.ID != cmd.ID {
+		t.Fatalf("next = %+v ok=%v", next, ok)
+	}
+	if _, ok := next.Params["install"].(map[string]any); !ok {
+		t.Fatalf("install descriptor missing from %+v", next.Params)
 	}
 }
 

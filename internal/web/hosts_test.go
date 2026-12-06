@@ -172,6 +172,17 @@ func TestHostDeployQueuesCommandAndAssignsHost(t *testing.T) {
 	if got := commands[0].Params["project_id"]; got != deployment.ID {
 		t.Fatalf("project_id param = %v, want %s", got, deployment.ID)
 	}
+	descriptor, ok := commands[0].Params["install"].(map[string]any)
+	if !ok {
+		t.Fatalf("install descriptor = %T, want object", commands[0].Params["install"])
+	}
+	if descriptor["console"] != "required" {
+		t.Fatalf("install console = %v, want required", descriptor["console"])
+	}
+	hostSpec, ok := descriptor["host"].(map[string]any)
+	if !ok || hostSpec["installer"] != "/install/diy-port.sh" {
+		t.Fatalf("install host = %+v", descriptor["host"])
+	}
 
 	hostPage := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/hosts/"+host.ID+"?queued=host.deploy", nil))
 	if !strings.Contains(hostPage.Body.String(), "Deployment queued") {

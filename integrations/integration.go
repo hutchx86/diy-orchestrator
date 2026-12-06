@@ -22,6 +22,18 @@ const (
 	ConsoleRequired
 )
 
+// String returns the manifest spelling.
+func (m ConsoleMode) String() string {
+	switch m {
+	case ConsoleOptional:
+		return "optional"
+	case ConsoleRequired:
+		return "required"
+	default:
+		return "ignored"
+	}
+}
+
 // Metadata is what the deployment catalog and grouping need.
 type Metadata struct {
 	Kind         string

@@ -56,9 +56,9 @@ func TestPlaintextOptInPassesFlagToInstaller(t *testing.T) {
 	a.plaintext = true
 	out := filepath.Join(t.TempDir(), "args")
 	t.Setenv("DEPLOY_OUT", out)
-	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
+	res := a.execute(context.Background(), command{Action: "host.deploy", Params: withInstall(t, "diy-port", map[string]any{
 		"project_id": "proj-1", "project_name": "p", "kind": "diy-port", "token": "diyoe_x", "console": "192.0.2.20",
-	}})
+	})})
 	if res.Status != "succeeded" {
 		t.Fatalf("deploy = %+v", res)
 	}
@@ -106,9 +106,9 @@ func TestSecondSDWANHubIsRefused(t *testing.T) {
 	if err := a.saveDeployment(deploymentMarker{ProjectID: "hub-1", Kind: "diy-sdwan", Unit: "sdwand.service"}); err != nil {
 		t.Fatal(err)
 	}
-	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
+	res := a.execute(context.Background(), command{Action: "host.deploy", Params: withInstall(t, "diy-sdwan", map[string]any{
 		"project_id": "hub-2", "kind": "diy-sdwan", "token": "diyoe_x", "instance_name": "other",
-	}})
+	})})
 	if res.Status != "failed" || !strings.Contains(res.Error, "hub-1") {
 		t.Fatalf("second hub deploy = %+v", res)
 	}

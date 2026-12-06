@@ -633,6 +633,10 @@ func (s *Server) finishRetryKeys(commandID string, success bool) {
 }
 
 func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectView, install *store.HostInstall, reportKey, controlKey string, force bool, actor string) (string, error) {
+	descriptor, err := s.hostInstallDescriptor(install.Kind)
+	if err != nil {
+		return "", err
+	}
 	token, err := s.cfg.Enroll.Issue(enroll.Record{
 		ProjectID:      project.ID,
 		ProjectName:    project.Name,
@@ -654,8 +658,9 @@ func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectV
 		"parent_iface":  install.Parent,
 		"accel":         install.Accel,
 		"force":         force,
+		"install":       descriptor,
 	}
-	cmd, err := s.cfg.Control.Submit(host.ID, "diy-host", "host.deploy", params, true, actor)
+	cmd, err := s.cfg.Control.SubmitInternal(host.ID, "diy-host", "host.deploy", params, true, actor)
 	if err != nil {
 		s.cfg.Enroll.Revoke(token)
 		return "", fmt.Errorf("%s", controlFormError(err))
@@ -664,6 +669,29 @@ func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectV
 		"project_id": project.ID, "host_id": host.ID, "kind": install.Kind, "actor": actor,
 	})
 	return cmd.ID, nil
+}
+
+// hostInstallDescriptor is the part of an integration's install surface the
+// host agent needs to run the deployment. Sending it with host.deploy lets the
+// agent stay free of a compiled integration catalog.
+func (s *Server) hostInstallDescriptor(kind string) (map[string]any, error) {
+	install, ok := s.integrations.Install(kind)
+	if !ok || install.Host.Installer == "" {
+		return nil, fmt.Errorf("integration %q has no host installer", kind)
+	}
+	return map[string]any{
+		"console": install.Console.String(),
+		"parent":  install.Parent,
+		"accel":   install.Accel,
+		"host": map[string]any{
+			"installer":       install.Host.Installer,
+			"unit_pattern":    install.Host.UnitPattern,
+			"source_dir":      install.Host.SourceDir,
+			"interface":       install.Host.Interface,
+			"single_instance": install.Host.SingleInstance,
+			"result":          install.Host.Result,
+		},
+	}, nil
 }
 
 func (s *Server) renderHostDeployPage(w http.ResponseWriter, r *http.Request, p store.ProjectView, data hostDeployData) {

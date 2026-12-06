@@ -25,13 +25,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hutchx86/diy-orchestrator/integrations"
-	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 )
-
-var integrationRegistry = builtin.MustNew()
 
 const (
 	maxRememberedCommands = 128
@@ -126,6 +122,57 @@ type commandResult struct {
 	Status string         `json:"status"`
 	Result map[string]any `json:"result,omitempty"`
 	Error  string         `json:"error,omitempty"`
+}
+
+// hostDeployInstall is the install descriptor sent with host.deploy. It comes
+// from the integration manifest through the orchestrator, so the agent does not
+// need a compiled catalog.
+type hostDeployInstall struct {
+	Console string         `json:"console"`
+	Parent  bool           `json:"parent"`
+	Accel   bool           `json:"accel"`
+	Host    hostDeployHost `json:"host"`
+}
+
+type hostDeployHost struct {
+	Installer      string            `json:"installer"`
+	UnitPattern    string            `json:"unit_pattern"`
+	SourceDir      string            `json:"source_dir"`
+	Interface      string            `json:"interface"`
+	SingleInstance bool              `json:"single_instance"`
+	Result         map[string]string `json:"result"`
+}
+
+func (h hostDeployHost) Unit(instance string) string {
+	if strings.Contains(h.UnitPattern, "%s") {
+		return fmt.Sprintf(h.UnitPattern, instance)
+	}
+	return h.UnitPattern
+}
+
+func (h hostDeployInstall) validate() error {
+	switch h.Console {
+	case "ignored", "optional", "required":
+	default:
+		return fmt.Errorf("install.console is invalid")
+	}
+	parsed, err := url.Parse(h.Host.Installer)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" ||
+		!strings.HasPrefix(parsed.Path, "/install/") ||
+		parsed.RawQuery != "" || parsed.Fragment != "" || strings.Contains(parsed.Path, "..") {
+		return fmt.Errorf("install.host.installer is invalid")
+	}
+	if h.Host.SourceDir != "" &&
+		(!filepath.IsAbs(h.Host.SourceDir) || filepath.Clean(h.Host.SourceDir) != h.Host.SourceDir) {
+		return fmt.Errorf("install.host.source_dir is invalid")
+	}
+	if strings.ContainsAny(h.Host.Interface, " \t\r\n/") {
+		return fmt.Errorf("install.host.interface is invalid")
+	}
+	if strings.ContainsAny(h.Host.UnitPattern, " \t\r\n") {
+		return fmt.Errorf("install.host.unit_pattern is invalid")
+	}
+	return nil
 }
 
 // New validates the configuration and builds an agent.
@@ -786,14 +833,17 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	if token == "" {
 		return commandResult{Status: "failed", Error: "enrollment token is required"}
 	}
-	install, ok := integrationRegistry.Install(kind)
-	if !ok || install.Host.Installer == "" {
-		return commandResult{Status: "failed", Error: fmt.Sprintf("unsupported integration %q", kind)}
+	var install hostDeployInstall
+	if err := paramInto(raw, "install", &install); err != nil {
+		return commandResult{Status: "failed", Error: err.Error()}
 	}
-	if install.Console == integrations.ConsoleIgnored {
+	if err := install.validate(); err != nil {
+		return commandResult{Status: "failed", Error: err.Error()}
+	}
+	if install.Console == "ignored" {
 		console = ""
 	}
-	if install.Console == integrations.ConsoleRequired && console == "" {
+	if install.Console == "required" && console == "" {
 		return commandResult{Status: "failed", Error: "console is required"}
 	}
 	if instance == "" {
@@ -839,7 +889,7 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	if a.plaintext {
 		args = append(args, "--allow-plaintext")
 	}
-	if install.Console != integrations.ConsoleIgnored && console != "" {
+	if install.Console != "ignored" && console != "" {
 		args = append(args, "--console", console)
 	}
 	if install.Accel && accel != "" {
@@ -1155,6 +1205,25 @@ func paramBool(raw map[string]any, key string) bool {
 		}
 	}
 	return false
+}
+
+// paramInto decodes one nested command parameter into a typed struct.
+func paramInto(raw map[string]any, key string, target any) error {
+	if raw == nil {
+		return fmt.Errorf("%s is required", key)
+	}
+	value, ok := raw[key]
+	if !ok || value == nil {
+		return fmt.Errorf("%s is required", key)
+	}
+	body, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("%s: %w", key, err)
+	}
+	if err := json.Unmarshal(body, target); err != nil {
+		return fmt.Errorf("%s: %w", key, err)
+	}
+	return nil
 }
 
 func deployEnv(token string) []string {
