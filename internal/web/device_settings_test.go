@@ -370,7 +370,7 @@ func TestDeviceSettingsModelBlockedByCamera(t *testing.T) {
 	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
 
 	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
-	if !strings.Contains(body, "camera(s) are paired") {
+	if !strings.Contains(body, "Unpair all cameras to switch model") {
 		t.Fatal("model switch does not explain the camera block")
 	}
 }

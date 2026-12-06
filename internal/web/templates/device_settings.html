@@ -43,7 +43,7 @@
       {{if .ModelOptions}}
       <section class="panel settings-model">
         <div class="panel-head"><h2>Advertised model</h2><span class="hint">{{if .Model}}{{.Model}}{{else}}unknown{{end}}</span></div>
-        <p class="hint">The device name is managed by Protect. Switching the model changes sysid, platform and firmware; it is refused while any camera is paired because the capacity changes.</p>
+        <p class="hint">The device name is managed by Protect. Switching the model changes sysid, platform and firmware.</p>
         {{if .ModelBlocked}}<div class="alert warn">{{.ModelBlocked}}</div>{{end}}
         <form method="post" action="/deployments/{{.Project.ID}}/commands" class="inline-form">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
