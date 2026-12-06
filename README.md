@@ -83,8 +83,9 @@ report is written to an audit log without the key itself.
   `diy.info/v1` payload.
 - **Kind binding**: a project created as `diy-key` cannot accept a
   `diy-port` report.
-- **OIDC via Authentik**: human admin auth through a signed session cookie. Off
-  by default so local testing needs no IdP.
+- **OIDC via Authentik**: human sign-in through a signed session cookie, with
+  users and groups provisioned from the provider. Off by default so local
+  testing needs no IdP.
 - **CSRF protection**: a double-submit token on every state-changing admin
   request.
 - **Abuse limits**: 256 KiB body cap, per-key token bucket, generic 401s.
@@ -233,6 +234,34 @@ diyorchestrator \
 The first start logs a one-time setup code. Open `/auth/setup`, enter that code
 and create the local administrator. The code is required so that reaching the
 setup page over the network is not enough to claim the instance.
+
+### Users, groups and project access
+
+An administrator manages accounts on **Users** and **Groups** in the sidebar.
+New local users get a temporary password that must be changed at first sign-in.
+Authentik users are created on their first OIDC login; their `groups` claim is
+synced on every login. Mark a group **Admin group** to make its members
+orchestrator administrators, including the Authentik group they arrive in.
+Local group assignments are kept when the provider syncs; OIDC-sourced
+memberships are replaced.
+
+Every deployment has a **Project access** panel on its page. Grant a group or a
+user one of three levels:
+
+- **View only**: read the deployment, reports, history, keys and commands.
+- **Edit**: view plus keys, commands, settings, rename, Protect, host assignment.
+- **Decommission**: edit plus deleting the deployment, revoking its keys and
+  uninstalling it from a host.
+
+A project can carry several group and user grants; the highest matching grant
+wins. `Can deploy` is set per grant and allows quick or host deployment for that
+project. Users with no group see only the projects granted directly to them.
+Administrators see every project and bypass these grants. Fleet, Deployments,
+Alerts and Activity are filtered to the projects the signed-in user can read.
+
+For Authentik, add a `groups` property mapping to the provider so the ID token
+carries group names. The default profile and email scopes are not enough on
+their own.
 
 Choose **New deployment** in the UI. The flow is project first, then method:
 

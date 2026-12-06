@@ -68,6 +68,19 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		}
 		items = visible
 	}
+	if !s.isAdmin(r) {
+		allowed := make(map[string]bool)
+		for _, p := range s.accessibleProjects(r, projects) {
+			allowed[p.ID] = true
+		}
+		visible := items[:0]
+		for _, a := range items {
+			if a.ProjectID != "" && allowed[a.ProjectID] {
+				visible = append(visible, a)
+			}
+		}
+		items = visible
+	}
 	counts := map[string]int{"all": len(items)}
 	for _, a := range items {
 		counts[a.Category]++

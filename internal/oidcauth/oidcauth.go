@@ -53,6 +53,13 @@ type SessionIssuer interface {
 	IssueSession(w http.ResponseWriter, subject, email string) error
 }
 
+// OIDCProvisioner maps a provider identity to a local user ID. When the
+// session issuer implements it, the callback provisions or updates the account
+// and signs the session with that local ID instead of the provider subject.
+type OIDCProvisioner interface {
+	ProvisionOIDC(subject, email, name string, groups []string) (string, error)
+}
+
 const stateCookieName = "diyo_oauth_state"
 
 type loginState struct {
@@ -96,7 +103,7 @@ func New(ctx context.Context, cfg Config) (*Authenticator, error) {
 			ClientSecret: cfg.ClientSecret,
 			RedirectURL:  cfg.RedirectURL,
 			Endpoint:     provider.Endpoint(),
-			Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
+			Scopes:       []string{oidc.ScopeOpenID, "profile", "email", "groups"},
 		},
 	}, nil
 }
@@ -180,8 +187,11 @@ func (a *Authenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var claims struct {
-		Email         string `json:"email"`
-		EmailVerified *bool  `json:"email_verified"`
+		Email             string   `json:"email"`
+		EmailVerified     *bool    `json:"email_verified"`
+		Name              string   `json:"name"`
+		PreferredUsername string   `json:"preferred_username"`
+		Groups            []string `json:"groups"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		log.Printf("oidcauth: id_token claims: %v", err)
@@ -199,7 +209,17 @@ func (a *Authenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if a.cfg.Sessions != nil {
-		if err := a.cfg.Sessions.IssueSession(w, idToken.Subject, claims.Email); err != nil {
+		subject := idToken.Subject
+		if provisioner, ok := a.cfg.Sessions.(OIDCProvisioner); ok {
+			userID, err := provisioner.ProvisionOIDC(idToken.Subject, claims.Email, claims.Name, claims.Groups)
+			if err != nil {
+				log.Printf("oidcauth: provision %q: %v", claims.Email, err)
+				http.Error(w, "this account could not be provisioned", http.StatusForbidden)
+				return
+			}
+			subject = userID
+		}
+		if err := a.cfg.Sessions.IssueSession(w, subject, claims.Email); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}

@@ -261,8 +261,17 @@ func (s *Server) handleSecurityPassword(w http.ResponseWriter, r *http.Request) 
 		settingsError(w, r, "New passwords do not match.")
 		return
 	}
-	if err := s.cfg.Auth.ChangePassword(r.PostFormValue("current"), r.PostFormValue("password")); err != nil {
+	p, ok := s.principal(r)
+	if !ok {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+	if err := s.cfg.Auth.ChangeUserPassword(p.User.ID, r.PostFormValue("current"), r.PostFormValue("password")); err != nil {
 		settingsError(w, r, err.Error())
+		return
+	}
+	if err := s.cfg.Auth.IssueSession(w, p.User.ID, p.User.Email); err != nil {
+		http.Error(w, "could not renew the session", http.StatusInternalServerError)
 		return
 	}
 	s.cfg.Store.Audit("local_password_changed", map[string]any{"actor": requestActor(r)})

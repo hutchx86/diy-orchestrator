@@ -245,7 +245,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /", s.admin(http.HandlerFunc(s.handleFleet)))
 
 	hosts := func(handler http.HandlerFunc) http.Handler {
-		return s.requireIntegration("diy-host", handler)
+		return s.requireAdmin(s.requireIntegration("diy-host", handler))
 	}
 	mux.Handle("GET /hosts", s.admin(hosts(s.handleHosts)))
 	mux.Handle("GET /hosts/new", s.admin(hosts(s.handleNewHostForm)))
@@ -266,46 +266,60 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /alerts/{id}/dismiss", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDismissAlert))))
 
 	mux.Handle("GET /deployments", s.admin(http.HandlerFunc(s.handleDeployments)))
-	mux.Handle("GET /deployments/new", s.admin(http.HandlerFunc(s.handleDeploymentTypes)))
-	mux.Handle("GET /setup/{kind}", s.admin(http.HandlerFunc(s.handleDeploymentType)))
-	mux.Handle("POST /setup/{kind}", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateDeployment))))
-	deployment := func(handler http.HandlerFunc) http.Handler {
-		return s.requireLoadedDeployment(handler)
-	}
-	mux.Handle("GET /deployments/{id}", s.admin(deployment(s.handleDeployment)))
-	mux.Handle("GET /deployments/{id}/sites/{siteID}", s.admin(deployment(s.handleSite)))
-	mux.Handle("GET /deployments/{id}/sites/{siteID}/routes", s.admin(deployment(s.handleSiteRoutes)))
-	mux.Handle("POST /deployments/{id}/sites/{siteID}/exposure", s.admin(s.csrfHTML(deployment(s.handleExposureForm))))
-	mux.Handle("GET /deployments/{id}/actions/{action}", s.admin(deployment(s.handleActionPage)))
-	mux.Handle("POST /deployments/{id}/host", s.admin(s.csrfHTML(deployment(s.handleAssignDeploymentHost))))
-	mux.Handle("POST /deployments/{id}/delete", s.admin(s.csrfHTML(deployment(s.handleDeleteDeployment))))
-	mux.Handle("POST /deployments/{id}/protect", s.admin(s.csrfHTML(deployment(s.handleProtectSettings))))
-	mux.Handle("POST /deployments/{id}/protect-hint", s.admin(s.csrfHTML(deployment(s.handleProtectHint))))
-	mux.Handle("POST /deployments/{id}/keys", s.admin(s.csrfHTML(deployment(s.handleAddKeyForm))))
-	mux.Handle("POST /deployments/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(deployment(s.handleRevokeKeyForm))))
-	mux.Handle("POST /deployments/{id}/keys/{keyID}/delete", s.admin(s.csrfHTML(deployment(s.handleDeleteKeyForm))))
-	mux.Handle("POST /deployments/{id}/commands", s.admin(s.csrfHTML(deployment(s.handleCreateCommandForm))))
-	mux.Handle("POST /deployments/{id}/commands/{cmdID}/cancel", s.admin(s.csrfHTML(deployment(s.handleCancelCommandForm))))
-	mux.Handle("POST /deployments/{id}/commands/{cmdID}/reveal", s.admin(s.csrfHTML(deployment(s.handleRevealResult))))
+	mux.Handle("GET /deployments/new", s.admin(s.requireAdmin(http.HandlerFunc(s.handleDeploymentTypes))))
+	mux.Handle("GET /setup/{kind}", s.admin(s.requireAdmin(http.HandlerFunc(s.handleDeploymentType))))
+	mux.Handle("POST /setup/{kind}", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleCreateDeployment)))))
+	view := s.requireProject(store.AccessView, false)
+	edit := s.requireProject(store.AccessEdit, false)
+	decommission := s.requireProject(store.AccessDecommission, false)
+	deploy := s.requireProject(store.AccessEdit, true)
+	mux.Handle("GET /deployments/{id}", s.admin(view(s.handleDeployment)))
+	mux.Handle("GET /deployments/{id}/sites/{siteID}", s.admin(view(s.handleSite)))
+	mux.Handle("GET /deployments/{id}/sites/{siteID}/routes", s.admin(view(s.handleSiteRoutes)))
+	mux.Handle("POST /deployments/{id}/sites/{siteID}/exposure", s.admin(s.csrfHTML(edit(s.handleExposureForm))))
+	mux.Handle("GET /deployments/{id}/actions/{action}", s.admin(view(s.handleActionPage)))
+	mux.Handle("POST /deployments/{id}/host", s.admin(s.csrfHTML(deploy(s.handleAssignDeploymentHost))))
+	mux.Handle("POST /deployments/{id}/delete", s.admin(s.csrfHTML(decommission(s.handleDeleteDeployment))))
+	mux.Handle("POST /deployments/{id}/protect", s.admin(s.csrfHTML(edit(s.handleProtectSettings))))
+	mux.Handle("POST /deployments/{id}/protect-hint", s.admin(s.csrfHTML(view(s.handleProtectHint))))
+	mux.Handle("POST /deployments/{id}/keys", s.admin(s.csrfHTML(edit(s.handleAddKeyForm))))
+	mux.Handle("POST /deployments/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(edit(s.handleRevokeKeyForm))))
+	mux.Handle("POST /deployments/{id}/keys/{keyID}/delete", s.admin(s.csrfHTML(edit(s.handleDeleteKeyForm))))
+	mux.Handle("POST /deployments/{id}/commands", s.admin(s.csrfHTML(edit(s.handleCreateCommandForm))))
+	mux.Handle("POST /deployments/{id}/commands/{cmdID}/cancel", s.admin(s.csrfHTML(edit(s.handleCancelCommandForm))))
+	mux.Handle("POST /deployments/{id}/commands/{cmdID}/reveal", s.admin(s.csrfHTML(edit(s.handleRevealResult))))
+	mux.Handle("POST /deployments/{id}/access", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleProjectAccess)))))
+	mux.Handle("POST /deployments/{id}/access/remove", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleProjectAccessRemove)))))
 	mux.Handle("GET /deployments/created/{token}", s.admin(http.HandlerFunc(s.handleCreated)))
 	mux.Handle("GET /deployments/results/{token}", s.admin(http.HandlerFunc(s.handleResultPage)))
 
 	mux.HandleFunc("GET /projects", redirectToDeployments)
 	mux.HandleFunc("GET /projects/{rest...}", redirectToDeployments)
 
-	mux.Handle("GET /settings", s.admin(http.HandlerFunc(s.handleSettings)))
-	mux.Handle("GET /device-settings/{id}", s.admin(deployment(s.handleDeviceSettings)))
-	mux.Handle("POST /device-settings/{id}", s.admin(s.csrfHTML(deployment(s.handleDeviceSettingsForm))))
-	mux.Handle("POST /settings/security/password", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityPassword))))
-	mux.Handle("POST /settings/security/oidc", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityOIDC))))
-	mux.Handle("POST /settings/security/local", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityLocalLogin))))
-	mux.Handle("POST /settings/integrations/refresh", s.admin(s.csrfHTML(http.HandlerFunc(s.handleIntegrationsRefresh))))
-	mux.Handle("POST /settings/integrations/{kind}/enable", s.admin(s.csrfHTML(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /settings", s.admin(s.requireAdmin(http.HandlerFunc(s.handleSettings))))
+	mux.Handle("GET /users", s.admin(s.requireAdmin(http.HandlerFunc(s.handleUsers))))
+	mux.Handle("POST /users", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleCreateUser)))))
+	mux.Handle("POST /users/{id}/update", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleUpdateUser)))))
+	mux.Handle("POST /users/{id}/password", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleResetUserPassword)))))
+	mux.Handle("POST /users/{id}/groups", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleUserGroups)))))
+	mux.Handle("POST /users/{id}/delete", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleDeleteUser)))))
+	mux.Handle("GET /groups", s.admin(s.requireAdmin(http.HandlerFunc(s.handleGroups))))
+	mux.Handle("POST /groups", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleCreateGroup)))))
+	mux.Handle("POST /groups/{id}/update", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleUpdateGroup)))))
+	mux.Handle("POST /groups/{id}/members", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleGroupMembers)))))
+	mux.Handle("POST /groups/{id}/delete", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleDeleteGroup)))))
+	mux.Handle("GET /device-settings/{id}", s.admin(view(s.handleDeviceSettings)))
+	mux.Handle("POST /device-settings/{id}", s.admin(s.csrfHTML(edit(s.handleDeviceSettingsForm))))
+	mux.Handle("POST /settings/security/password", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleSecurityPassword)))))
+	mux.Handle("POST /settings/security/oidc", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleSecurityOIDC)))))
+	mux.Handle("POST /settings/security/local", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleSecurityLocalLogin)))))
+	mux.Handle("POST /settings/integrations/refresh", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleIntegrationsRefresh)))))
+	mux.Handle("POST /settings/integrations/{kind}/enable", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.handleIntegrationToggle(w, r, true)
-	}))))
-	mux.Handle("POST /settings/integrations/{kind}/disable", s.admin(s.csrfHTML(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	})))))
+	mux.Handle("POST /settings/integrations/{kind}/disable", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.handleIntegrationToggle(w, r, false)
-	}))))
+	})))))
 
 	if s.modules != nil {
 		for _, node := range s.modules.AllNodes() {
@@ -397,27 +411,6 @@ func (s *Server) trustedProxy(ip net.IP) bool {
 	return false
 }
 
-// requireLoadedDeployment keeps a deployment page closed while its integration
-// is disabled. The deployment is masked: the UI answers 404 as if it did not
-// exist. The admin API keeps the project reachable for cleanup.
-func (s *Server) requireLoadedDeployment(next http.HandlerFunc) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		project, ok := s.cfg.Store.Get(r.PathValue("id"))
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		kind := projectKind(project)
-		if !s.integrationDisabled(kind) {
-			next(w, r)
-			return
-		}
-		// A disabled integration is masked at the UI boundary: the deployment
-		// does not exist as far as the web console is concerned.
-		http.NotFound(w, r)
-	})
-}
-
 // requireIntegration closes a module's routes while the module is disabled,
 // matching the nav gate.
 func (s *Server) requireIntegration(kind string, next http.HandlerFunc) http.Handler {
@@ -447,10 +440,10 @@ func (s *Server) admin(h http.Handler) http.Handler {
 
 func (s *Server) adminAPI(h http.Handler) http.Handler {
 	if s.cfg.Auth != nil {
-		return s.cfg.Auth.APIMiddleware(h)
+		return s.cfg.Auth.APIMiddleware(s.requireAdminAPI(h))
 	}
 	if s.cfg.OIDC != nil {
-		return s.cfg.OIDC.APIMiddleware(h)
+		return s.cfg.OIDC.APIMiddleware(s.requireAdminAPI(h))
 	}
 	if s.cfg.DevNoAuth {
 		return h
@@ -565,16 +558,29 @@ func (s *Server) newBase(w http.ResponseWriter, r *http.Request, title, subtitle
 		Now:      s.now(),
 		DevMode:  s.cfg.DevNoAuth && s.cfg.Auth == nil && s.cfg.OIDC == nil,
 	}
-	b.Nav = s.navItems(active)
-	if sess, ok := oidcauth.SessionFromContext(r.Context()); ok {
-		b.SessionEmail = sess.Email
+	if p, ok := s.principal(r); ok {
+		b.Admin = p.Admin
+		b.CurrentUser = p.User.Username
+		b.SessionEmail = p.User.Email
 		if b.SessionEmail == "" {
-			b.SessionEmail = sess.Subject
+			b.SessionEmail = p.User.Username
 		}
 	}
+	b.Nav = s.navItems(active, b.Admin)
 	if s.cfg.Alerts != nil {
 		s.syncAlerts(s.cfg.Store.Snapshot())
-		b.AlertCount = s.cfg.Alerts.CountActive()
+		if b.Admin {
+			b.AlertCount = s.cfg.Alerts.CountActive()
+		} else {
+			for _, a := range s.cfg.Alerts.List() {
+				if a.ResolvedAt != nil || a.DismissedAt != nil || a.ProjectID == "" {
+					continue
+				}
+				if s.canViewProjectID(r, a.ProjectID) {
+					b.AlertCount++
+				}
+			}
+		}
 	}
 	return b
 }
@@ -603,6 +609,8 @@ type baseData struct {
 	DevicesCount int
 	AlertCount   int
 	SessionEmail string
+	Admin        bool
+	CurrentUser  string
 	DevMode      bool
 	Now          time.Time
 }

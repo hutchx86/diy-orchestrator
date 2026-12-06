@@ -387,11 +387,10 @@ func (s *Server) newestSettingsCommand(projectID string) *control.Command {
 
 func (s *Server) deviceSettingsPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, notice, errMsg string) deviceSettingsPage {
 	snapshot := s.cfg.Store.Snapshot()
-	_, _, _, alerts := s.buildDevices(snapshot)
+	s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Device settings", project.Name, "deployments")
 	base.BackURL = "/deployments/" + project.ID
-	base.DevicesCount = s.visibleDeploymentCount()
-	base.AlertCount = alerts
+	base.DevicesCount = s.visibleDeploymentCount(r)
 
 	kind := projectKind(project)
 	snap, cmd := s.latestDeviceSettings(project)

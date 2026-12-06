@@ -18,11 +18,23 @@ import (
 	"golang.org/x/oauth2"
 )
 
-type recordingIssuer struct{ subject, email string }
+type recordingIssuer struct {
+	subject, email string
+	provisioned    bool
+	groups         []string
+	name           string
+}
 
 func (r *recordingIssuer) IssueSession(w http.ResponseWriter, subject, email string) error {
 	r.subject, r.email = subject, email
 	return nil
+}
+
+func (r *recordingIssuer) ProvisionOIDC(subject, email, name string, groups []string) (string, error) {
+	r.provisioned = true
+	r.groups = append([]string(nil), groups...)
+	r.name = name
+	return subject, nil
 }
 
 // signRS256 builds a compact JWT by hand so the test needs no JOSE library.
@@ -55,8 +67,9 @@ func runCallback(t *testing.T, cfg Config, verified any) (*httptest.ResponseReco
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims := map[string]any{
 			"iss": issuer, "aud": "client", "sub": "user-1", "nonce": nonce,
-			"email": "admin@example.com",
-			"iat":   time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(),
+			"email": "admin@example.com", "name": "Admin User",
+			"groups": []string{"team-a", "admins"},
+			"iat":    time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(),
 		}
 		if verified != nil {
 			claims["email_verified"] = verified
@@ -116,6 +129,9 @@ func TestCallbackRequiresVerifiedEmailForAllowlist(t *testing.T) {
 			}
 			if issued && (sessions.subject != "user-1" || sessions.email != "admin@example.com") {
 				t.Fatalf("session = %+v", sessions)
+			}
+			if issued && (!sessions.provisioned || len(sessions.groups) != 2 || sessions.name != "Admin User") {
+				t.Fatalf("provisioning = %+v", sessions)
 			}
 		})
 	}

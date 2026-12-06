@@ -131,9 +131,6 @@ func (s *Server) buildDevices(projects []store.ProjectView) ([]deviceView, int, 
 		}
 		devices = append(devices, v)
 	}
-	if s.cfg.Alerts != nil {
-		alerts = s.cfg.Alerts.CountActive()
-	}
 	return devices, healthy, degraded, alerts
 }
 
@@ -271,10 +268,10 @@ type createdData struct {
 }
 
 func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, projects []store.ProjectView, errMsg string) deploymentsData {
-	projects = s.visibleDeploymentProjects(projects)
+	projects = s.accessibleProjects(r, s.visibleDeploymentProjects(projects))
 	base := s.newBase(w, r, "Deployments", fmt.Sprintf("%d enrolled", len(projects)), "deployments")
 	base.BackURL = "/"
-	base.DevicesCount = s.visibleDeploymentCount()
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	rows := make([]deploymentRow, 0, len(projects))
 	now := s.now()
 	window := s.cfg.Store.KeyRenewWindow()

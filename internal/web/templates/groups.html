@@ -1,0 +1,59 @@
+{{define "groups"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
+      {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
+
+      <section class="panel">
+        <div class="panel-head"><h2>New group</h2><span class="hint">project access</span></div>
+        <p class="hint">A project can grant several groups. The highest grant wins. Authentik groups are created at login and their membership is replaced on each login; local groups are managed here.</p>
+        <form method="post" action="/groups" class="grid-form">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label>Name<input name="name" required minlength="2" maxlength="64"></label>
+          <label class="check"><input type="checkbox" name="admin"> Members are administrators</label>
+          <button class="btn primary" type="submit">Create group</button>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Groups</h2><span class="hint">{{len .Groups}} groups</span></div>
+        <table class="projects-table">
+          <thead><tr><th>Group</th><th>Members</th><th>Membership</th><th>Settings</th><th></th></tr></thead>
+          <tbody>
+          {{range .Groups}}
+            <tr>
+              <td><div class="nm">{{.Name}}{{if .Admin}} <span class="pill ok">admin</span>{{end}}</div><div class="sub">{{.Source}}</div></td>
+              <td>{{if .MemberNames}}{{.MemberNames}}{{else}}<span class="hint">none</span>{{end}}</td>
+              <td>
+                <form method="post" action="/groups/{{.ID}}/members" class="compact-form">
+                  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                  {{range .MemberOptions}}<label class="check"><input type="checkbox" name="users" value="{{.ID}}" {{if .Checked}}checked{{end}}> {{.Username}}</label>{{else}}<span class="hint">No users yet</span>{{end}}
+                  <button class="btn small" type="submit">Save members</button>
+                </form>
+              </td>
+              <td>
+                <form method="post" action="/groups/{{.ID}}/update" class="compact-form">
+                  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                  <input name="name" value="{{.Name}}">
+                  <label class="check"><input type="checkbox" name="admin" {{if .Admin}}checked{{end}}> Admin group</label>
+                  <button class="btn small" type="submit">Save</button>
+                </form>
+              </td>
+              <td><form method="post" action="/groups/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger" type="submit">Delete</button></form></td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

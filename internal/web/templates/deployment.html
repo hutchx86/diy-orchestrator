@@ -10,6 +10,7 @@
       {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
       {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
       {{with .Outage}}<div class="alert warn"><strong>Last relay outage:</strong> {{.Start}} to {{.End}} ({{.Duration}}, {{.Failures}} failed reports).{{if .LastError}} Last error: <code>{{.LastError}}</code>.{{end}}{{if .Restarted}} The agent restarted during the outage.{{end}}</div>{{end}}
+      {{if not .CanEdit}}<div class="alert warn"><strong>View only.</strong> You can inspect this deployment but not change it.</div>{{end}}
 
       <section class="detail-card">
         <div class="detail-row">
@@ -233,6 +234,46 @@
         <h3>No control actions</h3>
         <p>The agent has not advertised capabilities yet.</p>
       </div>
+      {{end}}
+
+      {{if .CanManageAccess}}
+      <div class="section-head" id="access"><h2>Project access</h2><span class="hint">Administrators always have access. The highest grant wins.</span></div>
+      <section class="panel">
+        {{if .AccessRows}}
+        <table class="projects-table">
+          <thead><tr><th>Subject</th><th>Type</th><th>Level</th><th>Deploy</th><th></th></tr></thead>
+          <tbody>
+          {{range .AccessRows}}
+            <tr>
+              <td>{{.Name}}</td>
+              <td>{{.Type}}</td>
+              <td><span class="pill {{if eq .Level "decommission"}}bad{{else if eq .Level "edit"}}warn{{else}}ok{{end}}">{{.Level}}</span></td>
+              <td>{{if .CanDeploy}}yes{{else}}no{{end}}</td>
+              <td><form method="post" action="/deployments/{{$.Project.ID}}/access/remove"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="subject" value="{{.Subject}}"><button class="btn small danger" type="submit">Remove</button></form></td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+        {{else}}<p class="hint">No group or user grants. Only administrators can see this deployment.</p>{{end}}
+        <form method="post" action="/deployments/{{.Project.ID}}/access" class="grid-form">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label>Group or user
+            <select name="subject" required>
+              <optgroup label="Groups">{{range .AccessGroups}}<option value="group:{{.ID}}">{{.Name}}</option>{{end}}</optgroup>
+              <optgroup label="Users">{{range .AccessUsers}}<option value="user:{{.ID}}">{{.Username}}</option>{{end}}</optgroup>
+            </select>
+          </label>
+          <label>Access
+            <select name="level">
+              <option value="view">View only</option>
+              <option value="edit">Edit</option>
+              <option value="decommission">Decommission</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" name="can_deploy"> Can deploy</label>
+          <button class="btn primary" type="submit">Add or update</button>
+        </form>
+      </section>
       {{end}}
 
       <div class="section-head"><h2>Access keys</h2><span class="hint">The agent reports with a report key and polls commands with a control key.</span></div>

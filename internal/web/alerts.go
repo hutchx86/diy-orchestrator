@@ -9,6 +9,7 @@ import (
 	"time"
 
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
+	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -73,6 +74,13 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		if a.Kind != "" && s.integrationDisabled(a.Kind) {
 			continue
 		}
+		// A regular user sees only alerts for projects they can read. Global
+		// alerts stay with administrators.
+		if !s.isAdmin(r) {
+			if a.ProjectID == "" || !s.canViewProjectID(r, a.ProjectID) {
+				continue
+			}
+		}
 		active := a.ResolvedAt == nil && a.DismissedAt == nil
 		status := "active"
 		class := "ok"
@@ -103,6 +111,19 @@ func (s *Server) handleDismissAlert(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Alerts == nil {
 		http.Error(w, "alerts are not configured", http.StatusServiceUnavailable)
 		return
+	}
+	if !s.isAdmin(r) {
+		allowed := false
+		for _, a := range s.cfg.Alerts.List() {
+			if a.ID == r.PathValue("id") {
+				allowed = a.ProjectID != "" && s.canViewProjectID(r, a.ProjectID)
+				break
+			}
+		}
+		if !allowed {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	if err := s.cfg.Alerts.DismissBy(r.PathValue("id"), requestActor(r)); err != nil {
 		if err == alertstore.ErrNotFound {
@@ -209,6 +230,14 @@ func alertID(projectID, key string) string {
 }
 
 func requestActor(r *http.Request) string {
+	if p, ok := authn.PrincipalFromContext(r.Context()); ok {
+		if p.User.Email != "" {
+			return p.User.Email
+		}
+		if p.User.Username != "" {
+			return p.User.Username
+		}
+	}
 	if sess, ok := oidcauth.SessionFromContext(r.Context()); ok {
 		if sess.Email != "" {
 			return sess.Email

@@ -206,7 +206,7 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 		hosts = append(hosts, hostViewFor(p, now, count))
 	}
 	base := s.newBase(w, r, "Hosts", "Machines running the diy host agent.", "hosts")
-	base.DevicesCount = s.visibleDeploymentCount()
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	s.render(w, "hosts", hostsData{baseData: base, Hosts: hosts})
 }
 
@@ -225,7 +225,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	}
 	base := s.newBase(w, r, "Host", p.Name, "hosts")
 	base.BackURL = "/hosts"
-	base.DevicesCount = s.visibleDeploymentCount()
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	notice := ""
 	switch r.URL.Query().Get("queued") {
 	case "host.update":
@@ -707,7 +707,7 @@ func (s *Server) hostInstallDescriptor(kind string) (map[string]any, error) {
 func (s *Server) renderHostDeployPage(w http.ResponseWriter, r *http.Request, p store.ProjectView, data hostDeployData) {
 	base := s.newBase(w, r, "Add deployment", "Install an integration on "+p.Name, "hosts")
 	base.BackURL = "/hosts/" + p.ID
-	base.DevicesCount = s.visibleDeploymentCount()
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	data.baseData = base
 	s.render(w, "host_deploy", data)
 }

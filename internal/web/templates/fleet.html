@@ -55,7 +55,7 @@
       <div class="empty">
         <h3>No deployments enrolled</h3>
         <p>Choose a diy-suite project to issue its first report key.</p>
-        <a class="btn" href="/deployments/new" data-nav>New deployment</a>
+        {{if .Admin}}<a class="btn" href="/deployments/new" data-nav>New deployment</a>{{end}}
       </div>
       {{end}}
     </div>

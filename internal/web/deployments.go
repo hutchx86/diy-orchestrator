@@ -60,8 +60,8 @@ func (s *Server) visibleDeploymentProjects(projects []store.ProjectView) []store
 	return out
 }
 
-func (s *Server) visibleDeploymentCount() int {
-	return len(s.visibleDeploymentProjects(s.cfg.Store.Snapshot()))
+func (s *Server) visibleDeploymentCount(r *http.Request) int {
+	return len(s.accessibleProjects(r, s.visibleDeploymentProjects(s.cfg.Store.Snapshot())))
 }
 
 type deploymentTypeView struct {
@@ -113,11 +113,10 @@ func (s *Server) handleDeploymentTypes(w http.ResponseWriter, r *http.Request) {
 	for _, t := range allTypes {
 		types = append(types, deploymentTypeView{deploymentType: t, Count: counts[t.Path]})
 	}
-	_, _, _, alerts := s.buildDevices(snapshot)
+	s.buildDevices(snapshot)
 	base := s.newBase(w, r, "New deployment", "Choose the diy-suite project to deploy", "deployments")
 	base.BackURL = "/deployments"
-	base.DevicesCount = s.visibleDeploymentCount()
-	base.AlertCount = alerts
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	s.render(w, "deployment_types", deploymentTypesData{baseData: base, Types: types})
 }
 
@@ -132,11 +131,10 @@ func (s *Server) handleDeploymentType(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snapshot := s.cfg.Store.Snapshot()
-	_, _, _, alerts := s.buildDevices(snapshot)
+	s.buildDevices(snapshot)
 	base := s.newBase(w, r, typ.Name, typ.Summary, "deployments")
 	base.BackURL = "/deployments/new"
-	base.DevicesCount = s.visibleDeploymentCount()
-	base.AlertCount = alerts
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	s.render(w, "deployment_type", deploymentTypePage{baseData: base, Type: typ})
 }
 
@@ -360,11 +358,10 @@ func (s *Server) renderDeploymentForm(w http.ResponseWriter, r *http.Request, da
 	if data.HostManager {
 		data.Hosts = hostOptions(snapshot)
 	}
-	_, _, _, alerts := s.buildDevices(snapshot)
+	s.buildDevices(snapshot)
 	base := s.newBase(w, r, title, subtitle, "deployments")
 	base.BackURL = "/setup/" + data.Type.Path
-	base.DevicesCount = s.visibleDeploymentCount()
-	base.AlertCount = alerts
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	data.baseData = base
 	s.render(w, "deployment_form", data)
 }

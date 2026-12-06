@@ -13,6 +13,7 @@ import (
 
 	"github.com/hutchx86/diy-orchestrator/integrations"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
@@ -242,6 +243,13 @@ type deploymentPage struct {
 	Outage           *outageView
 	Notice           string
 	Error            string
+	CanEdit          bool
+	CanDecommission  bool
+	CanDeploy        bool
+	CanManageAccess  bool
+	AccessRows       []accessRow
+	AccessGroups     []authn.Group
+	AccessUsers      []authn.UserView
 }
 
 type actionGroup struct {
@@ -333,11 +341,11 @@ func (s *Server) handleDeployment(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/hosts/"+project.ID, http.StatusSeeOther)
 		return
 	}
-	notice := ""
+	notice := r.URL.Query().Get("notice")
 	if q := r.URL.Query().Get("queued"); q != "" {
 		notice = "Command queued: " + q
 	}
-	s.render(w, "deployment", s.deploymentPageData(w, r, project, notice, ""))
+	s.render(w, "deployment", s.deploymentPageData(w, r, project, notice, r.URL.Query().Get("error")))
 }
 
 func (s *Server) handleAssignDeploymentHost(w http.ResponseWriter, r *http.Request) {
@@ -420,14 +428,13 @@ func (s *Server) actionPageData(w http.ResponseWriter, r *http.Request, project 
 		}
 	}
 	snapshot := s.cfg.Store.Snapshot()
-	_, _, _, alerts := s.buildDevices(snapshot)
+	s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Deployment control", project.Name, "deployments")
 	base.BackURL = "/deployments/" + project.ID
 	if av.SiteID != "" {
 		base.BackURL = "/deployments/" + project.ID + "/sites/" + av.SiteID
 	}
-	base.DevicesCount = s.visibleDeploymentCount()
-	base.AlertCount = alerts
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	return actionPage{
 		baseData: base,
 		Project:  project,
@@ -572,11 +579,23 @@ func plural(s string) string {
 
 func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, notice, errMsg string) deploymentPage {
 	snapshot := s.cfg.Store.Snapshot()
-	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Deployment control", project.Name, "deployments")
 	base.BackURL = "/deployments"
-	base.DevicesCount = s.visibleDeploymentCount()
-	base.AlertCount = alerts
+	base.DevicesCount = s.visibleDeploymentCount(r)
+
+	principal, _ := s.principal(r)
+	level, canDeploy := projectGrant(project, principal)
+	canEdit := accessRank(level) >= accessRank(store.AccessEdit)
+	var accessRows []accessRow
+	var accessGroups []authn.Group
+	var accessUsers []authn.UserView
+	if principal.Admin {
+		accessRows = s.accessRows(project)
+		if s.cfg.Auth != nil {
+			accessGroups = s.cfg.Auth.Groups()
+			accessUsers = s.cfg.Auth.Users()
+		}
+	}
 
 	kind := projectKind(project)
 	hostID, hostName := "", ""
@@ -682,7 +701,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		HostID:           hostID,
 		HostName:         hostName,
 		Hosts:            hosts,
-		CanReassign:      project.HostInstall == nil,
+		CanReassign:      project.HostInstall == nil && canEdit && canDeploy,
 		Endpoint:         s.reportEndpoint(r),
 		LastReport:       last,
 		Capabilities:     caps,
@@ -712,6 +731,13 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		Outage:           s.activeOutageView(project, s.now()),
 		Notice:           notice,
 		Error:            errMsg,
+		CanEdit:          canEdit,
+		CanDecommission:  accessRank(level) >= accessRank(store.AccessDecommission),
+		CanDeploy:        canEdit && canDeploy,
+		CanManageAccess:  principal.Admin,
+		AccessRows:       accessRows,
+		AccessGroups:     accessGroups,
+		AccessUsers:      accessUsers,
 	}
 }
 

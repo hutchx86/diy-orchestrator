@@ -1,0 +1,206 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hutchx86/diy-orchestrator/internal/authn"
+	"github.com/hutchx86/diy-orchestrator/internal/store"
+)
+
+func TestProjectGrantHighestWins(t *testing.T) {
+	project := store.ProjectView{Access: []store.AccessGrant{
+		{GroupID: "g1", Level: store.AccessView},
+		{GroupID: "g2", Level: store.AccessEdit, CanDeploy: true},
+		{UserID: "u1", Level: store.AccessDecommission},
+		{UserID: "other", Level: store.AccessDecommission},
+	}}
+	p := authn.Principal{
+		User:   authn.UserView{ID: "u1"},
+		Groups: []authn.Group{{ID: "g1"}, {ID: "g2"}},
+	}
+	level, canDeploy := projectGrant(project, p)
+	if level != store.AccessDecommission || !canDeploy {
+		t.Fatalf("grant = %q deploy=%v, want decommission/true", level, canDeploy)
+	}
+	if !canProject(project, p, store.AccessEdit) || !canProject(project, p, store.AccessDecommission) {
+		t.Fatal("hierarchical access was not applied")
+	}
+	other := authn.Principal{User: authn.UserView{ID: "u2"}}
+	if canProject(project, other, store.AccessView) {
+		t.Fatal("unrelated user got access")
+	}
+}
+
+func TestProjectAccessFiltersListsAndRoutes(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	auth, err := authn.New(t.TempDir()+"/auth.json", bytes.Repeat([]byte{5}, 32), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.SetPassword("admin", "admin-password-123"); err != nil {
+		t.Fatal(err)
+	}
+	group, err := auth.CreateGroup("team-a", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice, err := auth.CreateUser("alice", "Alice", "alice@example.test", "alice-password-123", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.SetUserGroups(alice.ID, []string{group.ID}); err != nil {
+		t.Fatal(err)
+	}
+	bob, err := auth.CreateUser("bob", "Bob", "bob@example.test", "bob-password-123", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.Auth = auth
+	srv.cfg.DevNoAuth = false
+
+	alpha, _ := project(t, st, "alpha", "diy-port")
+	beta, _ := project(t, st, "beta", "diy-key")
+	gamma, _ := project(t, st, "gamma", "diy-switch")
+	delta, _ := project(t, st, "delta", "diy-port")
+	if err := st.SetProjectAccess(alpha.ID, []store.AccessGrant{{GroupID: group.ID, Level: store.AccessView}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProjectAccess(beta.ID, []store.AccessGrant{{UserID: alice.ID, Level: store.AccessEdit, CanDeploy: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProjectAccess(delta.ID, []store.AccessGrant{{UserID: bob.ID, Level: store.AccessView}}); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := srv.Handler()
+
+	// Alice sees her group project and her direct project, never gamma.
+	rr := requestAs(t, handler, auth, alice.ID, http.MethodGet, "/deployments", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("alice deployments = %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"alpha", "beta"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("alice deployment list missing %s", want)
+		}
+	}
+	for _, hidden := range []string{"gamma", "delta"} {
+		if strings.Contains(body, hidden) {
+			t.Errorf("alice deployment list leaked %s", hidden)
+		}
+	}
+	if strings.Contains(body, `href="/users"`) || strings.Contains(body, `href="/settings"`) {
+		t.Error("non-admin nav exposed admin pages")
+	}
+
+	// Direct user grant reaches a user with no group.
+	rr = requestAs(t, handler, auth, bob.ID, http.MethodGet, "/deployments/"+delta.ID, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bob direct grant detail = %d", rr.Code)
+	}
+	rr = requestAs(t, handler, auth, bob.ID, http.MethodGet, "/deployments/"+alpha.ID, nil)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("bob read another group's project = %d, want 404", rr.Code)
+	}
+
+	// Missing grants are masked, not shown as 403.
+	rr = requestAs(t, handler, auth, alice.ID, http.MethodGet, "/deployments/"+gamma.ID, nil)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("alice read ungranted project = %d, want 404", rr.Code)
+	}
+
+	// View access cannot mutate; edit can reach the handler.
+	rr = postAs(t, handler, auth, alice.ID, "/deployments/"+alpha.ID+"/keys", url.Values{"name": {"view"}})
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("view-only key create = %d, want 404", rr.Code)
+	}
+	rr = postAs(t, handler, auth, alice.ID, "/deployments/"+beta.ID+"/keys", url.Values{"name": {"edit"}})
+	if rr.Code == http.StatusNotFound || rr.Code == http.StatusForbidden {
+		t.Fatalf("edit key create = %d, want handler response", rr.Code)
+	}
+
+	// Admin pages and every project remain admin-only.
+	rr = requestAs(t, handler, auth, alice.ID, http.MethodGet, "/users", nil)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("non-admin /users = %d, want 403", rr.Code)
+	}
+	rr = requestAs(t, handler, auth, "admin", http.MethodGet, "/users", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("admin /users = %d", rr.Code)
+	}
+	rr = requestAs(t, handler, auth, "admin", http.MethodGet, "/deployments/"+gamma.ID, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("admin detail = %d", rr.Code)
+	}
+
+	// Fleet shows only accessible cards.
+	rr = requestAs(t, handler, auth, alice.ID, http.MethodGet, "/", nil)
+	body = rr.Body.String()
+	if !strings.Contains(body, "alpha") || !strings.Contains(body, "beta") {
+		t.Error("fleet lost accessible projects")
+	}
+	if strings.Contains(body, "gamma") || strings.Contains(body, "delta") {
+		t.Error("fleet leaked another project")
+	}
+}
+
+func requestAs(t *testing.T, handler http.Handler, auth *authn.Manager, userID, method, path string, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	session, err := auth.NewSessionValue(userID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body *strings.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	} else {
+		body = strings.NewReader("")
+	}
+	req := httptest.NewRequest(method, path, body)
+	req.AddCookie(&http.Cookie{Name: "diyo_session", Value: session})
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	return rr
+}
+
+func postAs(t *testing.T, handler http.Handler, auth *authn.Manager, userID, path string, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	session, err := auth.NewSessionValue(userID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrfReq := httptest.NewRequest(http.MethodGet, "/csrf", nil)
+	csrfReq.AddCookie(&http.Cookie{Name: "diyo_session", Value: session})
+	csrfRR := httptest.NewRecorder()
+	handler.ServeHTTP(csrfRR, csrfReq)
+	var token struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(csrfRR.Body.Bytes(), &token); err != nil || token.Token == "" {
+		t.Fatalf("csrf token: %v %s", err, csrfRR.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-CSRF-Token", token.Token)
+	req.AddCookie(&http.Cookie{Name: "diyo_session", Value: session})
+	for _, c := range csrfRR.Result().Cookies() {
+		if c.Name == "diyo_csrf" {
+			req.AddCookie(c)
+		}
+	}
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	return rr
+}

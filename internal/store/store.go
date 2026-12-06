@@ -63,6 +63,22 @@ type HostInstall struct {
 }
 
 // Project is the persisted enrollment record.
+// Access levels, ordered from read-only to destructive.
+const (
+	AccessView         = "view"
+	AccessEdit         = "edit"
+	AccessDecommission = "decommission"
+)
+
+// AccessGrant gives one group or one user a level on a project. Exactly one of
+// GroupID and UserID is set. CanDeploy is granted per project.
+type AccessGrant struct {
+	GroupID   string `json:"group_id,omitempty"`
+	UserID    string `json:"user_id,omitempty"`
+	Level     string `json:"level"`
+	CanDeploy bool   `json:"can_deploy,omitempty"`
+}
+
 type Project struct {
 	ID           string       `json:"id"`
 	Name         string       `json:"name"`
@@ -72,6 +88,8 @@ type Project struct {
 	CreatedAt    time.Time    `json:"created_at"`
 	Keys         []apikey.Key `json:"keys"`
 	LastReportAt *time.Time   `json:"last_report_at,omitempty"`
+	// Access grants group and user access to this project. Admins bypass it.
+	Access []AccessGrant `json:"access,omitempty"`
 
 	// Report is the latest report, also stored in reports/<id>.json. History is
 	// the in-memory tail of the samples table in orchestrator.db; HistoryTimes
@@ -97,6 +115,7 @@ type ProjectView struct {
 	CreatedAt    time.Time            `json:"created_at"`
 	Keys         []apikey.PublicKey   `json:"keys"`
 	LastReportAt *time.Time           `json:"last_report_at,omitempty"`
+	Access       []AccessGrant        `json:"access,omitempty"`
 	Report       *info.DeviceInfo     `json:"report,omitempty"`
 	History      []map[string]float64 `json:"-"`
 	HistoryTimes []time.Time          `json:"-"`
@@ -397,6 +416,48 @@ func (s *Store) AddKey(projectID, name string, scopes []string, ttl time.Duratio
 // escape hatch for an enrollment that was never completed, so it requires no
 // report and no advertised capability. The removed keys stop working on the
 // next request because keyIndex no longer names the project.
+// SetProjectAccess replaces the project's group and user grants. Exactly one
+// subject per grant and one grant per subject are enforced here.
+func (s *Store) SetProjectAccess(id string, grants []AccessGrant) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[id]
+	if !ok {
+		return ErrNotFound
+	}
+	clean := make([]AccessGrant, 0, len(grants))
+	seen := make(map[string]bool, len(grants))
+	for _, g := range grants {
+		g.GroupID = strings.TrimSpace(g.GroupID)
+		g.UserID = strings.TrimSpace(g.UserID)
+		g.Level = strings.TrimSpace(g.Level)
+		if (g.GroupID == "") == (g.UserID == "") {
+			return fmt.Errorf("store: grant must name exactly one group or user")
+		}
+		switch g.Level {
+		case AccessView, AccessEdit, AccessDecommission:
+		default:
+			return fmt.Errorf("store: unknown access level %q", g.Level)
+		}
+		key := "g:" + g.GroupID
+		if g.UserID != "" {
+			key = "u:" + g.UserID
+		}
+		if seen[key] {
+			return fmt.Errorf("store: duplicate grant for %s", key[2:])
+		}
+		seen[key] = true
+		clean = append(clean, g)
+	}
+	old := p.Access
+	p.Access = clean
+	if err := s.saveLocked(); err != nil {
+		p.Access = old
+		return err
+	}
+	return nil
+}
+
 func (s *Store) DeleteProject(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1055,6 +1116,7 @@ func (p *Project) view() ProjectView {
 		CreatedAt:    p.CreatedAt,
 		Keys:         keys,
 		LastReportAt: p.LastReportAt,
+		Access:       append([]AccessGrant(nil), p.Access...),
 		Report:       p.Report,
 		History:      history,
 		HistoryTimes: times,

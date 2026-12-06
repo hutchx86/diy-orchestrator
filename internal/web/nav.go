@@ -35,14 +35,42 @@ func coreNodes() []modules.Node {
 
 // navItems builds the sidebar from the module registry, with the integration
 // registry deciding whether a gated builtin has any contributor.
-func (s *Server) navItems(active string) []navItem {
+func (s *Server) navItems(active string, admin bool) []navItem {
 	if s.modules == nil {
 		return nil
 	}
 	gate := func(node modules.Node) bool {
 		return s.integrations != nil && s.integrations.ReferencesNode(node.Key)
 	}
-	return navTree(s.modules.NavWithGate(gate), active)
+	items := navTree(s.modules.NavWithGate(gate), active)
+	if !admin {
+		kept := items[:0]
+		for _, item := range items {
+			if item.Key != "settings" && item.Key != "hosts" {
+				kept = append(kept, item)
+			}
+		}
+		return kept
+	}
+	// Account management is core and admin-only, so it is appended here rather
+	// than registered as a module.
+	extra := []navItem{
+		{Key: "users", Label: "Users", Href: "/users", On: active == "users"},
+		{Key: "groups", Label: "Groups", Href: "/groups", On: active == "groups"},
+	}
+	out := make([]navItem, 0, len(items)+len(extra))
+	inserted := false
+	for _, item := range items {
+		if item.Key == "settings" && !inserted {
+			out = append(out, extra...)
+			inserted = true
+		}
+		out = append(out, item)
+	}
+	if !inserted {
+		out = append(out, extra...)
+	}
+	return out
 }
 
 func navTree(items []modules.NavItem, active string) []navItem {

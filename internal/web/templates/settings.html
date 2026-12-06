@@ -51,7 +51,7 @@
       <section class="panel">
         <div class="panel-head"><h2>Administrator access</h2><span class="hint">local fallback</span></div>
         {{with .Auth}}
-        <p class="hint">Signed in as <b>{{.Username}}</b>. The password is stored as a salted PBKDF2-HMAC-SHA256 hash in the state directory, never as plaintext.</p>
+        <p class="hint">Signed in as <b>{{$.CurrentUser}}</b>. The password is stored as a salted PBKDF2-HMAC-SHA256 hash in the state directory, never as plaintext.</p>
         <form method="post" action="/settings/security/password" class="grid-form">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
           <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
