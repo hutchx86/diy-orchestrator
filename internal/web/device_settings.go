@@ -65,6 +65,7 @@ type settingsModule struct {
 
 type settingsTarget struct {
 	Kind        string   `json:"kind"`
+	Instance    string   `json:"instance"`
 	EnvFile     string   `json:"env_file"`
 	EnvWritable bool     `json:"env_writable"`
 	Restart     string   `json:"restart"`
@@ -127,6 +128,23 @@ type deviceSettingsPage struct {
 	LastError     string
 	Notice        string
 	Error         string
+
+	Model         string
+	ModelOptions  []string
+	ModelBlocked  string
+	ModelInstance string
+	ModelCanApply bool
+}
+
+// currentModel turns the reported platform into the catalog choice.
+func currentModel(project store.ProjectView) string {
+	if project.Report == nil || project.Report.Instance.Model == "" {
+		return ""
+	}
+	if strings.Contains(strings.ToUpper(project.Report.Instance.Model), "X") {
+		return "AI Port X"
+	}
+	return "AI Port"
 }
 
 func isDeviceSettingsAction(name string) bool {
@@ -392,6 +410,28 @@ func (s *Server) deviceSettingsPageData(w http.ResponseWriter, r *http.Request, 
 		data.System = settingsSystemViews(snap)
 		if cmd != nil && cmd.CompletedAt != nil {
 			data.LastRefreshed = cmd.CompletedAt.Format("2006-01-02 15:04:05")
+		}
+	}
+	if kind == "diy-port" {
+		if action, ok := s.integrations.FindAction(kind, "instance.model"); ok {
+			for _, field := range action.Fields {
+				if field.Name == "model" {
+					data.ModelOptions = field.Options
+					break
+				}
+			}
+			data.ModelInstance = data.Target.Instance
+			data.Model = currentModel(project)
+			cameras := countEntities(project, "camera")
+			switch {
+			case !hasCapability(project, "instance.model"):
+				data.ModelBlocked = "This agent has not advertised model switching. Update the diy-port agent to use it."
+			case cameras > 0:
+				data.ModelBlocked = fmt.Sprintf("%d camera(s) are paired. Unpair every camera before switching the model.", cameras)
+			case data.ModelInstance == "":
+				data.ModelBlocked = "The agent did not report its instance name. Reload the settings."
+			}
+			data.ModelCanApply = data.ModelBlocked == ""
 		}
 	}
 	if newest := s.newestSettingsCommand(project.ID); newest != nil {

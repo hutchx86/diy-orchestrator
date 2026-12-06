@@ -194,67 +194,6 @@ func TestProjectPage(t *testing.T) {
 	}
 }
 
-func TestProjectPageModelSwitchBlockedByCamera(t *testing.T) {
-	now := time.Now().UTC()
-	srv, st := testServer(t, 60, now)
-	p, _ := project(t, st, "port-1", "diy-port")
-	d := infoFrom(reportBody("diy-port", now))
-	d.Capabilities = []string{"instance.model"}
-	d.Entities = []info.Entity{{ID: "cam-1", Kind: "camera", Name: "front-door", Health: "ok"}}
-	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
-		t.Fatal(err)
-	}
-
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID+"/actions/instance.model", nil))
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d", rr.Code)
-	}
-	body := rr.Body.String()
-	for _, want := range []string{"Set advertised model", "AI Port X", "camera(s) are paired"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("model action page missing %q", want)
-		}
-	}
-	if strings.Contains(body, "New device name") {
-		t.Error("model action page still offers a name change")
-	}
-}
-
-func TestProjectPageModelAvailable(t *testing.T) {
-	now := time.Now().UTC()
-	srv, st := testServer(t, 60, now)
-	p, _ := project(t, st, "port-1", "diy-port")
-	d := infoFrom(reportBody("diy-port", now))
-	d.Capabilities = []string{"instance.model"}
-	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
-		t.Fatal(err)
-	}
-	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil)).Body.String()
-	if !strings.Contains(body, "Set advertised model") || !strings.Contains(body, "AI Port X") {
-		t.Fatal("available model action is missing")
-	}
-	if strings.Contains(body, "has not advertised model switching") {
-		t.Fatal("available model action is shown as unavailable")
-	}
-}
-
-func TestProjectPageModelPromptsForAgentUpdate(t *testing.T) {
-	now := time.Now().UTC()
-	srv, st := testServer(t, 60, now)
-	p, _ := project(t, st, "port-1", "diy-port")
-	d := infoFrom(reportBody("diy-port", now))
-	d.Capabilities = []string{"instance.create", "instance.restart"}
-	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
-		t.Fatal(err)
-	}
-	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil)).Body.String()
-	for _, want := range []string{"Set advertised model", "has not advertised model switching"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("model placeholder missing %q", want)
-		}
-	}
-}
-
 func TestRebootIsInterruptiveNotDestructive(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)

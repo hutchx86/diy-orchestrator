@@ -544,3 +544,5 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
 
 .protect-hint { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .protect-hint-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; }
+
+.settings-model .inline-form select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--ink); font: inherit; font-size: 13px; }

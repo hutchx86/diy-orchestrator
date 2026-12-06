@@ -11,6 +11,7 @@ import (
 
 	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
+	"github.com/hutchx86/diy-orchestrator/internal/info"
 )
 
 func controlAction(kind, name string) (control.Action, bool) {
@@ -64,7 +65,8 @@ func testSettingsSnapshot() map[string]any {
 			},
 		},
 		"target": map[string]any{
-			"kind": "systemd", "env_file": "/etc/diy-port/instances/main/diyport.env",
+			"kind": "systemd", "instance": "main",
+			"env_file":     "/etc/diy-port/instances/main/diyport.env",
 			"env_writable": true, "restart": "systemctl restart aiport-instance-main.service",
 		},
 	}
@@ -334,5 +336,69 @@ func TestDeviceSettingsAutoLoadsOnOpen(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("settings.get queued %d times, want once", count)
+	}
+}
+
+func TestDeviceSettingsShowsModelSwitch(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart", "instance.model")
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+
+	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
+	for _, want := range []string{"Advertised model", "AI Port X", "Apply model"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("device settings missing %q", want)
+		}
+	}
+	if strings.Contains(body, "has not advertised model switching") {
+		t.Error("model switch is shown as unavailable")
+	}
+}
+
+func TestDeviceSettingsModelBlockedByCamera(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	d := infoFrom(reportBody("diy-port", now))
+	d.Capabilities = []string{"settings.get", "settings.set", "settings.restart", "instance.model"}
+	d.Entities = []info.Entity{{ID: "cam-1", Kind: "camera", Health: "ok"}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+
+	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
+	if !strings.Contains(body, "camera(s) are paired") {
+		t.Fatal("model switch does not explain the camera block")
+	}
+}
+
+func TestDeviceSettingsModelPromptsForAgentUpdate(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart")
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+
+	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
+	if !strings.Contains(body, "has not advertised model switching") {
+		t.Fatal("model switch does not ask for an agent update")
+	}
+}
+
+func TestDeploymentPageKeepsModelUnderDeviceSettings(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "instance.model")
+	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil)).Body.String()
+	if strings.Contains(body, "Set advertised model") {
+		t.Fatal("model switch is still on the deployment page")
+	}
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID+"/actions/instance.model", nil))
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/device-settings/"+p.ID {
+		t.Fatalf("model action page = %d location %q", rr.Code, rr.Header().Get("Location"))
 	}
 }
