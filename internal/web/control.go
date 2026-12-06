@@ -204,6 +204,7 @@ type deploymentPage struct {
 	ManageTitle      string
 	Groups           []actionGroup
 	Usage            []usageView
+	Panels           []integrations.Panel
 	Inference        *integrations.Inference
 	Keys             []keyRow
 	Commands         []commandView
@@ -658,6 +659,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		ManageTitle:      manageTitle,
 		Groups:           groups,
 		Usage:            s.buildUsage(project),
+		Panels:           s.buildPanels(project, kind),
 		Inference:        s.buildInference(project),
 		Keys:             keyRows(project, s.now(), s.cfg.Store.KeyRenewWindow()),
 		Commands:         commands,

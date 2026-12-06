@@ -12,3 +12,11 @@ func (s *Server) buildInference(project store.ProjectView) *integrations.Inferen
 	}
 	return nil
 }
+
+// buildPanels asks a manifest-backed integration for generic tables.
+func (s *Server) buildPanels(project store.ProjectView, kind string) []integrations.Panel {
+	if provider, ok := s.integrations.PanelsFor(kind); ok {
+		return provider.Panels(project)
+	}
+	return nil
+}

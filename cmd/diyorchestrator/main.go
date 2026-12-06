@@ -23,6 +23,7 @@ import (
 
 	"github.com/hutchx86/diy-orchestrator/integrations"
 	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
+	"github.com/hutchx86/diy-orchestrator/integrations/spec"
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
@@ -70,6 +71,7 @@ func run() error {
 		oidcUnverified      = flag.Bool("oidc-allow-unverified-email", false, "accept allowlisted emails the provider does not mark email_verified (or DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL=1)")
 		alertWebhook        = flag.String("alert-webhook", "", "URL for alert lifecycle webhook events")
 		disableIntegrations = flag.String("disable-integrations", "", `comma-separated integration kinds to hide, or "all"`)
+		integrationDir      = flag.String("integration-dir", "", "directory of drop-in integration manifests (or DIY_ORCH_INTEGRATION_DIR)")
 	)
 	flag.Parse()
 
@@ -108,6 +110,9 @@ func run() error {
 	}
 	if *disableIntegrations == "" {
 		*disableIntegrations = os.Getenv("DIY_ORCH_DISABLE_INTEGRATIONS")
+	}
+	if *integrationDir == "" {
+		*integrationDir = os.Getenv("DIY_ORCH_INTEGRATION_DIR")
 	}
 	if !*resetLocal && envBool("DIY_ORCHESTRATOR_RESET_LOCAL_PASSWORD") {
 		*resetLocal = true
@@ -228,7 +233,18 @@ func run() error {
 		}
 	}
 
-	integrationRegistry, err := builtin.New()
+	items := builtin.Items()
+	if *integrationDir != "" {
+		discovered, errs := spec.LoadDir(*integrationDir)
+		for _, err := range errs {
+			log.Printf("diy-orchestrator: integration manifest rejected: %v", err)
+		}
+		if len(discovered) > 0 {
+			log.Printf("diy-orchestrator: loaded %d integration manifest(s) from %s", len(discovered), *integrationDir)
+		}
+		items = append(items, discovered...)
+	}
+	integrationRegistry, err := integrations.New(items...)
 	if err != nil {
 		return fmt.Errorf("integrations: %w", err)
 	}

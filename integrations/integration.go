@@ -109,6 +109,32 @@ type EntityMetaProvider interface {
 	EntityMeta(store.ProjectView) (label string, count int)
 }
 
+// PanelColumn is one column in a generic integration panel.
+type PanelColumn struct {
+	Label string
+}
+
+// PanelRow is one row in a generic integration panel.
+type PanelRow struct {
+	Cells []string
+	Class string
+}
+
+// Panel is a generic table the core can render for an integration that only
+// supplies a manifest. No integration-specific template is needed.
+type Panel struct {
+	Title   string
+	Sub     string
+	Empty   string
+	Columns []PanelColumn
+	Rows    []PanelRow
+}
+
+// PanelProvider is implemented by integrations that render generic panels.
+type PanelProvider interface {
+	Panels(store.ProjectView) []Panel
+}
+
 // Registry resolves a kind to its integration. Disabling a kind hides it from
 // the catalog and every provider lookup without changing the validated set.
 type Registry struct {
@@ -447,6 +473,17 @@ func (r *Registry) InferenceFor(kind string) (InferenceProvider, bool) {
 		return nil, false
 	}
 	provider, ok := r.byKind[kind].(InferenceProvider)
+	return provider, ok
+}
+
+// PanelsFor returns the generic panel provider for a kind.
+func (r *Registry) PanelsFor(kind string) (PanelProvider, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if !r.enabledLocked(kind) {
+		return nil, false
+	}
+	provider, ok := r.byKind[kind].(PanelProvider)
 	return provider, ok
 }
 

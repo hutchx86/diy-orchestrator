@@ -147,6 +147,22 @@
       {{end}}
       {{end}}
 
+      {{range .Panels}}
+      <div class="section-head"><h2>{{.Title}}</h2>{{if .Sub}}<span class="hint">{{.Sub}}</span>{{end}}</div>
+      {{if .Rows}}
+      <section class="panel flush">
+        <table class="projects-table">
+          <thead><tr>{{range .Columns}}<th>{{.Label}}</th>{{end}}</tr></thead>
+          <tbody>
+            {{range .Rows}}<tr{{if .Class}} class="{{.Class}}"{{end}}>{{range .Cells}}<td>{{.}}</td>{{end}}</tr>{{end}}
+          </tbody>
+        </table>
+      </section>
+      {{else}}
+      <div class="empty"><h3>{{.Empty}}</h3></div>
+      {{end}}
+      {{end}}
+
       {{if .SettingsParity}}
       <div class="section-head">
         <h2>Device settings</h2><span class="hint">The same catalog and values the local console edits.</span>

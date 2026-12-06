@@ -1,0 +1,134 @@
+package spec
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/hutchx86/diy-orchestrator/integrations"
+	"github.com/hutchx86/diy-orchestrator/internal/info"
+	"github.com/hutchx86/diy-orchestrator/internal/store"
+)
+
+const testManifest = `{
+  "schema": "diy.orchestrator.integration/v1",
+  "id": "diy-demo",
+  "kind": "diy-demo",
+  "path": "diy-demo",
+  "name": "diy-demo",
+  "class": "k-other",
+  "nav_nodes": ["deployments"],
+  "primary_metric": "demo.value",
+  "install": {
+    "script": "install.sh",
+    "script_name": "diy-demo.sh",
+    "console": "ignored"
+  },
+  "actions": [
+    {
+      "name": "demo.ping",
+      "group": "Demo",
+      "label": "Ping",
+      "fields": [{"name": "message", "label": "Message", "type": "text", "required": true}]
+    }
+  ],
+  "entity": {"kind": "widget", "label": "Widgets"},
+  "panels": [
+    {
+      "title": "Widgets",
+      "entity_kind": "widget",
+      "columns": [
+        {"label": "Name", "source": "name"},
+        {"label": "Health", "source": "health"},
+        {"label": "Status", "source": "state:status"},
+        {"label": "Value", "source": "metric:value"}
+      ]
+    }
+  ]
+}`
+
+func writeManifest(t *testing.T, dir, manifest, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "integration.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "install.sh"), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadManifest(t *testing.T) {
+	dir := t.TempDir()
+	writeManifest(t, dir, testManifest, "#!/bin/sh\nexit 0\n")
+	items, errs := LoadDir(dir)
+	if len(errs) != 0 {
+		t.Fatalf("errors: %v", errs)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %d", len(items))
+	}
+	item := items[0]
+	meta := item.Metadata()
+	if meta.Kind != "diy-demo" || meta.Path != "diy-demo" || meta.Class != "k-other" {
+		t.Fatalf("metadata = %+v", meta)
+	}
+	if got := item.NavNodes(); len(got) != 1 || got[0] != "deployments" {
+		t.Fatalf("nav nodes = %v", got)
+	}
+	if item.PrimaryMetric() != "demo.value" {
+		t.Fatalf("primary metric = %q", item.PrimaryMetric())
+	}
+	install := item.Install()
+	if install.ScriptName != "diy-demo.sh" || len(install.Script) == 0 {
+		t.Fatalf("install = %+v", install)
+	}
+	actions := item.Actions()
+	if len(actions) != 1 || actions[0].Name != "demo.ping" || len(actions[0].Fields) != 1 {
+		t.Fatalf("actions = %+v", actions)
+	}
+
+	project := store.ProjectView{Report: &info.DeviceInfo{Entities: []info.Entity{{
+		ID: "w1", Kind: "widget", Name: "W1", Health: "ok",
+		States:  []info.State{{Key: "status", Value: "ready", Severity: "ok"}},
+		Metrics: []info.Metric{{Key: "value", Value: 7, Unit: "count"}},
+	}}}}
+	entityMeta, ok := item.(integrations.EntityMetaProvider)
+	if !ok {
+		t.Fatal("manifest integration does not provide entity metadata")
+	}
+	label, count := entityMeta.EntityMeta(project)
+	if label != "Widgets" || count != 1 {
+		t.Fatalf("entity meta = %q %d", label, count)
+	}
+	panelProvider, ok := item.(integrations.PanelProvider)
+	if !ok {
+		t.Fatal("manifest integration does not provide panels")
+	}
+	panels := panelProvider.Panels(project)
+	if len(panels) != 1 || len(panels[0].Rows) != 1 {
+		t.Fatalf("panels = %+v", panels)
+	}
+	cells := panels[0].Rows[0].Cells
+	if len(cells) != 4 || cells[0] != "W1" || cells[2] != "ready" || cells[3] != "7" {
+		t.Fatalf("row = %v", cells)
+	}
+}
+
+func TestLoadManifestRejectsBadSchemaAndEscape(t *testing.T) {
+	dir := t.TempDir()
+	bad := `{"schema":"other/v1","kind":"diy-demo"}`
+	writeManifest(t, dir, bad, "#!/bin/sh\n")
+	if _, errs := LoadDir(dir); len(errs) == 0 {
+		t.Fatal("bad schema was accepted")
+	}
+
+	dir = t.TempDir()
+	escape := `{
+      "schema":"diy.orchestrator.integration/v1","kind":"diy-demo","path":"diy-demo",
+      "install":{"script":"../escape.sh"}
+    }`
+	writeManifest(t, dir, escape, "#!/bin/sh\n")
+	if _, errs := LoadDir(dir); len(errs) == 0 {
+		t.Fatal("escaping install script was accepted")
+	}
+}

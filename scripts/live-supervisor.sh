@@ -62,8 +62,12 @@ while true; do
   if [ -n "${DIY_ORCH_DISABLE_INTEGRATIONS:-}" ]; then
     disable_args=(-disable-integrations "$DIY_ORCH_DISABLE_INTEGRATIONS")
   fi
-  "$BIN" "${plain_args[@]}" "${host_args[@]}" "${disable_args[@]}" -listen "$LISTEN" -state-dir "$STATE" \
-    -public-url "$PUBLIC_URL" >>"$LOG" 2>&1 &
+  integration_args=()
+  if [ -n "${DIY_ORCH_INTEGRATION_DIR:-}" ]; then
+    integration_args=(-integration-dir "$DIY_ORCH_INTEGRATION_DIR")
+  fi
+  "$BIN" "${plain_args[@]}" "${host_args[@]}" "${disable_args[@]}" "${integration_args[@]}" \
+    -listen "$LISTEN" -state-dir "$STATE" -public-url "$PUBLIC_URL" >>"$LOG" 2>&1 &
   app=$!
 
   "$RELAY_BIN" -listen "$RELAY" -target "$LISTEN" >>"$LOG" 2>&1 &

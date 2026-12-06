@@ -11,16 +11,22 @@ import (
 	"github.com/hutchx86/diy-orchestrator/integrations/diyswitch"
 )
 
-// New returns the built-in integration registry.
-func New() (*integrations.Registry, error) {
-	return integrations.New(
+// Items returns the built-in integration set. Callers that add discovered
+// integrations append to this and pass the result to integrations.New.
+func Items() []integrations.Integration {
+	return []integrations.Integration{
 		diyhost.New(),
 		diyport.New(),
 		diykey.New(),
 		diyswitch.New(),
 		diysdwan.New(),
 		diyphone.New(),
-	)
+	}
+}
+
+// New returns the built-in integration registry.
+func New() (*integrations.Registry, error) {
+	return integrations.New(Items()...)
 }
 
 // MustNew is for callers whose built-in set is compile-time constant. It
