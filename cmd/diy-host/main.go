@@ -35,8 +35,9 @@ func run() error {
 		endpoint   = flag.String("endpoint", "", "orchestrator base URL (or DIY_ORCHESTRATOR_ENDPOINT)")
 		reportKey  = flag.String("report-key", "", "report key (or DIY_ORCHESTRATOR_KEY)")
 		controlKey = flag.String("control-key", "", "control key (or DIY_ORCHESTRATOR_CONTROL_KEY)")
-		interval   = flag.Duration("interval", 30*time.Second, "report interval")
+		interval   = flag.Duration("interval", 5*time.Second, "report interval")
 		stateDir   = flag.String("state-dir", "", "state directory (default: $XDG_STATE_HOME/diy-host)")
+		retryNow   = flag.Bool("retry", false, "wake a running agent to report and poll immediately (pass the agent's -state-dir), then exit")
 		hostname   = flag.String("hostname", "", "hostname override")
 		version    = flag.String("version", "dev", "agent version")
 		caFile     = flag.String("ca", "", "CA bundle for the orchestrator certificate (or DIY_ORCHESTRATOR_CA)")
@@ -71,6 +72,16 @@ func run() error {
 			*interval = parsed
 		}
 	}
+	if *stateDir == "" {
+		*stateDir = defaultStateDir()
+	}
+	if *retryNow {
+		if err := hostagent.RequestRetry(*stateDir); err != nil {
+			return err
+		}
+		fmt.Printf("retry requested; the diy-host agent reports within a second (state %s)\n", *stateDir)
+		return nil
+	}
 
 	if strings.TrimSpace(*endpoint) == "" {
 		return errors.New("-endpoint or DIY_ORCHESTRATOR_ENDPOINT is required")
@@ -92,10 +103,6 @@ func run() error {
 	}
 	if host == "" {
 		return errors.New("hostname is empty; pass -hostname")
-	}
-
-	if *stateDir == "" {
-		*stateDir = defaultStateDir()
 	}
 
 	client, err := newHTTPClient(*caFile)

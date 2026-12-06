@@ -65,7 +65,6 @@ type Config struct {
 	Interval        time.Duration
 	ControlInterval time.Duration
 	StateDir        string
-	MaxBackoff      time.Duration
 	CAFile          string
 	// AllowPlaintext lets host.update and host.deploy fetch code from an
 	// http:// orchestrator that is not on loopback. Anyone on the network path
@@ -95,7 +94,6 @@ type Agent struct {
 	runWGQuick   func(context.Context, ...string) error
 	interval     time.Duration
 	control      time.Duration
-	maxBackoff   time.Duration
 	plaintext    bool
 	allowPlain   bool
 
@@ -104,8 +102,12 @@ type Agent struct {
 	logger    *log.Logger
 	now       func() time.Time
 	outage    *outageTracker
-	// retry wakes the report loop from an orchestrator.retry command.
-	retry chan struct{}
+	// wakeReport and wakeControl are separate so one retry request wakes both
+	// loops deterministically.
+	wakeReport  chan struct{}
+	wakeControl chan struct{}
+	// waitFn is a test seam; nil uses waitOrWake.
+	waitFn func(context.Context, time.Duration, <-chan struct{}) bool
 
 	done        map[string]commandResult
 	order       []string
@@ -157,15 +159,11 @@ func New(cfg Config) (*Agent, error) {
 
 	interval := cfg.Interval
 	if interval <= 0 {
-		interval = 30 * time.Second
+		interval = 5 * time.Second
 	}
 	controlInterval := cfg.ControlInterval
 	if controlInterval <= 0 {
 		controlInterval = 5 * time.Second
-	}
-	maxBackoff := cfg.MaxBackoff
-	if maxBackoff <= 0 {
-		maxBackoff = 5 * time.Minute
 	}
 	version := cfg.Version
 	if version == "" {
@@ -215,7 +213,6 @@ func New(cfg Config) (*Agent, error) {
 		runWGQuick:   runWGQuick,
 		interval:     interval,
 		control:      controlInterval,
-		maxBackoff:   maxBackoff,
 		plaintext:    u.Scheme == "http" && !netpolicy.PlaintextHostAllowed(u.Hostname()),
 		allowPlain:   cfg.AllowPlaintext,
 		client:       client,
@@ -225,7 +222,8 @@ func New(cfg Config) (*Agent, error) {
 		outage:       outage,
 		done:         make(map[string]commandResult),
 		history:      make(map[string]string),
-		retry:        make(chan struct{}, 1),
+		wakeReport:   make(chan struct{}, 1),
+		wakeControl:  make(chan struct{}, 1),
 	}
 	agent.loadCommandHistory()
 	return agent, nil
@@ -330,6 +328,11 @@ func (a *Agent) Run(ctx context.Context) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		a.watchRetryFlag(ctx)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		a.reportLoop(ctx)
 	}()
 	if a.controlKey != "" {
@@ -344,68 +347,110 @@ func (a *Agent) Run(ctx context.Context) error {
 	return nil
 }
 
+// watchRetryFlag turns the shell command's flag file into a wake for both
+// loops. Polling at half a second keeps the command responsive without an
+// inotify dependency.
+func (a *Agent) watchRetryFlag(ctx context.Context) {
+	if a.stateDir == "" {
+		return
+	}
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if a.consumeRetryFlag() {
+			a.signalRetry()
+		}
+	}
+}
+
+// signalRetry wakes both loops without blocking.
+func (a *Agent) signalRetry() {
+	select {
+	case a.wakeReport <- struct{}{}:
+	default:
+	}
+	select {
+	case a.wakeControl <- struct{}{}:
+	default:
+	}
+}
+
+const retryFlagName = "orchestrator-retry"
+
+// RequestRetry writes the retry flag for a running agent. The agent consumes
+// it within a second and reports and polls immediately. The file holds no
+// secret and is safe to leave when the agent is stopped.
+func RequestRetry(stateDir string) error {
+	stateDir = strings.TrimSpace(stateDir)
+	if stateDir == "" {
+		return errors.New("state directory is required")
+	}
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(stateDir, retryFlagName), nil, 0o600)
+}
+
+func (a *Agent) consumeRetryFlag() bool {
+	err := os.Remove(filepath.Join(a.stateDir, retryFlagName))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		a.logf("diy-host: cannot consume the retry flag: %v", err)
+		return true
+	}
+	return true
+}
+
 func (a *Agent) reportLoop(ctx context.Context) {
-	failures := 0
 	for {
 		err := a.reportOnce(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		var delay time.Duration
-		if err == nil {
-			failures = 0
-			delay = a.interval
-		} else {
-			failures++
-			delay = backoff(a.interval, failures, a.maxBackoff)
-			if retry := retryAfter(err); retry > 0 {
-				delay = retry
-			}
-			if integrationCode(err) == "unknown_integration" {
-				delay = 30 * time.Minute
-			}
-			a.logf("report failed: %v; retrying in %s", err, delay)
+		if err != nil {
+			// This agent is the management path for every deployment on the
+			// host, so a failed attempt never increases the wait. A recovered
+			// orchestrator is noticed within one interval.
+			a.logf("report failed: %v; retrying in %s", err, a.interval)
 		}
-		if !a.waitOrWake(ctx, delay) {
+		if !a.wait(ctx, a.interval, a.wakeReport) {
 			return
 		}
 	}
 }
 
 func (a *Agent) controlLoop(ctx context.Context) {
-	failures := 0
 	for {
 		err := a.pollOnce(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		var delay time.Duration
-		if err == nil {
-			failures = 0
-			delay = a.control
-		} else {
-			failures++
-			delay = backoff(a.control, failures, a.maxBackoff)
-			if retry := retryAfter(err); retry > 0 {
-				delay = retry
-			}
-			// The control poll is the only channel the orchestrator has to
-			// wake this agent, so it must never back off for long even when
-			// the integration is rejected.
-			if integrationCode(err) == "unknown_integration" {
-				delay = 60 * time.Second
-			}
-			a.logf("control poll failed: %v; retrying in %s", err, delay)
+		if err != nil {
+			a.logf("control poll failed: %v; retrying in %s", err, a.control)
 		}
-		if !a.waitOrWake(ctx, delay) {
+		if !a.wait(ctx, a.control, a.wakeControl) {
 			return
 		}
 	}
 }
 
-// waitOrWake sleeps for d, but returns early when a retry command signals the
-// agent to report immediately.
-func (a *Agent) waitOrWake(ctx context.Context, d time.Duration) bool {
+func (a *Agent) wait(ctx context.Context, d time.Duration, wake <-chan struct{}) bool {
+	if a.waitFn != nil {
+		return a.waitFn(ctx, d, wake)
+	}
+	return a.waitOrWake(ctx, d, wake)
+}
+
+// waitOrWake sleeps for d, but returns early when a retry request signals this
+// loop to run immediately.
+func (a *Agent) waitOrWake(ctx context.Context, d time.Duration, wake <-chan struct{}) bool {
 	if d <= 0 {
 		return ctx.Err() == nil
 	}
@@ -414,7 +459,7 @@ func (a *Agent) waitOrWake(ctx context.Context, d time.Duration) bool {
 	select {
 	case <-ctx.Done():
 		return false
-	case <-a.retry:
+	case <-wake:
 		return true
 	case <-timer.C:
 		return true
@@ -644,10 +689,7 @@ func (a *Agent) execute(ctx context.Context, cmd command) commandResult {
 	case "host.undeploy":
 		return a.undeploy(ctx, cmd.Params)
 	case "orchestrator.retry":
-		select {
-		case a.retry <- struct{}{}:
-		default:
-		}
+		a.signalRetry()
 		return commandResult{Status: "succeeded", Result: map[string]any{"retry": true}}
 	default:
 		return commandResult{
@@ -1364,14 +1406,6 @@ func (e *statusError) Error() string {
 	return fmt.Sprintf("%s: HTTP %d", e.Op, e.Code)
 }
 
-func retryAfter(err error) time.Duration {
-	var se *statusError
-	if errors.As(err, &se) {
-		return se.RetryAfter
-	}
-	return 0
-}
-
 func integrationCode(err error) string {
 	var se *statusError
 	if errors.As(err, &se) {
@@ -1409,46 +1443,4 @@ func parseRetryAfter(value string, now time.Time) time.Duration {
 		}
 	}
 	return 0
-}
-
-func backoff(base time.Duration, failures int, max time.Duration) time.Duration {
-	if base <= 0 {
-		base = time.Second
-	}
-	if max <= 0 {
-		max = 5 * time.Minute
-	}
-	if failures < 1 {
-		failures = 1
-	}
-	d := base
-	for i := 1; i < failures; i++ {
-		if d >= max/2 {
-			return max
-		}
-		d *= 2
-	}
-	if d > max {
-		return max
-	}
-	return d
-}
-
-func sleep(ctx context.Context, d time.Duration) bool {
-	if d <= 0 {
-		select {
-		case <-ctx.Done():
-			return false
-		default:
-			return true
-		}
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
 }

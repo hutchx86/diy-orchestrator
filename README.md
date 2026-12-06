@@ -307,6 +307,19 @@ integration installers. The agent also validates `project_id` and instance
 names in commands, refuses a truncated download, and runs only one diy-sdwan hub
 per host.
 
+The host agent retries at its configured interval even after failures, by
+default every 5 seconds and never with a growing backoff: it is the management
+path for every deployment on the machine. To skip the wait, run this as the
+agent user (root for a systemd install), passing the same state directory the
+unit uses:
+
+```
+sudo diy-host -retry -state-dir /var/lib/diy-host
+```
+
+It writes a retry flag that the agent consumes within a second, so the agent
+reports and polls immediately. The flag holds no secret.
+
 The host page can install a diy-port, diy-key or diy-sdwan deployment, reinstall
 it with new keys, uninstall its unit and show its command history. The console
 is required for diy-port, optional for diy-key and not used for diy-sdwan. A

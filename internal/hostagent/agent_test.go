@@ -135,7 +135,6 @@ func newTestAgent(t *testing.T, srv *httptest.Server, collector *Collector, logg
 		Interval:        10 * time.Millisecond,
 		ControlInterval: 5 * time.Millisecond,
 		StateDir:        t.TempDir(),
-		MaxBackoff:      50 * time.Millisecond,
 		HTTPClient:      srv.Client(),
 		Collector:       collector,
 		Logger:          logger,
@@ -907,26 +906,6 @@ func TestKeyAndBodyRedaction(t *testing.T) {
 	}
 }
 
-func TestBackoff(t *testing.T) {
-	cases := []struct {
-		base     time.Duration
-		failures int
-		max      time.Duration
-		want     time.Duration
-	}{
-		{10 * time.Millisecond, 1, 50 * time.Millisecond, 10 * time.Millisecond},
-		{10 * time.Millisecond, 2, 50 * time.Millisecond, 20 * time.Millisecond},
-		{10 * time.Millisecond, 3, 30 * time.Millisecond, 30 * time.Millisecond},
-		{10 * time.Millisecond, 10, 50 * time.Millisecond, 50 * time.Millisecond},
-		{0, 1, 0, time.Second},
-	}
-	for _, c := range cases {
-		if got := backoff(c.base, c.failures, c.max); got != c.want {
-			t.Errorf("backoff(%s, %d, %s) = %s, want %s", c.base, c.failures, c.max, got, c.want)
-		}
-	}
-}
-
 func TestParseRetryAfter(t *testing.T) {
 	now := fixedNow()
 	if got := parseRetryAfter("5", now); got != 5*time.Second {
@@ -964,35 +943,78 @@ func TestIntegrationBoundaryCodes(t *testing.T) {
 	}
 }
 
-func TestRetryCommandWakesTheReportLoop(t *testing.T) {
-	a := &Agent{retry: make(chan struct{}, 1)}
+func TestRetryCommandWakesBothLoops(t *testing.T) {
+	a := &Agent{
+		wakeReport:  make(chan struct{}, 1),
+		wakeControl: make(chan struct{}, 1),
+	}
 	res := a.execute(context.Background(), command{Action: "orchestrator.retry"})
 	if res.Status != "succeeded" || res.Result["retry"] != true {
 		t.Fatalf("result = %+v", res)
 	}
-	select {
-	case <-a.retry:
-	default:
-		t.Fatal("the retry signal was not delivered")
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if !a.waitOrWake(ctx, time.Minute) {
-			t.Error("waitOrWake returned false after a retry signal")
+	for name, ch := range map[string]chan struct{}{
+		"report": a.wakeReport, "control": a.wakeControl,
+	} {
+		select {
+		case <-ch:
+		default:
+			t.Fatalf("%s wake was not delivered", name)
 		}
-	}()
-	// The execute above already consumed the buffered signal; send another.
-	select {
-	case a.retry <- struct{}{}:
-	default:
 	}
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("waitOrWake did not return after the retry signal")
+}
+
+func TestRequestRetryFlag(t *testing.T) {
+	dir := t.TempDir()
+	a := &Agent{stateDir: dir}
+	if a.consumeRetryFlag() {
+		t.Fatal("consumed a flag that was not there")
+	}
+	if err := RequestRetry(dir); err != nil {
+		t.Fatalf("RequestRetry: %v", err)
+	}
+	if !a.consumeRetryFlag() {
+		t.Fatal("the flag was not consumed")
+	}
+	if a.consumeRetryFlag() {
+		t.Fatal("the flag was consumed twice")
+	}
+}
+
+func TestLoopsRetryAtTheFlatInterval(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	outage, err := newOutageTracker(t.TempDir(), log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{
+		endpoint: srv.URL, reportURL: srv.URL + "/api/v1/report",
+		commandsURL: srv.URL + "/api/v1/commands",
+		reportKey:   reportKey, controlKey: controlKey,
+		hostname: "host-a", version: "test",
+		interval: 5 * time.Second, control: 5 * time.Second,
+		client: srv.Client(), collector: NewCollector(),
+		logger: log.New(io.Discard, "", 0),
+		now:    fixedNow, outage: outage,
+		wakeReport: make(chan struct{}, 1), wakeControl: make(chan struct{}, 1),
+	}
+	var reportWait, controlWait time.Duration
+	a.waitFn = func(_ context.Context, d time.Duration, wake <-chan struct{}) bool {
+		if wake == a.wakeReport {
+			reportWait = d
+		} else {
+			controlWait = d
+		}
+		return false
+	}
+	a.reportLoop(context.Background())
+	a.controlLoop(context.Background())
+	if reportWait != 5*time.Second {
+		t.Fatalf("report wait = %s, want 5s", reportWait)
+	}
+	if controlWait != 5*time.Second {
+		t.Fatalf("control wait = %s, want 5s", controlWait)
 	}
 }
