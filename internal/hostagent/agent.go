@@ -592,14 +592,14 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 	}
 	if stats.MemTotal > 0 {
 		metrics = append(metrics,
-			info.Metric{Key: "mem.used.bytes", Label: "Memory used", Unit: "bytes", Value: stats.MemUsed},
-			info.Metric{Key: "mem.total.bytes", Label: "Memory total", Unit: "bytes", Value: stats.MemTotal},
+			info.Metric{Key: "mem.used_bytes", Label: "Memory used", Unit: "bytes", Value: stats.MemUsed},
+			info.Metric{Key: "mem.total_bytes", Label: "Memory total", Unit: "bytes", Value: stats.MemTotal},
 		)
 	}
 	if stats.DiskTotal > 0 {
 		metrics = append(metrics,
-			info.Metric{Key: "disk.used.bytes", Label: "Disk used", Unit: "bytes", Value: stats.DiskUsed},
-			info.Metric{Key: "disk.total.bytes", Label: "Disk total", Unit: "bytes", Value: stats.DiskTotal},
+			info.Metric{Key: "disk.used_bytes", Label: "Disk used", Unit: "bytes", Value: stats.DiskUsed},
+			info.Metric{Key: "disk.total_bytes", Label: "Disk total", Unit: "bytes", Value: stats.DiskTotal},
 		)
 	}
 	if stats.TempCelsius != nil {

@@ -24,6 +24,8 @@
             <span>OS <b>{{if .OS}}{{.OS}}{{else}}—{{end}}</b></span>
             <span>CPU <b>{{if .CPU}}{{.CPU}}{{else}}—{{end}}</b></span>
             <span>Memory <b>{{if .Memory}}{{.Memory}}{{else}}—{{end}}</b></span>
+            <span>Disk <b>{{if .Disk}}{{.Disk}}{{else}}—{{end}}</b></span>
+            <span>Load <b>{{if .Load1}}{{.Load1}} / {{.Load5}} / {{.Load15}}{{else}}—{{end}}</b></span>
             <span>Deployments <b>{{.Deployments}}</b></span>
           </div>
           <div class="site-foot"><span>{{if .LastReport}}last report {{.LastReport}}{{else}}never reported{{end}}</span><span class="link">Open</span></div>

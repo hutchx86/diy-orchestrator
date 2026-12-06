@@ -228,11 +228,11 @@ func TestReportOnceShape(t *testing.T) {
 	if v, ok := info.Number(cpu.Value); !ok || v != 25 {
 		t.Fatalf("cpu = %v", cpu.Value)
 	}
-	memUsed := metric(t, d, "mem.used.bytes")
+	memUsed := metric(t, d, "mem.used_bytes")
 	if v, ok := info.Number(memUsed.Value); !ok || v != 600*1024 {
 		t.Fatalf("mem used = %v", memUsed.Value)
 	}
-	diskTotal := metric(t, d, "disk.total.bytes")
+	diskTotal := metric(t, d, "disk.total_bytes")
 	if v, ok := info.Number(diskTotal.Value); !ok || v != 1000*4096 {
 		t.Fatalf("disk total = %v", diskTotal.Value)
 	}

@@ -157,13 +157,23 @@ func hostViewFor(p store.ProjectView, now time.Time, deployments int) hostView {
 	v.Load1 = metrics["load.1"]
 	v.Load5 = metrics["load.5"]
 	v.Load15 = metrics["load.15"]
-	memUsed, memTotal := metrics["mem.used.bytes"], metrics["mem.total.bytes"]
+	first := func(keys ...string) string {
+		for _, key := range keys {
+			if value := metrics[key]; value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	memUsed := first("mem.used_bytes", "mem.used.bytes")
+	memTotal := first("mem.total_bytes", "mem.total.bytes")
 	if memUsed != "" && memTotal != "" {
 		v.Memory = memUsed + " / " + memTotal
 	} else {
 		v.Memory = memUsed
 	}
-	diskUsed, diskTotal := metrics["disk.used.bytes"], metrics["disk.total.bytes"]
+	diskUsed := first("disk.used_bytes", "disk.used.bytes")
+	diskTotal := first("disk.total_bytes", "disk.total.bytes")
 	if diskUsed != "" && diskTotal != "" {
 		v.Disk = diskUsed + " / " + diskTotal
 	} else {

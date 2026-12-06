@@ -33,7 +33,10 @@ func Metric(m info.Metric) string {
 	case "ratio":
 		return fmt.Sprintf("%.0f%%", f*100)
 	case "count":
-		return fmt.Sprintf("%.0f", f)
+		if f == math.Trunc(f) {
+			return fmt.Sprintf("%.0f", f)
+		}
+		return fmt.Sprintf("%.2f", f)
 	}
 	return Num(f)
 }

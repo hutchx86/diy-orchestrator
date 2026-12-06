@@ -23,6 +23,9 @@ func (s *Server) buildUsage(project store.ProjectView) []usageView {
 	latest := latestMetrics(project)
 	cpu := keySeries(project.History, project.HistoryTimes, "cpu.percent")
 	ram := ratioSeries(project.History, project.HistoryTimes, "mem.percent", "mem.used_bytes", "mem.total_bytes")
+	if len(ram) == 0 {
+		ram = ratioSeries(project.History, project.HistoryTimes, "mem.percent", "mem.used.bytes", "mem.total.bytes")
+	}
 	disk := diskSeries(project.History, project.HistoryTimes)
 
 	return []usageView{
@@ -31,11 +34,17 @@ func (s *Server) buildUsage(project store.ProjectView) []usageView {
 			return v, ok
 		}),
 		makeUsage("RAM", "ram", ram, project.LastOutage, func() (float64, bool) {
-			return percentOf(latest, "mem.percent", "mem.used_bytes", "mem.total_bytes")
+			if v, ok := percentOf(latest, "mem.percent", "mem.used_bytes", "mem.total_bytes"); ok {
+				return v, true
+			}
+			return percentOf(latest, "mem.percent", "mem.used.bytes", "mem.total.bytes")
 		}),
 		makeUsage("DISK", "disk", disk, project.LastOutage, func() (float64, bool) {
 			if v, ok := percentOf(latest, "disk.percent", "disk.used_bytes", "disk.total_bytes"); ok {
-				return v, ok
+				return v, true
+			}
+			if v, ok := percentOf(latest, "disk.percent", "disk.used.bytes", "disk.total.bytes"); ok {
+				return v, true
 			}
 			return percentOf(latest, "storage.percent", "storage.used_bytes", "storage.total_bytes")
 		}),
@@ -108,6 +117,9 @@ func ratioSeries(history []map[string]float64, times []time.Time, direct, used, 
 
 func diskSeries(history []map[string]float64, times []time.Time) []seriesPoint {
 	if out := ratioSeries(history, times, "disk.percent", "disk.used_bytes", "disk.total_bytes"); len(out) > 0 {
+		return out
+	}
+	if out := ratioSeries(history, times, "disk.percent", "disk.used.bytes", "disk.total.bytes"); len(out) > 0 {
 		return out
 	}
 	return ratioSeries(history, times, "storage.percent", "storage.used_bytes", "storage.total_bytes")
