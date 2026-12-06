@@ -947,3 +947,19 @@ func TestParseRetryAfter(t *testing.T) {
 		t.Fatalf("uncapped HTTP date = %s", got)
 	}
 }
+
+func TestIntegrationBoundaryCodes(t *testing.T) {
+	if got := integrationErrorCode([]byte(`{"error":{"code":"unknown_integration"}}`)); got != "unknown_integration" {
+		t.Fatalf("code = %q", got)
+	}
+	if got := integrationErrorCode([]byte(`not json`)); got != "" {
+		t.Fatalf("bad body code = %q", got)
+	}
+	err := &statusError{Op: "report", Code: 422, IntegrationCode: "unknown_integration"}
+	if got := integrationCode(err); got != "unknown_integration" {
+		t.Fatalf("integrationCode = %q", got)
+	}
+	if got := err.Error(); got != "report: HTTP 422 (unknown_integration)" {
+		t.Fatalf("Error() = %q", got)
+	}
+}

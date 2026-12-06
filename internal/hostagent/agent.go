@@ -358,6 +358,9 @@ func (a *Agent) reportLoop(ctx context.Context) {
 			if retry := retryAfter(err); retry > 0 {
 				delay = retry
 			}
+			if integrationCode(err) == "unknown_integration" {
+				delay = 30 * time.Minute
+			}
 			a.logf("report failed: %v; retrying in %s", err, delay)
 		}
 		if !sleep(ctx, delay) {
@@ -382,6 +385,9 @@ func (a *Agent) controlLoop(ctx context.Context) {
 			delay = backoff(a.control, failures, a.maxBackoff)
 			if retry := retryAfter(err); retry > 0 {
 				delay = retry
+			}
+			if integrationCode(err) == "unknown_integration" {
+				delay = 30 * time.Minute
 			}
 			a.logf("control poll failed: %v; retrying in %s", err, delay)
 		}
@@ -424,10 +430,14 @@ func (a *Agent) reportOnce(ctx context.Context) error {
 		return err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 
 	if resp.StatusCode != http.StatusAccepted {
-		err := &statusError{Op: "report", Code: resp.StatusCode, RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), a.now())}
+		err := &statusError{
+			Op: "report", Code: resp.StatusCode,
+			RetryAfter:      parseRetryAfter(resp.Header.Get("Retry-After"), a.now()),
+			IntegrationCode: integrationErrorCode(respBody),
+		}
 		a.outage.fail(now, err)
 		return err
 	}
@@ -531,8 +541,12 @@ func (a *Agent) pollOnce(ctx context.Context) error {
 		return nil
 	case http.StatusOK:
 	default:
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return &statusError{Op: "commands", Code: resp.StatusCode, RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), a.now())}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return &statusError{
+			Op: "commands", Code: resp.StatusCode,
+			RetryAfter:      parseRetryAfter(resp.Header.Get("Retry-After"), a.now()),
+			IntegrationCode: integrationErrorCode(body),
+		}
 	}
 
 	var payload struct {
@@ -1307,12 +1321,16 @@ func (a *Agent) logf(format string, args ...any) {
 }
 
 type statusError struct {
-	Op         string
-	Code       int
-	RetryAfter time.Duration
+	Op              string
+	Code            int
+	RetryAfter      time.Duration
+	IntegrationCode string
 }
 
 func (e *statusError) Error() string {
+	if e.IntegrationCode != "" {
+		return fmt.Sprintf("%s: HTTP %d (%s)", e.Op, e.Code, e.IntegrationCode)
+	}
 	return fmt.Sprintf("%s: HTTP %d", e.Op, e.Code)
 }
 
@@ -1322,6 +1340,26 @@ func retryAfter(err error) time.Duration {
 		return se.RetryAfter
 	}
 	return 0
+}
+
+func integrationCode(err error) string {
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.IntegrationCode
+	}
+	return ""
+}
+
+func integrationErrorCode(body []byte) string {
+	var payload struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &payload) == nil {
+		return payload.Error.Code
+	}
+	return ""
 }
 
 func parseRetryAfter(value string, now time.Time) time.Duration {
