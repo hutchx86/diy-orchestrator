@@ -165,6 +165,53 @@ func TestProjectAccessFiltersListsAndRoutes(t *testing.T) {
 	}
 }
 
+func TestUserGroupsPreserveOIDCMembership(t *testing.T) {
+	srv, _ := testServer(t, 60, time.Now().UTC())
+	auth, err := authn.New(t.TempDir()+"/auth.json", bytes.Repeat([]byte{4}, 32), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.SetPassword("admin", "admin-password-123"); err != nil {
+		t.Fatal(err)
+	}
+	uid, err := auth.ProvisionOIDC("sub-oidc", "oidc@example.test", "OIDC User", []string{"synced-team"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := auth.CreateGroup("local-team", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.Auth = auth
+	srv.cfg.DevNoAuth = false
+
+	// The form only submits the local group. The OIDC membership must survive.
+	rr := postAs(t, srv.Handler(), auth, "admin", "/users/"+uid+"/groups", url.Values{
+		"groups": {local.ID},
+	})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("group update = %d: %s", rr.Code, rr.Body.String())
+	}
+	user, ok := auth.User(uid)
+	if !ok {
+		t.Fatal("user disappeared")
+	}
+	var names []string
+	for _, g := range auth.Groups() {
+		for _, gid := range user.Groups {
+			if gid == g.ID {
+				names = append(names, g.Name)
+			}
+		}
+	}
+	if !hasString(names, "synced-team") {
+		t.Error("OIDC group membership was removed by the local form")
+	}
+	if !hasString(names, "local-team") {
+		t.Error("local group membership was not added")
+	}
+}
+
 func requestAs(t *testing.T, handler http.Handler, auth *authn.Manager, userID, method, path string, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	session, err := auth.NewSessionValue(userID, "")

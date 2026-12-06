@@ -81,6 +81,7 @@ type UserView struct {
 	Username           string
 	Name               string
 	Email              string
+	HasPassword        bool
 	MustChangePassword bool
 	Admin              bool
 	Disabled           bool
@@ -92,6 +93,7 @@ type UserView struct {
 func (u User) view() UserView {
 	return UserView{
 		ID: u.ID, Username: u.Username, Name: u.Name, Email: u.Email,
+		HasPassword:        u.PasswordHash != "",
 		MustChangePassword: u.MustChangePassword, Admin: u.Admin,
 		Disabled: u.Disabled, Source: u.Source,
 		Groups: append([]string(nil), u.Groups...), CreatedAt: u.CreatedAt,

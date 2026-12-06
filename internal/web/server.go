@@ -567,6 +567,7 @@ func (s *Server) newBase(w http.ResponseWriter, r *http.Request, title, subtitle
 		}
 	}
 	b.Nav = s.navItems(active, b.Admin)
+	b.DevicesCount = s.visibleDeploymentCount(r)
 	if s.cfg.Alerts != nil {
 		s.syncAlerts(s.cfg.Store.Snapshot())
 		if b.Admin {
