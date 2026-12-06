@@ -222,11 +222,42 @@ Status codes:
 | 409 | Report kind does not match the project kind |
 | 413 | Body over 256 KiB |
 | 415 | Wrong `Content-Type` |
+| 422 | Integration kind is not installed |
 | 429 | Per-key rate limit exceeded |
 | 500 | Server-side storage failure |
+| 503 | Integration is installed but not loaded |
 
 The 401 response is deliberately generic. It does not say whether the key ID
 exists, is revoked, or is expired.
+
+### Integration loading boundary
+
+Every project has a kind. The kind must be installed and loaded on the
+orchestrator before reports, commands, enrollment or project management are
+accepted.
+
+- `422 unknown_integration`: the kind is not installed. The project is not
+  managed here. Do not retry until the integration is installed.
+- `503 integration_not_loaded`: the kind is installed but not loaded. The
+  response has `Retry-After: 60`; retry with backoff and keep the keys.
+- `409 kind_mismatch`: the report kind differs from the stored project kind.
+
+The error carries the kind and whether a retry can help:
+
+    {
+      "error": {
+        "code": "integration_not_loaded",
+        "message": "the diy-port integration is installed but not loaded on this orchestrator",
+        "kind": "diy-port",
+        "retryable": true
+      }
+    }
+
+The same check applies to `GET /api/v1/commands`,
+`POST /api/v1/commands/{id}/result`, `POST /api/v1/enroll`, project creation and
+project-scoped admin mutations. Deleting a project stays available for cleanup.
+Agents should treat `unknown_integration` as permanent until reconfigured and
+`integration_not_loaded` as retryable with backoff.
 
 ## The diy.info/v1 payload
 
@@ -424,10 +455,13 @@ Every JSON error has this shape:
 | `invalid_json` | 400 | Body is not one JSON object |
 | `invalid_report` | 400 | Payload failed `diy.info/v1` validation |
 | `kind_mismatch` | 409 | Report kind differs from the project kind |
+| `no_kind` | 409 | The project has not reported a kind yet |
 | `too_many_keys` | 409 | Five active keys already exist |
 | `payload_too_large` | 413 | Report over 256 KiB |
 | `unsupported_media_type` | 415 | Content-Type is not JSON |
+| `unknown_integration` | 422 | The integration kind is not installed |
 | `rate_limited` | 429 | Per-key report rate exceeded |
+| `integration_not_loaded` | 503 | The integration is installed but not loaded |
 | `auth_not_configured` | 503 | No OIDC and no dev mode |
 | `internal` | 500 | Server-side failure |
 
@@ -510,6 +544,12 @@ Admin endpoints, behind OIDC or dev mode plus CSRF:
 | GET | `/api/v1/admin/projects/{id}/commands` | List command history |
 | POST | `/api/v1/admin/projects/{id}/commands` | Queue a command |
 | POST | `/api/v1/admin/projects/{id}/commands/{cmdID}/cancel` | Cancel a pending command |
+
+Both agent endpoints and the project-scoped admin endpoints refuse an unknown
+or unloaded integration with `unknown_integration` or `integration_not_loaded`.
+`GET /api/v1/commands` returns 503 with `Retry-After` while the kind is
+unloaded; the agent should back off and keep its key. Deleting the project
+remains available for cleanup.
 
 Capabilities are advertised in the report (`capabilities`), and the
 orchestrator only accepts advertised actions. Commands are held in memory only;

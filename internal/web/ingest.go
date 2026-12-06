@@ -42,6 +42,15 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "too many reports for this key")
 		return
 	}
+	if kind := projectKind(project); kind != "" {
+		if problem := s.integrationProblem(kind); problem != nil {
+			s.cfg.Store.Audit("report_integration_rejected", map[string]any{
+				"project_id": project.ID, "kind": kind, "code": problem.Code, "remote": remoteHost(r),
+			})
+			problem.write(w)
+			return
+		}
+	}
 	if ct := strings.ToLower(r.Header.Get("Content-Type")); !strings.HasPrefix(ct, "application/json") {
 		writeJSONError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
 		return
@@ -65,6 +74,13 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := d.Validate(); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_report", err.Error())
+		return
+	}
+	if problem := s.integrationProblem(d.Kind); problem != nil {
+		s.cfg.Store.Audit("report_integration_rejected", map[string]any{
+			"project_id": project.ID, "kind": problem.Kind, "code": problem.Code, "remote": remoteHost(r),
+		})
+		problem.write(w)
 		return
 	}
 
@@ -125,6 +141,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var req createProjectRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if problem := s.integrationProblem(req.Kind); problem != nil {
+		problem.write(w)
 		return
 	}
 	project, key, err := s.cfg.Store.CreateProject(req.Name, req.Kind, durationSeconds(req.TTLSeconds))

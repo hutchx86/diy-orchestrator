@@ -282,17 +282,22 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /csrf", s.admin(http.HandlerFunc(s.handleCSRF)))
 
+	apiProject := func(next http.Handler) http.Handler {
+		return s.requireLoadedProjectAPI(next)
+	}
 	mux.Handle("GET /api/v1/fleet", s.adminAPI(http.HandlerFunc(s.handleFleetJSON)))
 	mux.Handle("GET /api/v1/admin/projects", s.adminAPI(http.HandlerFunc(s.handleListProjects)))
 	mux.Handle("POST /api/v1/admin/projects", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleCreateProject))))
+	// Deleting the project stays available for cleanup even when its module is
+	// unloaded. Every other management call is gated.
 	mux.Handle("DELETE /api/v1/admin/projects/{id}", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleDeleteProject))))
-	mux.Handle("POST /api/v1/admin/projects/{id}/keys", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleAddKey))))
-	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/revoke", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleRevokeKey))))
-	mux.Handle("DELETE /api/v1/admin/projects/{id}/keys/{keyID}", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleDeleteKey))))
-	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/rotate", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleRotateKey))))
-	mux.Handle("GET /api/v1/admin/projects/{id}/commands", s.adminAPI(http.HandlerFunc(s.handleListCommands)))
-	mux.Handle("POST /api/v1/admin/projects/{id}/commands", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleCreateCommand))))
-	mux.Handle("POST /api/v1/admin/projects/{id}/commands/{cmdID}/cancel", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleCancelCommand))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/keys", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleAddKey)))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/revoke", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleRevokeKey)))))
+	mux.Handle("DELETE /api/v1/admin/projects/{id}/keys/{keyID}", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleDeleteKey)))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/rotate", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleRotateKey)))))
+	mux.Handle("GET /api/v1/admin/projects/{id}/commands", s.adminAPI(apiProject(http.HandlerFunc(s.handleListCommands))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/commands", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleCreateCommand)))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/commands/{cmdID}/cancel", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleCancelCommand)))))
 
 	return s.securityHeaders(s.proxyHeaders(mux))
 }

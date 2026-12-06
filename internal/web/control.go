@@ -39,6 +39,15 @@ func (s *Server) handleCommandNext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
+	kind := projectKind(project)
+	if kind == "" {
+		writeJSONError(w, http.StatusConflict, "no_kind", "the project has not reported a kind yet")
+		return
+	}
+	if problem := s.integrationProblem(kind); problem != nil {
+		problem.write(w)
+		return
+	}
 	cmd, ok := s.cfg.Control.Next(project.ID)
 	if !ok {
 		w.WriteHeader(http.StatusNoContent)
@@ -66,6 +75,15 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
+	kind := projectKind(project)
+	if kind == "" {
+		writeJSONError(w, http.StatusConflict, "no_kind", "the project has not reported a kind yet")
+		return
+	}
+	if problem := s.integrationProblem(kind); problem != nil {
+		problem.write(w)
+		return
+	}
 	var req commandResultRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -115,6 +133,10 @@ func (s *Server) handleCreateCommand(w http.ResponseWriter, r *http.Request) {
 	kind := projectKind(project)
 	if kind == "" {
 		writeJSONError(w, http.StatusConflict, "no_kind", "the project has not reported a kind yet")
+		return
+	}
+	if problem := s.integrationProblem(kind); problem != nil {
+		problem.write(w)
 		return
 	}
 	var req createCommandRequest
@@ -748,6 +770,9 @@ func (s *Server) checkCommandPreconditions(project store.ProjectView, actionName
 		kind, instance, accel := text("kind"), text("instance_name"), text("accel")
 		if kind != target.Kind {
 			return errors.New("kind must match the deployment's kind")
+		}
+		if problem := s.integrationProblem(kind); problem != nil {
+			return errors.New(problem.Message)
 		}
 		if instance == "" {
 			instance = "main"

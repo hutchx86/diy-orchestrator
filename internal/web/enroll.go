@@ -48,6 +48,13 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		s.enrollDenied(w, r)
 		return
 	}
+	if problem := s.integrationProblem(rec.Kind); problem != nil {
+		s.cfg.Store.Audit("enroll_integration_rejected", map[string]any{
+			"kind": rec.Kind, "code": problem.Code, "remote": remoteHost(r),
+		})
+		problem.write(w)
+		return
+	}
 
 	base := s.baseURL(r)
 	interval := rec.ReportInterval

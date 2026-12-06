@@ -494,6 +494,9 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) queueHostDeploy(host store.ProjectView, data hostDeployData, actor string) (store.ProjectView, error) {
+	if problem := s.integrationProblem(data.Kind); problem != nil {
+		return store.ProjectView{}, fmt.Errorf("%s", problem.Message)
+	}
 	s.hostDeployMu.Lock()
 	defer s.hostDeployMu.Unlock()
 	for _, p := range s.cfg.Store.Snapshot() {

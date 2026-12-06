@@ -43,9 +43,22 @@ func (s *Server) syncAlerts(projects []store.ProjectView) {
 	if s.cfg.Alerts == nil {
 		return
 	}
-	if err := s.cfg.Alerts.Sync(buildAlerts(projects, s.now(), s.cfg.StaleAfter)); err != nil {
+	if err := s.cfg.Alerts.Sync(buildAlerts(s.loadedProjects(projects), s.now(), s.cfg.StaleAfter)); err != nil {
 		log.Printf("web: sync alerts: %v", err)
 	}
+}
+
+// loadedProjects drops projects whose integration is not loaded. Alerts for
+// them are resolved by the next Sync.
+func (s *Server) loadedProjects(projects []store.ProjectView) []store.ProjectView {
+	out := make([]store.ProjectView, 0, len(projects))
+	for _, project := range projects {
+		if s.integrationDisabled(projectKind(project)) {
+			continue
+		}
+		out = append(out, project)
+	}
+	return out
 }
 
 func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +70,9 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, a := range s.cfg.Alerts.List() {
+		if a.Kind != "" && s.integrationDisabled(a.Kind) {
+			continue
+		}
 		active := a.ResolvedAt == nil && a.DismissedAt == nil
 		status := "active"
 		class := "ok"
@@ -118,7 +134,7 @@ func buildAlerts(projects []store.ProjectView, now time.Time, staleAfter time.Du
 			name = p.ID
 		}
 		out = append(out, alertstore.Input{
-			ID: alertID(p.ID, key), ProjectID: p.ID, ProjectName: name, Kind: p.Kind,
+			ID: alertID(p.ID, key), ProjectID: p.ID, ProjectName: name, Kind: projectKind(p),
 			Key: key, Severity: severity, Title: title, Detail: detail,
 		})
 	}
