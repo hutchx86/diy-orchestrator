@@ -402,3 +402,24 @@ func TestDeploymentPageKeepsModelUnderDeviceSettings(t *testing.T) {
 		t.Fatalf("model action page = %d location %q", rr.Code, rr.Header().Get("Location"))
 	}
 }
+
+func TestDeviceSettingsModelCameraWarningWins(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	d := infoFrom(reportBody("diy-port", now))
+	d.Capabilities = []string{"settings.get", "settings.set", "settings.restart"}
+	d.Entities = []info.Entity{{ID: "cam-1", Kind: "camera", Health: "ok"}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+
+	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
+	if !strings.Contains(body, "Unpair all cameras to switch model") {
+		t.Fatal("camera warning is not shown")
+	}
+	if strings.Contains(body, "has not advertised model switching") {
+		t.Fatal("agent-update message outranks the camera warning")
+	}
+}
