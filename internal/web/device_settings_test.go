@@ -343,7 +343,7 @@ func TestDeviceSettingsShowsModelSwitch(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
 	p, _ := project(t, st, "port-1", "diy-port")
-	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart", "instance.model")
+	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart")
 	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
 
 	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
@@ -372,19 +372,6 @@ func TestDeviceSettingsModelBlockedByCamera(t *testing.T) {
 	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
 	if !strings.Contains(body, "Unpair all cameras to switch model") {
 		t.Fatal("model switch does not explain the camera block")
-	}
-}
-
-func TestDeviceSettingsModelPromptsForAgentUpdate(t *testing.T) {
-	now := time.Now().UTC()
-	srv, st := testServer(t, 60, now)
-	p, _ := project(t, st, "port-1", "diy-port")
-	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart")
-	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
-
-	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
-	if !strings.Contains(body, "has not advertised model switching") {
-		t.Fatal("model switch does not ask for an agent update")
 	}
 }
 
@@ -418,8 +405,5 @@ func TestDeviceSettingsModelCameraWarningWins(t *testing.T) {
 	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
 	if !strings.Contains(body, "Unpair all cameras to switch model") {
 		t.Fatal("camera warning is not shown")
-	}
-	if strings.Contains(body, "has not advertised model switching") {
-		t.Fatal("agent-update message outranks the camera warning")
 	}
 }

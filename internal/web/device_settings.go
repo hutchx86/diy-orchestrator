@@ -426,8 +426,6 @@ func (s *Server) deviceSettingsPageData(w http.ResponseWriter, r *http.Request, 
 			switch {
 			case cameras > 0:
 				data.ModelBlocked = "Unpair all cameras to switch model"
-			case !hasCapability(project, "instance.model"):
-				data.ModelBlocked = "This agent has not advertised model switching. Update the diy-port agent to use it."
 			case data.ModelInstance == "":
 				data.ModelBlocked = "The agent did not report its instance name. Reload the settings."
 			}
