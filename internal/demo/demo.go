@@ -169,7 +169,7 @@ func port(tick float64) info.DeviceInfo {
 		Schema: info.SchemaV1,
 		Kind:   "diy-port",
 		Capabilities: []string{
-			"instance.create", "instance.restart", "instance.rename",
+			"instance.create", "instance.restart", "instance.model",
 			"instance.destroy", "instance.list",
 		},
 		Instance: info.Instance{

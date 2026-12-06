@@ -245,7 +245,7 @@ does not supply a fingerprint.
 | --- | --- | --- |
 | `instance.create` | no | `name`, optional `iface`, `mac` |
 | `instance.restart` | no | `name` |
-| `instance.rename` | no | `name`, `new_name` |
+| `instance.model` | no | `name`, `model` (`AI Port` or `AI Port X`) |
 | `instance.destroy` | yes | `name`, `confirm_name` |
 | `instance.list` | no | none |
 | `settings.get` | no | none |
@@ -254,7 +254,7 @@ does not supply a fingerprint.
 
 `instance.create` creates a local instance but does not enroll it in the
 orchestrator; create a separate project and key for it, or let the provisioning
-job do it. `restart`, `rename` and `destroy` only target the instance that owns
+job do it. `restart`, `model` and `destroy` only target the instance that owns
 the control key.
 
 `settings.get` returns the same catalog the local console renders:
@@ -275,10 +275,13 @@ Secret values are never returned by `settings.get`; a blank secret in
 
 `settings.restart` restarts the instance unit and posts its result first.
 
-`instance.rename` changes the advertised device name (`AI PORT X`). It does not
-move the state directory or rename the systemd unit. It must be refused by the
-agent when any camera is paired; the orchestrator also disables the form when
-the last report contains a camera entity.
+`instance.model` selects the catalogue identity the device advertises: `AI Port`
+(sysid `0xa5f1`, `UVC AI Port`) or `AI Port X` (sysid `0xa5f5`,
+`UP AI PORT X`, firmware 5.4.1). It writes the per-instance identity overrides
+and pins the advertised firmware, then restarts the instance. It never writes
+the device name: Protect owns that and pushes renames through
+`ChangeDeviceSettings`. The switch can run with cameras paired; Protect re-types
+the existing record in place.
 
 `instance.destroy` stops and removes the instance but leaves the state
 directory in place.
@@ -329,7 +332,7 @@ restart is applied after the result is posted.
 - Poll `GET /api/v1/commands` every 5 seconds, with the control key.
 - Deduplicate by command ID; the channel is at-least-once.
 - Validate the action and parameters again locally.
-- Re-check preconditions, especially `instance.rename` with a paired camera.
+- Re-check preconditions; the model switch needs a writable env file and a known model.
 - Return `failed` with a short reason instead of hanging.
 - Never log the control key, command parameters that are secret, or results
   that contain private keys.

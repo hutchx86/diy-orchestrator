@@ -75,13 +75,13 @@ func (Integration) Actions() []control.Action {
 			Fields:      []control.Field{{Name: "name", Label: "Instance name", Type: "text", Required: true}},
 		},
 		{
-			Name:        "instance.rename",
+			Name:        "instance.model",
 			Group:       "Instances",
-			Label:       "Rename advertised device",
-			Description: "Change the advertised device name. Refused while a camera is paired.",
+			Label:       "Set advertised model",
+			Description: "Choose how the device identifies to Protect: AI Port or AI Port X. The device name is managed by Protect and is not changed.",
 			Fields: []control.Field{
 				{Name: "name", Label: "Instance name", Type: "text", Required: true},
-				{Name: "new_name", Label: "New device name", Type: "text", Required: true, Help: "For example AI PORT X."},
+				{Name: "model", Label: "Advertised model", Type: "select", Required: true, Options: []string{"AI Port", "AI Port X"}},
 			},
 		},
 		{

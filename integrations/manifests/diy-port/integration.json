@@ -100,10 +100,10 @@
       ]
     },
     {
-      "name": "instance.rename",
+      "name": "instance.model",
       "group": "Instances",
-      "label": "Rename advertised device",
-      "description": "Change the advertised device name. Refused while a camera is paired.",
+      "label": "Set advertised model",
+      "description": "Choose how the device identifies to Protect: AI Port or AI Port X. The device name is managed by Protect and is not changed.",
       "destructive": false,
       "interruptive": false,
       "long_running": false,
@@ -120,14 +120,17 @@
           "help": ""
         },
         {
-          "name": "new_name",
-          "label": "New device name",
-          "type": "text",
+          "name": "model",
+          "label": "Advertised model",
+          "type": "select",
           "required": true,
-          "options": null,
+          "options": [
+            "AI Port",
+            "AI Port X"
+          ],
           "options_from": "",
           "confirm_source": "",
-          "help": "For example AI PORT X."
+          "help": ""
         }
       ]
     },

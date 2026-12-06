@@ -443,11 +443,6 @@ func (s *Server) buildActionView(project store.ProjectView, action control.Actio
 		SubmitLabel:  submitLabel(action.Name),
 		Fields:       s.fieldsFor(project, action.Fields),
 	}
-	if action.Name == "instance.rename" {
-		if n := cameraCount(project); n > 0 {
-			av.Blocked = fmt.Sprintf("%d camera(s) are paired. Unpair every camera before renaming.", n)
-		}
-	}
 	for _, f := range action.Fields {
 		if f.OptionsFrom != "" && countEntities(project, f.OptionsFrom) == 0 {
 			av.Blocked = fmt.Sprintf("No %s records are in the last report yet.", plural(f.OptionsFrom))
@@ -548,8 +543,8 @@ func actionVerb(action string) string {
 		return "Create"
 	case "instance.restart":
 		return "Restart"
-	case "instance.rename":
-		return "Rename"
+	case "instance.model":
+		return "Set"
 	case "instance.destroy":
 		return "Destroy"
 	case "instance.list":
@@ -885,10 +880,6 @@ func capabilities(p store.ProjectView) []string {
 		return nil
 	}
 	return p.Report.Capabilities
-}
-
-func cameraCount(p store.ProjectView) int {
-	return countEntities(p, "camera")
 }
 
 func countEntities(p store.ProjectView, kind string) int {
