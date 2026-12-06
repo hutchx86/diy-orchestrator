@@ -280,8 +280,9 @@ Secret values are never returned by `settings.get`; a blank secret in
 `UP AI PORT X`, firmware 5.4.1). It writes the per-instance identity overrides
 and pins the advertised firmware, then restarts the instance. It never writes
 the device name: Protect owns that and pushes renames through
-`ChangeDeviceSettings`. The switch can run with cameras paired; Protect re-types
-the existing record in place.
+`ChangeDeviceSettings`. It is refused while any camera is paired: the two
+models have different capacity and Protect does not intend a live re-type. The
+orchestrator disables the form when the last report contains a camera entity.
 
 `instance.destroy` stops and removes the instance but leaves the state
 directory in place.

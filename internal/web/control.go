@@ -443,6 +443,11 @@ func (s *Server) buildActionView(project store.ProjectView, action control.Actio
 		SubmitLabel:  submitLabel(action.Name),
 		Fields:       s.fieldsFor(project, action.Fields),
 	}
+	if action.Name == "instance.model" {
+		if n := countEntities(project, "camera"); n > 0 {
+			av.Blocked = fmt.Sprintf("%d camera(s) are paired. Unpair every camera before switching the model.", n)
+		}
+	}
 	for _, f := range action.Fields {
 		if f.OptionsFrom != "" && countEntities(project, f.OptionsFrom) == 0 {
 			av.Blocked = fmt.Sprintf("No %s records are in the last report yet.", plural(f.OptionsFrom))
@@ -652,6 +657,26 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 			groupOrder = append(groupOrder, group)
 		}
 		grouped[group] = append(grouped[group], av)
+	}
+	// During an agent rollout the catalog can know an action the agent has not
+	// advertised yet. Show it disabled with the reason instead of hiding it.
+	if kind == "diy-port" && !allowed["instance.model"] {
+		for _, a := range s.integrations.Actions(kind) {
+			if a.Name != "instance.model" {
+				continue
+			}
+			av := s.buildActionView(project, a)
+			av.Blocked = "This agent has not advertised model switching. Update the diy-port agent to use it."
+			group := a.Group
+			if group == "" {
+				group = "Actions"
+			}
+			if _, ok := grouped[group]; !ok {
+				groupOrder = append(groupOrder, group)
+			}
+			grouped[group] = append(grouped[group], av)
+			break
+		}
 	}
 	groups := make([]actionGroup, 0, len(groupOrder))
 	for _, name := range groupOrder {

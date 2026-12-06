@@ -193,6 +193,7 @@
             <div class="manage-copy">
               <h4>{{.Label}}{{if .Destructive}} <span class="pill bad">destructive</span>{{else if .Interruptive}} <span class="pill warn">interruptive</span>{{end}}{{if .Blocked}} <span class="pill warn">blocked</span>{{end}}</h4>
               <p>{{.Description}}</p>
+              {{if .Blocked}}<p class="hint">{{.Blocked}}</p>{{end}}
             </div>
             <form method="post" action="/deployments/{{$.Project.ID}}/commands" class="manage-form">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
