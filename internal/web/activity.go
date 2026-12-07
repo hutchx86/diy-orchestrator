@@ -39,7 +39,11 @@ type activityData struct {
 
 func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	selected := r.URL.Query().Get("category")
-	if selected == "" {
+	switch selected {
+	case "all", "control", "access", "connectivity", "security":
+	default:
+		// Alert events are not part of Activity any more; an old bookmark to
+		// ?category=alerts falls back to the full operator log.
 		selected = "all"
 	}
 	projects := s.cfg.Store.Snapshot()
@@ -81,6 +85,16 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		}
 		items = visible
 	}
+	// Alerts own their lifecycle entries. Keep them in the audit file, but do
+	// not repeat them here beside the Alerts page and nav count.
+	visible := items[:0]
+	for _, a := range items {
+		if a.Category == "alerts" {
+			continue
+		}
+		visible = append(visible, a)
+	}
+	items = visible
 	counts := map[string]int{"all": len(items)}
 	for _, a := range items {
 		counts[a.Category]++
@@ -90,7 +104,6 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		{Name: "control", Label: "Control", Count: counts["control"]},
 		{Name: "access", Label: "Access", Count: counts["access"]},
 		{Name: "connectivity", Label: "Connectivity", Count: counts["connectivity"]},
-		{Name: "alerts", Label: "Alerts", Count: counts["alerts"]},
 		{Name: "security", Label: "Security", Count: counts["security"]},
 	}
 	if selected != "all" {
