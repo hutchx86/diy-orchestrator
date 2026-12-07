@@ -715,3 +715,20 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
 .pill.info { background: rgba(34, 211, 238, .10); color: var(--cyan); }
 .pill.accent { background: var(--accent-soft); color: var(--accent); }
 .pill.muted { background: var(--panel-2); color: var(--muted); }
+
+/* Shared small-text line for IDs and secondary metadata outside tables. */
+.sub { font-size: 11px; color: var(--muted); }
+.user-list-head .user-list-tabs { margin: 10px 0 0; }
+.user-list .user-list-empty { margin: 14px; }
+.reach-stat .n.reach-role { font-size: 13px; }
+.reach-more { margin-top: 6px; }
+
+/* Checkboxes share the text input chrome in grid/field layouts unless reset. */
+.grid-form input[type="checkbox"], .field input[type="checkbox"], .inline-form input[type="checkbox"] {
+  width: auto; padding: 0; border: 0; border-radius: 0; background: transparent;
+  accent-color: var(--accent);
+}
+.grid-form label.check, .field label.check {
+  flex-direction: row; align-items: center; gap: 7px;
+  text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--ink); font-weight: 500;
+}

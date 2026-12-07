@@ -242,7 +242,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /static/", http.StripPrefix("/static/", s.static))
 
-	mux.Handle("GET /", s.admin(http.HandlerFunc(s.handleFleet)))
+	mux.Handle("GET /{$}", s.admin(http.HandlerFunc(s.handleFleet)))
 
 	hosts := func(handler http.HandlerFunc) http.Handler {
 		return s.requireAdmin(s.requireIntegration("diy-host", handler))

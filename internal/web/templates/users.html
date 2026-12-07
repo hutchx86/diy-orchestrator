@@ -26,7 +26,7 @@
               </label>
               <button class="btn small" type="submit">Search</button>
             </form>
-            <div class="tabs" style="margin:10px 0 0">
+            <div class="tabs user-list-tabs">
               <a class="tab {{if eq .Filter "all"}}on{{end}}" href="/users{{if .Query}}?q={{urlquery .Query}}{{end}}">Everyone <span class="hint">{{.Counts.All}}</span></a>
               <a class="tab {{if eq .Filter "admins"}}on{{end}}" href="/users?filter=admins{{if .Query}}&amp;q={{urlquery .Query}}{{end}}">Admins <span class="hint">{{.Counts.Admins}}</span></a>
               <a class="tab {{if eq .Filter "oidc"}}on{{end}}" href="/users?filter=oidc{{if .Query}}&amp;q={{urlquery .Query}}{{end}}">Authentik <span class="hint">{{.Counts.OIDC}}</span></a>
@@ -50,7 +50,7 @@
               </div>
             </a>
             {{else}}
-            <div class="empty" style="margin:14px">
+            <div class="empty user-list-empty">
               <h3>No people match</h3>
               <p>Clear the search or filter to see every account.</p>
             </div>
@@ -145,7 +145,7 @@
                 <div class="reach-stat"><div class="k">Visible</div><div class="n">{{.Reach.Visible}}</div><div class="hint">projects</div></div>
                 <div class="reach-stat"><div class="k">Edit or higher</div><div class="n">{{.Reach.Editable}}</div><div class="hint">projects</div></div>
                 <div class="reach-stat"><div class="k">Can deploy</div><div class="n">{{.Reach.Deployable}}</div><div class="hint">projects</div></div>
-                {{if .Reach.Admin}}<div class="reach-stat"><div class="k">Role</div><div class="n" style="font-size:13px">Admin</div><div class="hint">all projects</div></div>{{end}}
+                {{if .Reach.Admin}}<div class="reach-stat"><div class="k">Role</div><div class="n reach-role">Admin</div><div class="hint">all projects</div></div>{{end}}
               </div>
               {{if .Reach.Projects}}
               <div class="reach-list">
@@ -156,7 +156,7 @@
                   {{if .CanDeploy}}<span class="badge oidc">deploy</span>{{end}}
                 </div>
                 {{end}}
-                {{if .Reach.More}}<div class="hint" style="margin-top:6px">+{{.Reach.More}} more</div>{{end}}
+                {{if .Reach.More}}<div class="hint reach-more">+{{.Reach.More}} more</div>{{end}}
               </div>
               {{else}}
               <p class="hint">No project grants. Only administrators can see projects this account has no grant for.</p>

@@ -1088,3 +1088,12 @@ func infoFrom(b []byte) info.DeviceInfo {
 	_ = json.Unmarshal(b, &d)
 	return d
 }
+
+func TestUnknownPathReturnsNotFound(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/no-such-page", nil))
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("unknown path = %d, want 404", rr.Code)
+	}
+}

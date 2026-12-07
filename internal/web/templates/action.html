@@ -40,7 +40,7 @@
             {{else if eq .Type "number"}}
               <input id="param_{{.Name}}" type="number" step="any" name="param_{{.Name}}">
             {{else}}
-              <input id="param_{{.Name}}" type="text" name="param_{{.Name}}"{{if .ConfirmSource}}{{if not $.Action.SiteID}} data-confirm-source="param_{{.ConfirmSource}}"{{end}}{{end}}{{if $.Action.SiteID}} data-confirm-name="{{$.Action.SiteName}}"{{end}}>
+              <input id="param_{{.Name}}" type="text" name="param_{{.Name}}"{{if .ConfirmSource}}{{if not $.Action.SiteID}} data-confirm-source="param_{{.ConfirmSource}}"{{end}}{{end}}{{if and $.Action.SiteID (eq .Name "confirm_name")}} data-confirm-name="{{$.Action.SiteName}}"{{end}}>
             {{end}}
             {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
           </div>

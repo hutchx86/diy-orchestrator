@@ -100,7 +100,7 @@
         <form method="post" action="/deployments/{{.Project.ID}}/sites/{{.Site.ID}}/exposure">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <label class="check"><input id="exposure-all" type="checkbox" name="all_sites" value="1"{{if .Exposure.Open}} checked{{end}}> All spoke sites and all subnets</label>
-          <div id="exposure-detail"{{if .Exposure.Open}} style="display:none"{{end}}>
+          <div id="exposure-detail"{{if .Exposure.Open}} hidden{{end}}>
             {{if .Exposure.Peers}}
             <table class="projects-table">
               <thead><tr><th>Peer</th><th>{{.Site.Name}} exposes</th><th>Reaches</th></tr></thead>
@@ -134,16 +134,6 @@
           <div class="actions"><button class="btn small" type="submit">Save exposure</button></div>
         </form>
       </section>
-      <script>
-      (function () {
-        var all = document.getElementById('exposure-all');
-        var detail = document.getElementById('exposure-detail');
-        if (!all || !detail) return;
-        function sync() { detail.style.display = all.checked ? 'none' : ''; }
-        all.addEventListener('change', sync);
-        sync();
-      })();
-      </script>
       {{end}}
 
       <div class="section-head"><h2>Route overrides</h2><span class="hint">{{len .Routes}} destinations</span></div>

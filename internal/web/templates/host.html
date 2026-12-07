@@ -24,7 +24,7 @@
             <a class="btn primary" href="/hosts/{{.Host.ID}}/deploy" data-nav>Add deployment</a>
             {{end}}
             {{if .CanUpdate}}
-            <form class="inline" method="post" action="/hosts/{{.Host.ID}}/update" onsubmit="return confirm('Update the host agent? The agent will download the current binary and restart.');">
+            <form class="inline" method="post" action="/hosts/{{.Host.ID}}/update" data-confirm="Update the host agent? The agent will download the current binary and restart.">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
               <button class="btn warn" type="submit">Update host agent</button>
             </form>
@@ -72,7 +72,7 @@
       {{if .Deployments}}
       <div class="panel flush"><table class="projects-table">
         <thead><tr><th>Name</th><th>Kind</th><th>Status</th><th></th></tr></thead>
-        <tbody>{{range .Deployments}}<tr><td><a class="link" href="/deployments/{{.ID}}" data-nav>{{.Name}}</a>{{if .HostInstall}}<div class="sub">instance {{.HostInstall.Instance}}</div>{{end}}</td><td>{{.Kind}}</td><td>{{if .Report}}{{.Report.Instance.Health}}{{else}}never reported{{end}}</td><td>{{if and $.CanDeploy .HostInstall}}<form class="key-action-form" method="post" action="/hosts/{{$.Host.ID}}/deployments/{{.ID}}/retry" onsubmit="return confirm('Reinstall this deployment with fresh keys? The host agent will rerun the installer.');"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="confirm" value="yes"><button class="btn warn small" type="submit">Reinstall</button></form>{{end}}{{if $.CanUndeploy}}<form class="key-action-form" method="post" action="/hosts/{{$.Host.ID}}/deployments/{{.ID}}/uninstall" onsubmit="return confirm('Stop and remove this deployment from the host? The orchestrator project stays until you delete it.');"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="confirm" value="yes"><button class="btn danger small" type="submit">Uninstall</button></form>{{end}}</td></tr>{{end}}</tbody>
+        <tbody>{{range .Deployments}}<tr><td><a class="link" href="/deployments/{{.ID}}" data-nav>{{.Name}}</a>{{if .HostInstall}}<div class="sub">instance {{.HostInstall.Instance}}</div>{{end}}</td><td>{{.Kind}}</td><td>{{if .Report}}{{.Report.Instance.Health}}{{else}}never reported{{end}}</td><td>{{if and $.CanDeploy .HostInstall}}<form method="post" action="/hosts/{{$.Host.ID}}/deployments/{{.ID}}/retry" data-confirm="Reinstall this deployment with fresh keys? The host agent will rerun the installer."><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="confirm" value="yes"><button class="btn warn small" type="submit">Reinstall</button></form>{{end}}{{if $.CanUndeploy}}<form method="post" action="/hosts/{{$.Host.ID}}/deployments/{{.ID}}/uninstall" data-confirm="Stop and remove this deployment from the host? The orchestrator project stays until you delete it."><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="confirm" value="yes"><button class="btn danger small" type="submit">Uninstall</button></form>{{end}}</td></tr>{{end}}</tbody>
       </table></div>
       {{else}}
       <div class="panel"><p class="muted">No deployments assigned to this host yet.</p>{{if .CanDeploy}}<p><a class="btn small primary" href="/hosts/{{.Host.ID}}/deploy" data-nav>Add deployment</a></p>{{end}}</div>
@@ -106,7 +106,7 @@
       <div class="section-head"><h2>Remove host</h2></div>
       <section class="panel">
         <p class="hint">Deleting this record removes its keys and report. It does not stop or uninstall the diy-host agent on the machine. Remove every deployment from the host first.</p>
-        <form method="post" action="/hosts/{{.Host.ID}}/delete" class="inline-form" onsubmit="return confirm('Delete this host record? This does not uninstall the agent.');">
+        <form method="post" action="/hosts/{{.Host.ID}}/delete" class="inline-form" data-confirm="Delete this host record? This does not uninstall the agent.">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input name="confirm_text" placeholder="Type Delete" required autocomplete="off">
           <button class="btn danger" type="submit">Delete host</button>

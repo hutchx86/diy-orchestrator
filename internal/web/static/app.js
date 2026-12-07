@@ -231,6 +231,30 @@
     }
   }
 
+  function initConfirmForms() {
+    if (document.documentElement.dataset.confirmFormsBound) return;
+    document.documentElement.dataset.confirmFormsBound = '1';
+    document.addEventListener('submit', function (event) {
+      var form = event.target.closest('form[data-confirm]');
+      if (!form) return;
+      if (window.confirm(form.getAttribute('data-confirm'))) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+  }
+
+  function initExposureToggle() {
+    var all = document.getElementById('exposure-all');
+    var detail = document.getElementById('exposure-detail');
+    if (!all || !detail) return;
+    function sync() { detail.hidden = all.checked; }
+    if (!all.dataset.bound) {
+      all.dataset.bound = '1';
+      all.addEventListener('change', sync);
+    }
+    sync();
+  }
+
   function initMenu() {
     var app = document.querySelector('.app');
     var toggle = document.querySelector('[data-menu-toggle]');
@@ -273,6 +297,8 @@
     initDeleteDialog();
     initUserDialog();
     initMenu();
+    initConfirmForms();
+    initExposureToggle();
   }
 
   async function navigate(url, push) {
