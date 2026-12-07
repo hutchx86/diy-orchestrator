@@ -26,6 +26,7 @@
     {{if .SessionEmail}}Signed in as <b>{{.SessionEmail}}</b><br>{{end}}
     {{if .DevMode}}dev auth, loopback only<br>{{end}}
     Report API <b>v1</b>
+    {{if .SessionEmail}}<div class="side-account"><a href="/auth/password">Password</a> · <a href="/auth/logout">Sign out</a></div>{{end}}
   </div>
 </aside>
 <div class="menu-backdrop" data-menu-close></div>
@@ -44,7 +45,7 @@
     <div class="sub">{{.Subtitle}}</div>
   </div>
   <div class="top-actions">
-    {{if .SessionEmail}}<a class="ghost" href="/auth/password">Password</a> <a class="ghost" href="/auth/logout">Sign out</a>{{end}}
+    {{if .SessionEmail}}<span class="top-account"><a class="ghost" href="/auth/password">Password</a> <a class="ghost" href="/auth/logout">Sign out</a></span>{{end}}
     <div class="accent-dots" role="group" aria-label="Accent colour">
       <button type="button" class="accent-dot" data-accent="indigo" title="Indigo" aria-label="Indigo accent"></button>
       <button type="button" class="accent-dot" data-accent="turquoise" title="Turquoise" aria-label="Turquoise accent"></button>

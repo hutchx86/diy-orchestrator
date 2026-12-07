@@ -674,3 +674,21 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
 }
 
 .user-search .search { display: flex; }
+
+.side-account { display: none; margin-top: 6px; }
+.side-account a { color: var(--accent); font-weight: 650; }
+@media (max-width: 600px) {
+  .topbar { padding: 0 12px; gap: 8px; }
+  .topbar .sub { display: none; }
+  .topbar > div:not(.top-actions) { min-width: 0; flex: 1; }
+  .topbar h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top-account, .accent-dots { display: none; }
+  .top-actions { gap: 6px; }
+  .content { padding: 16px 14px 24px; }
+  .user-search .btn { display: none; }
+  .user-search .search { width: 100%; }
+  .user-list-head .title .btn { padding: 4px 8px; font-size: 10.5px; }
+  .reach-row { flex-wrap: wrap; }
+  .reach-row .nm { flex: 1 0 100%; white-space: normal; }
+  .side-account { display: block; }
+}
