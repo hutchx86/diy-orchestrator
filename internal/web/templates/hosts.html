@@ -18,7 +18,10 @@
         <a class="site-card" href="/hosts/{{.ID}}" data-nav>
           <div class="site-top">
             <div><h3>{{.Name}}</h3><div class="sub">{{.Hostname}}{{if .Arch}} · {{.Arch}}{{end}}</div></div>
-            <span class="pill {{.HealthClass}}">{{.Health}}</span>
+            <div class="host-pills">
+              {{if .Role}}<span class="pill {{.RoleClass}}">{{.Role}}</span>{{end}}
+              <span class="pill {{.HealthClass}}">{{.Health}}</span>
+            </div>
           </div>
           <div class="site-meta">
             <span>OS <b>{{if .OS}}{{.OS}}{{else}}—{{end}}</b></span>

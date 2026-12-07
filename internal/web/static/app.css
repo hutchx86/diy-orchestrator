@@ -710,3 +710,8 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
   min-height: 30px;
 }
 .integrations-table td:last-child form { margin: 0; }
+
+.host-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pill.info { background: rgba(34, 211, 238, .10); color: var(--cyan); }
+.pill.accent { background: var(--accent-soft); color: var(--accent); }
+.pill.muted { background: var(--panel-2); color: var(--muted); }

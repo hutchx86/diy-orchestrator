@@ -658,3 +658,60 @@ func TestHostRetryButtonHiddenWithoutCapability(t *testing.T) {
 		t.Fatalf("retry without capability = %d, want 409", rr.Code)
 	}
 }
+
+func TestHostRoleLabels(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name       string
+		role       string
+		guest      string
+		hypervisor string
+		want       string
+		class      string
+	}{
+		{"vm", "vm", "kvm", "", "VM · KVM", "info"},
+		{"hypervisor", "hypervisor", "", "proxmox", "Hypervisor · Proxmox", "accent"},
+		{"nested", "nested", "kvm", "libvirt", "Nested hypervisor · libvirt", "warn"},
+		{"baremetal", "baremetal", "", "", "Bare metal", "muted"},
+		{"unknown", "", "", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := store.ProjectView{
+				Name: "host-a",
+				Report: &info.DeviceInfo{
+					Instance: info.Instance{Name: "host-a", Health: "ok"},
+					States: []info.State{
+						{Key: "host.role", Value: tc.role, Severity: "ok"},
+						{Key: "host.guest", Value: tc.guest, Severity: "ok"},
+						{Key: "host.hypervisor", Value: tc.hypervisor, Severity: "ok"},
+					},
+				},
+			}
+			v := hostViewFor(p, now, 0)
+			if v.Role != tc.want || v.RoleClass != tc.class {
+				t.Fatalf("role = %q class=%q, want %q/%q", v.Role, v.RoleClass, tc.want, tc.class)
+			}
+		})
+	}
+}
+
+func TestHostsPageShowsRole(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	host, _ := project(t, st, "host-a", "diy-host")
+	d := info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
+		Instance: info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
+		States: []info.State{
+			{Key: "host.role", Value: "vm", Severity: "ok"},
+			{Key: "host.guest", Value: "kvm", Severity: "ok"},
+		},
+	}
+	if err := st.RecordReport(host.ID, host.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	body := get(t, srv, "/hosts").Body.String()
+	if !strings.Contains(body, "VM · KVM") {
+		t.Fatal("hosts page does not show the VM role")
+	}
+}

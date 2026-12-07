@@ -324,6 +324,15 @@ publish the same assets as a GitHub release. The host agent reports CPU, memory,
 disk, temperature where available, load average and OS facts, and implements
 `host.update`, `host.deploy` and `host.undeploy`.
 
+It also classifies the machine. A VM guest is detected through
+`systemd-detect-virt`, DMI strings and the CPUID hypervisor flag. Hypervisor
+evidence comes from a Proxmox `/etc/pve`, Xen dom0, a running libvirt socket,
+or an active QEMU, VMware or VirtualBox process. The host list shows **VM**,
+**Hypervisor**, **Nested hypervisor** or **Bare metal**, with the guest or
+hypervisor kind. This is evidence-based: a machine that merely supports KVM is
+not labelled a hypervisor. Hosts enrolled before this change show no role until
+their agent is updated.
+
 The host installer and the agent refuse to fetch binaries or installers from an
 `http://` orchestrator that is not on loopback: the checksum comes from the same
 server, so it does not protect against someone on the network path. On a

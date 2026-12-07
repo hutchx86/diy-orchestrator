@@ -17,6 +17,7 @@
             <div class="sub">{{.Host.Hostname}}{{if .Host.Address}} · {{.Host.Address}}{{end}}</div>
           </div>
           <div class="actions">
+            {{if .Host.Role}}<span class="pill {{.Host.RoleClass}}">{{.Host.Role}}</span>{{end}}
             <span class="pill {{.Host.HealthClass}}">{{.Host.Health}}</span>
             <a class="btn ghost" href="/hosts/{{.Host.ID}}/rename" data-nav>Rename</a>
             {{if .CanDeploy}}
@@ -59,6 +60,8 @@
           <span>Kernel <b>{{if .Host.Kernel}}{{.Host.Kernel}}{{else}}—{{end}}</b></span>
           <span>Arch <b>{{if .Host.Arch}}{{.Host.Arch}}{{else}}—{{end}}</b></span>
           <span>Agent <b>{{if .Host.Agent}}{{.Host.Agent}}{{else}}—{{end}}</b></span>
+          {{if .Host.Guest}}<span>Guest <b>{{.Host.Guest}}</b></span>{{end}}
+          {{if .Host.Hypervisor}}<span>Hypervisor <b>{{.Host.Hypervisor}}</b></span>{{end}}
           <span>Temperature <b>{{if .Host.Temperature}}{{.Host.Temperature}}{{else}}—{{end}}</b></span>
           {{if or .Host.Load1 .Host.Load5 .Host.Load15}}<span>Load <b>{{.Host.Load1}} / {{.Host.Load5}} / {{.Host.Load15}}</b></span>{{end}}
           <span>Last report <b>{{.Host.LastReport}}</b></span>

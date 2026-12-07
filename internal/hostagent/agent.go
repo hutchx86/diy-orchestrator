@@ -587,7 +587,7 @@ func (a *Agent) reportOnce(ctx context.Context) error {
 func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.DeviceInfo {
 	health := "ok"
 	metrics := make([]info.Metric, 0, 6)
-	states := make([]info.State, 0, 6)
+	states := make([]info.State, 0, 10)
 
 	if stats.CPUPercent != nil {
 		metrics = append(metrics, info.Metric{
@@ -627,6 +627,24 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 	}
 	if stats.Arch != "" {
 		states = append(states, info.State{Key: "arch", Label: "Architecture", Value: stats.Arch, Severity: "ok"})
+	}
+	if stats.VirtKnown {
+		role := "baremetal"
+		switch {
+		case stats.Guest != "" && stats.Hypervisor != "":
+			role = "nested"
+		case stats.Hypervisor != "":
+			role = "hypervisor"
+		case stats.Guest != "":
+			role = "vm"
+		}
+		states = append(states, info.State{Key: "host.role", Label: "Host role", Value: role, Severity: "ok"})
+		if stats.Guest != "" {
+			states = append(states, info.State{Key: "host.guest", Label: "Guest virtualization", Value: stats.Guest, Severity: "ok"})
+		}
+		if stats.Hypervisor != "" {
+			states = append(states, info.State{Key: "host.hypervisor", Label: "Hypervisor", Value: stats.Hypervisor, Severity: "ok"})
+		}
 	}
 	states = append(states,
 		info.State{Key: "agent.version", Label: "Agent version", Value: a.version, Severity: "ok"},

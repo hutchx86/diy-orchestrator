@@ -34,6 +34,10 @@ type hostView struct {
 	LastReport  string
 	Health      string
 	HealthClass string
+	Role        string
+	RoleClass   string
+	Guest       string
+	Hypervisor  string
 	Deployments int
 }
 
@@ -148,6 +152,9 @@ func hostViewFor(p store.ProjectView, now time.Time, deployments int) hostView {
 	v.Kernel = states["kernel"]
 	v.Arch = states["arch"]
 	v.Agent = states["agent.version"]
+	v.Role, v.RoleClass = hostRoleView(states["host.role"], states["host.guest"], states["host.hypervisor"])
+	v.Guest = virtLabel(states["host.guest"])
+	v.Hypervisor = virtLabel(states["host.hypervisor"])
 	metrics := make(map[string]string)
 	for _, m := range d.Metrics {
 		metrics[m.Key] = formatMetric(m)
@@ -189,6 +196,71 @@ func hostViewFor(p store.ProjectView, now time.Time, deployments int) hostView {
 	v.Health = d.Instance.Health
 	v.HealthClass = healthClass(v.Health)
 	return v
+}
+
+func hostRoleView(role, guest, hypervisor string) (string, string) {
+	switch role {
+	case "vm":
+		label := "VM"
+		if guest != "" && guest != "unknown" {
+			label += " · " + virtLabel(guest)
+		}
+		return label, "info"
+	case "hypervisor":
+		label := "Hypervisor"
+		if hypervisor != "" {
+			label += " · " + virtLabel(hypervisor)
+		}
+		return label, "accent"
+	case "nested":
+		label := "Nested hypervisor"
+		if hypervisor != "" {
+			label += " · " + virtLabel(hypervisor)
+		}
+		return label, "warn"
+	case "baremetal":
+		return "Bare metal", "muted"
+	default:
+		return "", ""
+	}
+}
+
+func virtLabel(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "":
+		return ""
+	case "kvm":
+		return "KVM"
+	case "qemu":
+		return "QEMU"
+	case "vmware":
+		return "VMware"
+	case "hyperv":
+		return "Hyper-V"
+	case "virtualbox":
+		return "VirtualBox"
+	case "proxmox":
+		return "Proxmox"
+	case "libvirt":
+		return "libvirt"
+	case "xen":
+		return "Xen"
+	case "bochs":
+		return "Bochs"
+	case "parallels":
+		return "Parallels"
+	case "gce":
+		return "GCE"
+	case "ec2":
+		return "EC2"
+	case "openstack":
+		return "OpenStack"
+	case "unknown":
+		return "Unknown"
+	default:
+		value := strings.ToLower(strings.TrimSpace(name))
+		return strings.ToUpper(value[:1]) + value[1:]
+	}
 }
 
 func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {

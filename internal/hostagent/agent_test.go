@@ -1117,3 +1117,50 @@ func TestReportBackfillsBufferedSamples(t *testing.T) {
 		t.Errorf("recovery report collected at %s", f.reports[2].CollectedAt)
 	}
 }
+
+func TestReportHostRole(t *testing.T) {
+	f, srv := newFakeOrchestrator(t)
+	_ = f
+	a := newTestAgent(t, srv, nil, nil)
+	for _, tc := range []struct {
+		name       string
+		guest      string
+		hypervisor string
+		role       string
+	}{
+		{"vm", "kvm", "", "vm"},
+		{"hypervisor", "", "proxmox", "hypervisor"},
+		{"nested", "kvm", "libvirt", "nested"},
+		{"baremetal", "", "", "baremetal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := a.buildReport(fixedNow(), Stats{VirtKnown: true, Guest: tc.guest, Hypervisor: tc.hypervisor}, nil)
+			if got := state(t, d, "host.role").Value; got != tc.role {
+				t.Fatalf("host.role = %v, want %q", got, tc.role)
+			}
+			if tc.guest == "" {
+				if _, ok := findState(d, "host.guest"); ok {
+					t.Fatal("unexpected host.guest")
+				}
+			} else if got := state(t, d, "host.guest").Value; got != tc.guest {
+				t.Fatalf("host.guest = %v, want %q", got, tc.guest)
+			}
+			if tc.hypervisor == "" {
+				if _, ok := findState(d, "host.hypervisor"); ok {
+					t.Fatal("unexpected host.hypervisor")
+				}
+			} else if got := state(t, d, "host.hypervisor").Value; got != tc.hypervisor {
+				t.Fatalf("host.hypervisor = %v, want %q", got, tc.hypervisor)
+			}
+		})
+	}
+}
+
+func findState(d info.DeviceInfo, key string) (info.State, bool) {
+	for _, s := range d.States {
+		if s.Key == key {
+			return s, true
+		}
+	}
+	return info.State{}, false
+}
