@@ -96,7 +96,7 @@
                 <button class="btn small" type="submit">Save profile</button>
               </form>
               <div class="account-meta">
-                {{if eq .Row.Source "oidc"}}Authentik · synced{{else}}Local{{end}} ·
+                ID <code>{{.Row.ID}}</code> · {{if eq .Row.Source "oidc"}}Authentik · synced{{else}}Local{{end}} ·
                 created {{.Row.CreatedAt.Format "2006-01-02"}} ·
                 {{if .Row.HasPassword}}password set{{else}}no local password{{end}}
               </div>

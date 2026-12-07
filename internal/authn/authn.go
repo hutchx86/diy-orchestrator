@@ -274,11 +274,30 @@ func (m *Manager) load() error {
 		return fmt.Errorf("authn: parse auth file: %w", err)
 	}
 	// Migrate the original single administrator into the users list.
+	changed := false
 	if len(cfg.Users) == 0 && cfg.Username != "" && cfg.PasswordHash != "" {
 		cfg.Users = []User{{
 			ID: "u_admin", Username: cfg.Username, PasswordHash: cfg.PasswordHash,
 			Admin: true, Source: "local", CreatedAt: m.now(),
 		}}
+		changed = true
+	}
+	// Every account needs a stable, unique database ID. Backfill files written
+	// before IDs existed, and repair any duplicate by minting a fresh one.
+	seen := make(map[string]bool, len(cfg.Users))
+	for i := range cfg.Users {
+		id := strings.TrimSpace(cfg.Users[i].ID)
+		if id == "" || seen[id] {
+			for {
+				id = newID("u_")
+				if !seen[id] {
+					break
+				}
+			}
+			cfg.Users[i].ID = id
+			changed = true
+		}
+		seen[id] = true
 	}
 	// Never leave the instance without an administrator.
 	hasAdmin := false
@@ -291,8 +310,14 @@ func (m *Manager) load() error {
 	if !hasAdmin && len(cfg.Users) > 0 {
 		cfg.Users[0].Admin = true
 		cfg.Users[0].Disabled = false
+		changed = true
 	}
 	m.cfg = cfg
+	if changed {
+		if err := m.saveLocked(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -443,7 +468,7 @@ func (m *Manager) CreateUser(username, name, email, password string, admin, temp
 		return UserView{}, fmt.Errorf("username %q already exists", username)
 	}
 	u := User{
-		ID: newID("u_"), Username: username, Name: strings.TrimSpace(name),
+		ID: m.newUserIDLocked(), Username: username, Name: strings.TrimSpace(name),
 		Email: normalizeEmail(email), PasswordHash: hash,
 		MustChangePassword: temporary, Admin: admin, Source: "local",
 		CreatedAt: m.now(),
@@ -742,7 +767,7 @@ func (m *Manager) ProvisionOIDC(subject, email, name string, oidcGroups []string
 			username = fmt.Sprintf("%s%d", base, n)
 		}
 		m.cfg.Users = append(m.cfg.Users, User{
-			ID: newID("u_"), Username: username, Name: strings.TrimSpace(name),
+			ID: m.newUserIDLocked(), Username: username, Name: strings.TrimSpace(name),
 			Email: email, Source: "oidc", OIDCSubject: subject, CreatedAt: m.now(),
 		})
 		idx = len(m.cfg.Users) - 1
@@ -936,6 +961,24 @@ func newID(prefix string) string {
 	return prefix + hex.EncodeToString(b)
 }
 
+// newUserIDLocked mints a user ID that is not already present. Callers hold
+// m.mu, so two creates cannot race onto the same value.
+func (m *Manager) newUserIDLocked() string {
+	for {
+		id := newID("u_")
+		found := false
+		for _, u := range m.cfg.Users {
+			if u.ID == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return id
+		}
+	}
+}
+
 func (m *Manager) NeedsSetup() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -1008,7 +1051,7 @@ func (m *Manager) setPassword(username, password string, initial bool) error {
 	}
 	if idx < 0 {
 		m.cfg.Users = append(m.cfg.Users, User{
-			ID: newID("u_"), Username: username, PasswordHash: hash,
+			ID: m.newUserIDLocked(), Username: username, PasswordHash: hash,
 			Admin: true, Source: "local", CreatedAt: m.now(),
 		})
 	} else {

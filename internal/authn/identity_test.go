@@ -1,6 +1,78 @@
 package authn
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestUsersHaveUniqueIDs(t *testing.T) {
+	m := testManager(t)
+	if err := m.SetPassword("admin", "admin-password-123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateUser("alice", "Alice", "", "alice-password-123", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ProvisionOIDC("sub-bob", "bob@example.test", "Bob", nil); err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]bool)
+	for _, u := range m.Users() {
+		if !strings.HasPrefix(u.ID, "u_") || len(u.ID) < 4 {
+			t.Fatalf("user %s has bad id %q", u.Username, u.ID)
+		}
+		if seen[u.ID] {
+			t.Fatalf("duplicate user id %q", u.ID)
+		}
+		seen[u.ID] = true
+	}
+	if len(seen) != 3 {
+		t.Fatalf("got %d users, want 3", len(seen))
+	}
+}
+
+func TestLoadBackfillsAndPersistsUniqueIDs(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "auth.json")
+	legacy := map[string]any{
+		"users": []map[string]any{
+			{"id": "", "username": "alice", "admin": true},
+			{"id": "u_same", "username": "bob"},
+			{"id": "u_same", "username": "carol"},
+		},
+	}
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(path, []byte(strings.Repeat("k", 32)), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]bool)
+	for _, u := range m.Users() {
+		if u.ID == "" || seen[u.ID] {
+			t.Fatalf("user %s still has id %q", u.Username, u.ID)
+		}
+		seen[u.ID] = true
+	}
+	// The backfill must survive a restart, not just live in memory.
+	reloaded, err := New(path, []byte(strings.Repeat("k", 32)), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range reloaded.Users() {
+		if !seen[u.ID] {
+			t.Fatalf("reloaded user %s has a new id %q", u.Username, u.ID)
+		}
+	}
+}
 
 func TestCreateUserRequiresPasswordChange(t *testing.T) {
 	m := testManager(t)
