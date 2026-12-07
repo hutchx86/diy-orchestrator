@@ -200,6 +200,37 @@
     }
   }
 
+  function initUserDialog() {
+    var dialog = document.getElementById('new-user-dialog');
+    if (!dialog) return;
+    var openers = document.querySelectorAll('[data-open-user-dialog]');
+    Array.prototype.forEach.call(openers, function (button) {
+      if (button.dataset.bound) return;
+      button.dataset.bound = '1';
+      button.addEventListener('click', function () {
+        if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '');
+      });
+    });
+    var closers = dialog.querySelectorAll('[data-close-user-dialog]');
+    Array.prototype.forEach.call(closers, function (button) {
+      if (button.dataset.bound) return;
+      button.dataset.bound = '1';
+      button.addEventListener('click', function () {
+        if (dialog.close) dialog.close(); else dialog.removeAttribute('open');
+      });
+    });
+    if (!dialog.dataset.bound) {
+      dialog.dataset.bound = '1';
+      dialog.addEventListener('click', function (event) {
+        if (event.target !== dialog) return;
+        if (dialog.close) dialog.close(); else dialog.removeAttribute('open');
+      });
+    }
+    if (dialog.hasAttribute('data-auto-open') && !dialog.open) {
+      if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '');
+    }
+  }
+
   function initPage() {
     initTheme();
     initAccent();
@@ -207,6 +238,7 @@
     initCopy();
     initKeyActions();
     initDeleteDialog();
+    initUserDialog();
   }
 
   async function navigate(url, push) {

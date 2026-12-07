@@ -212,6 +212,47 @@ func TestUserGroupsPreserveOIDCMembership(t *testing.T) {
 	}
 }
 
+func TestUserEnableAccountToggle(t *testing.T) {
+	srv, _ := testServer(t, 60, time.Now().UTC())
+	auth, err := authn.New(t.TempDir()+"/auth.json", bytes.Repeat([]byte{2}, 32), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.SetPassword("admin", "admin-password-123"); err != nil {
+		t.Fatal(err)
+	}
+	user, err := auth.CreateUser("toggle", "Toggle User", "toggle@example.test", "toggle-password-123", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.Auth = auth
+	srv.cfg.DevNoAuth = false
+	handler := srv.Handler()
+
+	// The unchecked toggle omits account_enabled, which must disable the account.
+	rr := postAs(t, handler, auth, "admin", "/users/"+user.ID+"/update", url.Values{
+		"name": {user.Name}, "email": {user.Email}, "account_toggle": {"1"},
+	})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("disable = %d: %s", rr.Code, rr.Body.String())
+	}
+	got, _ := auth.User(user.ID)
+	if !got.Disabled {
+		t.Fatal("account was not disabled")
+	}
+
+	rr = postAs(t, handler, auth, "admin", "/users/"+user.ID+"/update", url.Values{
+		"name": {user.Name}, "email": {user.Email}, "account_toggle": {"1"}, "account_enabled": {"on"},
+	})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("enable = %d: %s", rr.Code, rr.Body.String())
+	}
+	got, _ = auth.User(user.ID)
+	if got.Disabled {
+		t.Fatal("account was not enabled")
+	}
+}
+
 func requestAs(t *testing.T, handler http.Handler, auth *authn.Manager, userID, method, path string, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	session, err := auth.NewSessionValue(userID, "")

@@ -400,7 +400,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		r.PostFormValue("password"), r.PostFormValue("admin") != "", true,
 	)
 	if err != nil {
-		identityError(w, r, "/users", err.Error())
+		identityError(w, r, "/users?new=1", err.Error())
 		return
 	}
 	s.cfg.Store.Audit("user_created", map[string]any{"actor": requestActor(r), "user_id": user.ID, "username": user.Username})
@@ -413,8 +413,12 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	disabled := r.PostFormValue("disabled") != ""
+	if r.PostFormValue("account_toggle") == "1" {
+		disabled = r.PostFormValue("account_enabled") == ""
+	}
 	if err := s.cfg.Auth.UpdateUser(id, r.PostFormValue("name"), r.PostFormValue("email"),
-		r.PostFormValue("admin") != "", r.PostFormValue("disabled") != ""); err != nil {
+		r.PostFormValue("admin") != "", disabled); err != nil {
 		identityError(w, r, "/users", err.Error())
 		return
 	}

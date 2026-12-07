@@ -591,18 +591,25 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
 .badge.warn { color: var(--warn); border-color: rgba(251, 191, 36, .3); background: var(--warn-soft); }
 .badge.bad { color: var(--bad); border-color: rgba(248, 113, 113, .3); background: var(--bad-soft); }
 .badge.oidc { color: var(--cyan); border-color: rgba(34, 211, 238, .3); background: rgba(34, 211, 238, .08); }
+
 .user-detail { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
 .detail-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .detail-head h2 { font-size: 19px; margin: 0; letter-spacing: -.02em; }
 .detail-head .handle { font-size: 11px; color: var(--muted); }
 .detail-head .badges { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; }
-.detail-head .actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
-.detail-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; }
-.user-detail h3 { font-size: 10px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 18px 0 7px; }
-.stack-form { display: flex; flex-direction: column; gap: 7px; }
-.stack-form label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--muted); font-weight: 650; }
-.stack-form input:not([type="checkbox"]) { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; color: var(--ink); font: inherit; font-size: 12px; }
-.stack-form .check { flex-direction: row; align-items: center; gap: 6px; font-size: 11px; color: var(--ink); font-weight: 500; }
+.user-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.user-card { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
+.user-card h3 { font-size: 9.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 0 0 9px; }
+.field-stack { display: flex; flex-direction: column; gap: 7px; }
+.field-stack label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--muted); font-weight: 650; width: 100%; max-width: 240px; }
+.field-stack input:not([type="checkbox"]) { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; color: var(--ink); font: inherit; font-size: 12px; width: 100%; max-width: 240px; }
+.user-card .btn { margin-top: 9px; }
+.toggle-list { margin-top: 10px; border-top: 1px solid var(--line-2); }
+.toggle-row { display: flex; align-items: center; gap: 10px; min-height: 32px; border-bottom: 1px solid var(--line-2); cursor: pointer; }
+.toggle-row:last-child { border-bottom: 0; }
+.toggle-label { flex: 1; font-size: 12px; font-weight: 600; color: var(--ink); }
+.toggle-row .switch { margin-left: auto; }
+.account-meta { margin-top: 10px; font-size: 10px; line-height: 1.5; color: var(--dim); }
 .group-row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line-2); }
 .group-row:last-child { border-bottom: 0; }
 .group-row .g-meta { flex: 1; min-width: 0; }
@@ -615,8 +622,8 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
 .switch input:checked + span { background: var(--accent); }
 .switch input:checked + span::after { left: 15px; background: var(--on-accent); }
 .switch input:disabled + span { opacity: .5; cursor: default; }
-.reach-stats { display: flex; gap: 7px; flex-wrap: wrap; }
-.reach-stat { border: 1px solid var(--line); background: var(--panel-2); border-radius: 8px; padding: 7px 10px; min-width: 92px; }
+.reach-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.reach-stat { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 7px 10px; min-width: 0; }
 .reach-stat .n { font-size: 17px; font-weight: 750; letter-spacing: -.02em; }
 .reach-stat .k { font-size: 9px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .reach-list { margin-top: 7px; }
@@ -625,36 +632,33 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
 .reach-row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line-2); font-size: 11.5px; }
 .field-row .lbl { color: var(--muted); }
-.danger-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.danger-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-2); }
 .danger-row .hint { flex: 1; min-width: 180px; }
-.create-panel summary { cursor: pointer; font-size: 13px; font-weight: 700; }
-.create-panel[open] summary { margin-bottom: 10px; }
-@media (max-width: 1100px) {
-  .detail-columns { grid-template-columns: 1fr; }
-}
+
+/* New user dialog */
+.user-modal { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; margin: auto; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: 0 24px 70px rgba(0,0,0,.5); }
+.user-modal::backdrop { background: rgba(0,0,0,.55); }
+.user-modal-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.user-modal-head h2 { font-size: 18px; margin: 0; }
+.user-modal-head .icon-btn { margin-left: auto; }
+.user-modal .hint { margin: 0 0 12px; }
+.user-create-form { display: grid; grid-template-columns: repeat(2, minmax(0, 240px)); gap: 10px 14px; margin-top: 10px; }
+.user-create-form label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 650; }
+.user-create-form input:not([type="checkbox"]) { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; color: var(--ink); font: inherit; font-size: 12px; width: 100%; max-width: 240px; }
+.user-create-form .toggle-list { grid-column: 1 / -1; max-width: 240px; margin-top: 0; border-top: 0; }
+.user-create-form label.toggle-row { flex-direction: row; align-items: center; text-transform: none; letter-spacing: 0; }
+.user-create-form .btn { justify-self: start; }
+
 @media (max-width: 900px) {
   .user-layout { grid-template-columns: 1fr; }
   .user-list { max-height: 380px; }
+  .user-card-grid { grid-template-columns: 1fr; }
 }
-
-/* Keep Users form controls to a readable, consistent measure. */
-.user-detail .stack-form { align-items: stretch; }
-.user-detail .stack-form label { width: 100%; max-width: 240px; }
-.user-detail .stack-form label.admin-row { max-width: 430px; }
-.user-detail .stack-form input:not([type="checkbox"]) { width: 100%; max-width: 240px; }
-.user-detail .stack-form .btn { align-self: flex-start; }
-.create-panel .grid-form { grid-template-columns: repeat(2, minmax(0, 240px)); }
-.create-panel .grid-form .admin-row { grid-column: 1 / -1; width: 100%; max-width: 240px; min-height: 33px; padding: 5px 9px; }
-.create-panel .grid-form .admin-row .g-sub { display: none; }
-.create-panel .grid-form input:not([type="checkbox"]) { width: 100%; max-width: 240px; }
-.create-panel .grid-form .btn { justify-self: start; }
-.admin-row { cursor: pointer; max-width: 340px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); }
-.user-detail .stack-form label.admin-row, .create-panel .grid-form label.admin-row { flex-direction: row; align-items: center; gap: 10px; text-transform: none; letter-spacing: 0; }
-.admin-row .g-meta { display: flex; flex-direction: column; gap: 1px; }
-.admin-row .g-name, .admin-row .g-sub { display: block; }
-.admin-row .switch { margin-left: auto; }
-@media (max-width: 700px) {
-  .create-panel .grid-form { grid-template-columns: 1fr; }
+@media (max-width: 620px) {
+  .user-modal { width: calc(100vw - 20px); max-height: calc(100vh - 20px); padding: 16px; }
+  .user-create-form { grid-template-columns: 1fr; }
+  .user-create-form input:not([type="checkbox"]) { max-width: 100%; }
+  .user-create-form .toggle-list { max-width: 100%; }
 }
 
 .user-search .search { display: flex; }
