@@ -636,3 +636,21 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
   .user-layout { grid-template-columns: 1fr; }
   .user-list { max-height: 380px; }
 }
+
+/* Keep Users form controls to a readable, consistent measure. */
+.user-detail .stack-form { align-items: stretch; }
+.user-detail .stack-form label { width: 100%; max-width: 240px; }
+.user-detail .stack-form label.admin-row { max-width: 430px; }
+.user-detail .stack-form input:not([type="checkbox"]) { width: 100%; max-width: 240px; }
+.user-detail .stack-form .btn { align-self: flex-start; }
+.create-panel .grid-form { grid-template-columns: repeat(2, minmax(0, 240px)); }
+.create-panel .grid-form .admin-row { grid-column: 1 / -1; }
+.create-panel .grid-form .btn { justify-self: start; }
+.admin-row { cursor: pointer; max-width: 340px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); }
+.user-detail .stack-form label.admin-row, .create-panel .grid-form label.admin-row { flex-direction: row; align-items: center; gap: 10px; text-transform: none; letter-spacing: 0; }
+.admin-row .g-meta { display: flex; flex-direction: column; gap: 1px; }
+.admin-row .g-name, .admin-row .g-sub { display: block; }
+.admin-row .switch { margin-left: auto; }
+@media (max-width: 700px) {
+  .create-panel .grid-form { grid-template-columns: 1fr; }
+}

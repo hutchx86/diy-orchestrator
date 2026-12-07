@@ -13,13 +13,16 @@
       <details class="panel create-panel" id="new" {{if .CreateOpen}}open{{end}}>
         <summary>New user</summary>
         <p class="hint">The first password is temporary and must be changed at first sign-in. OIDC accounts are created automatically at login.</p>
-        <form method="post" action="/users" class="grid-form">
+        <form method="post" action="/users" class="grid-form user-create-form">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <label>Username<input name="username" required minlength="3" autocomplete="off"></label>
           <label>Full name<input name="name" autocomplete="off"></label>
           <label>Email<input name="email" type="email" autocomplete="off"></label>
           <label>Temporary password<input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
-          <label class="check"><input type="checkbox" name="admin"> Administrator</label>
+          <label class="group-row admin-row">
+            <span class="g-meta"><span class="g-name">Administrator</span><span class="g-sub">Can manage users, groups and every project</span></span>
+            <span class="switch"><input type="checkbox" name="admin"><span></span></span>
+          </label>
           <button class="btn primary" type="submit">Create user</button>
         </form>
       </details>
@@ -109,7 +112,10 @@
                 {{if .Row.Disabled}}<input type="hidden" name="disabled" value="1">{{end}}
                 <label>Full name<input name="name" value="{{.Row.Name}}" autocomplete="off"></label>
                 <label>Email<input name="email" value="{{.Row.Email}}" type="email" autocomplete="off"></label>
-                <label class="check"><input type="checkbox" name="admin" {{if .Row.Admin}}checked{{end}}> Administrator</label>
+                <label class="group-row admin-row">
+                  <span class="g-meta"><span class="g-name">Administrator</span><span class="g-sub">Can manage users, groups and every project</span></span>
+                  <span class="switch"><input type="checkbox" name="admin" {{if .Row.Admin}}checked{{end}}><span></span></span>
+                </label>
                 <button class="btn small" type="submit">Save profile</button>
               </form>
 
@@ -143,7 +149,7 @@
                 {{else}}
                 <p class="hint">No groups exist yet. Create one on the Groups page.</p>
                 {{end}}
-                <button class="btn small" type="submit">Save groups</button>
+                {{if .GroupOptions}}<button class="btn small" type="submit">Save groups</button>{{end}}
               </form>
             </div>
           </div>
