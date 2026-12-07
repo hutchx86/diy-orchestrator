@@ -4,6 +4,7 @@
   "kind": "diy-switch",
   "path": "diy-switch",
   "name": "diy-switch",
+  "category": "network",
   "mark": "SW",
   "class": "k-switch",
   "summary": "UniFi switch emulator backed by Open vSwitch.",

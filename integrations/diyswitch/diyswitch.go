@@ -15,7 +15,7 @@ func New() integrations.Integration { return Integration{} }
 
 func (Integration) Metadata() integrations.Metadata {
 	return integrations.Metadata{
-		Kind: "diy-switch", Path: "diy-switch", Name: "diy-switch", Mark: "SW", Class: "k-switch",
+		Kind: "diy-switch", Category: "network", Path: "diy-switch", Name: "diy-switch", Mark: "SW", Class: "k-switch",
 		Summary:      "UniFi switch emulator backed by Open vSwitch.",
 		Requirements: "See the project's setup guide.",
 		GuideURL:     "https://github.com/hutchx86/diy-switch",

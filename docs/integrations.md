@@ -36,6 +36,7 @@ The current contract is `diy.orchestrator.integration/v1`.
       "kind": "diy-demo",
       "path": "diy-demo",
       "name": "diy-demo",
+      "category": "example",
       "mark": "DM",
       "class": "k-other",
       "summary": "Example manifest-only integration.",
@@ -62,6 +63,7 @@ The current contract is `diy.orchestrator.integration/v1`.
 | --- | --- |
 | `schema` | Must be `diy.orchestrator.integration/v1`. |
 | `kind` | Report kind. Required, `[a-z][a-z0-9-]*`. |
+| `category` | Settings grouping, for example `ai`, `network`, `communication`, `management` or `example`. Defaults to `other`. |
 | `path` | Setup URL segment. Defaults to `kind`. |
 | `id` | Stable identifier. Defaults to `kind`. |
 | `name`, `mark`, `class` | Deployment card and badge. `class` defaults to `k-other`. |

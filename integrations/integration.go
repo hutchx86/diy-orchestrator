@@ -37,6 +37,7 @@ func (m ConsoleMode) String() string {
 // Metadata is what the deployment catalog and grouping need.
 type Metadata struct {
 	Kind         string
+	Category     string
 	Path         string
 	Name         string
 	Mark         string

@@ -4,6 +4,7 @@
   "kind": "diy-key",
   "path": "diy-key",
   "name": "diy-key",
+  "category": "ai",
   "mark": "AK",
   "class": "k-key",
   "summary": "AI Key emulator for Protect AI workloads and model queues.",

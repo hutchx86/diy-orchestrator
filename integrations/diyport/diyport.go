@@ -20,7 +20,7 @@ func New() integrations.Integration { return Integration{} }
 
 func (Integration) Metadata() integrations.Metadata {
 	return integrations.Metadata{
-		Kind: "diy-port", Path: "diy-port", Name: "diy-port", Mark: "AP", Class: "k-port",
+		Kind: "diy-port", Category: "ai", Path: "diy-port", Name: "diy-port", Mark: "AP", Class: "k-port",
 		Summary:      "AI Port emulator: pairs cameras, relays streams and runs local object detection.",
 		Requirements: "Root on the target host, a Protect console address, and a supported SBC or PC.",
 		GuideURL:     "https://github.com/hutchx86/diy-port#quick-start",

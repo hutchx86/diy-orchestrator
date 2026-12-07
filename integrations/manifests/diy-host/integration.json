@@ -4,6 +4,7 @@
   "kind": "diy-host",
   "path": "diy-host",
   "name": "diy-host",
+  "category": "management",
   "mark": "DH",
   "class": "k-host",
   "summary": "Host agent that reports resources and installs integrations on this machine.",

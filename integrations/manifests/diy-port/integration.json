@@ -4,6 +4,7 @@
   "kind": "diy-port",
   "path": "diy-port",
   "name": "diy-port",
+  "category": "ai",
   "mark": "AP",
   "class": "k-port",
   "summary": "AI Port emulator: pairs cameras, relays streams and runs local object detection.",

@@ -4,6 +4,7 @@
   "kind": "diy-demo",
   "path": "diy-demo",
   "name": "diy-demo",
+  "category": "example",
   "mark": "DM",
   "class": "k-other",
   "summary": "Example manifest-only integration.",

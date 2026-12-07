@@ -21,7 +21,7 @@ func New() integrations.Integration { return Integration{} }
 
 func (Integration) Metadata() integrations.Metadata {
 	return integrations.Metadata{
-		Kind: "diy-host", Path: "diy-host", Name: "diy-host", Mark: "DH", Class: "k-host",
+		Kind: "diy-host", Category: "management", Path: "diy-host", Name: "diy-host", Mark: "DH", Class: "k-host",
 		Summary:      "Host agent that reports resources and installs integrations on this machine.",
 		Requirements: "Linux or macOS with systemd or launchd.",
 		Hidden:       true,

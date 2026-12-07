@@ -27,15 +27,37 @@ type settingsData struct {
 }
 
 type integrationSettingView struct {
-	Kind         string
-	Name         string
-	Mark         string
-	Class        string
-	Summary      string
-	Requirements string
-	Type         string
-	Enabled      bool
-	Blocked      string
+	Kind          string
+	Name          string
+	Mark          string
+	Class         string
+	Summary       string
+	Requirements  string
+	Type          string
+	Category      string
+	CategoryLabel string
+	Enabled       bool
+	Blocked       string
+}
+
+func integrationCategoryLabel(category string) string {
+	category = strings.ToLower(strings.TrimSpace(category))
+	switch category {
+	case "ai":
+		return "AI"
+	case "network":
+		return "Network"
+	case "communication":
+		return "Communication"
+	case "management":
+		return "Management"
+	case "example":
+		return "Example"
+	case "", "other":
+		return "Other"
+	default:
+		return strings.ToUpper(category[:1]) + category[1:]
+	}
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
@@ -57,15 +79,17 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			label = "module"
 		}
 		view := integrationSettingView{
-			Kind:         kind,
-			Name:         status.Metadata.Name,
-			Mark:         status.Metadata.Mark,
-			Class:        status.Metadata.Class,
-			Summary:      status.Metadata.Summary,
-			Requirements: status.Metadata.Requirements,
-			Type:         label,
-			Enabled:      status.Enabled,
-			Blocked:      status.Blocked,
+			Kind:          kind,
+			Name:          status.Metadata.Name,
+			Mark:          status.Metadata.Mark,
+			Class:         status.Metadata.Class,
+			Summary:       status.Metadata.Summary,
+			Requirements:  status.Metadata.Requirements,
+			Type:          label,
+			Category:      status.Metadata.Category,
+			CategoryLabel: integrationCategoryLabel(status.Metadata.Category),
+			Enabled:       status.Enabled,
+			Blocked:       status.Blocked,
 		}
 		if status.Blocked != "" {
 			data.BlockedCount++

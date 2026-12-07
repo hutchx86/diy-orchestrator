@@ -20,7 +20,7 @@ func New() integrations.Integration { return Integration{} }
 
 func (Integration) Metadata() integrations.Metadata {
 	return integrations.Metadata{
-		Kind: "diy-sdwan", Path: "diy-sdwan", Name: "diy-sdwan", Mark: "SD", Class: "k-sdwan",
+		Kind: "diy-sdwan", Category: "network", Path: "diy-sdwan", Name: "diy-sdwan", Mark: "SD", Class: "k-sdwan",
 		Summary:      "SD-WAN hub and site controller with WireGuard peers.",
 		Requirements: "A Linux hub with WireGuard, and one or more site hosts.",
 		GuideURL:     "https://github.com/hutchx86/diy-sdwan",

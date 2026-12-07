@@ -21,7 +21,7 @@ func New() integrations.Integration { return Integration{} }
 
 func (Integration) Metadata() integrations.Metadata {
 	return integrations.Metadata{
-		Kind: "diy-key", Path: "diy-key", Name: "diy-key", Mark: "AK", Class: "k-key",
+		Kind: "diy-key", Category: "ai", Path: "diy-key", Name: "diy-key", Mark: "AK", Class: "k-key",
 		Summary:      "AI Key emulator for Protect AI workloads and model queues.",
 		Requirements: "See the project's setup guide.",
 		GuideURL:     "https://github.com/hutchx86/diy-key",

@@ -15,7 +15,7 @@ func New() integrations.Integration { return Integration{} }
 
 func (Integration) Metadata() integrations.Metadata {
 	return integrations.Metadata{
-		Kind: "diy-phone", Path: "diy-phone", Name: "diy-phone", Mark: "PH", Class: "k-phone",
+		Kind: "diy-phone", Category: "communication", Path: "diy-phone", Name: "diy-phone", Mark: "PH", Class: "k-phone",
 		Summary:      "UniFi Talk phone emulator with SIP and handset provisioning.",
 		Requirements: "See the project's setup guide.",
 		GuideURL:     "https://github.com/hutchx86/diy-phone",

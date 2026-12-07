@@ -4,6 +4,7 @@
   "kind": "diy-phone",
   "path": "diy-phone",
   "name": "diy-phone",
+  "category": "communication",
   "mark": "PH",
   "class": "k-phone",
   "summary": "UniFi Talk phone emulator with SIP and handset provisioning.",

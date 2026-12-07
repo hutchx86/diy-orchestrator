@@ -23,8 +23,8 @@
         </div>
         <p class="hint">Enable or disable an integration immediately, with no restart. Refresh rescans {{if .IntegrationDir}}<code>{{.IntegrationDir}}</code>{{else}}the integration directory{{end}} for new manifests. A manifest that needs a missing host command or a newer orchestrator is blocked until you install or upgrade, then restart.</p>
         {{if .BlockedCount}}<div class="alert warn"><strong>Restart required.</strong> {{.BlockedCount}} integration(s) are waiting for a dependency or a newer build. Install or upgrade, then restart diyorchestrator.</div>{{end}}
-        <table class="projects-table">
-          <thead><tr><th>Integration</th><th>Kind</th><th>Status</th><th></th></tr></thead>
+        <table class="projects-table integrations-table">
+          <thead><tr><th>Integration</th><th>Category</th><th>Status</th><th></th></tr></thead>
           <tbody>
           {{range .Integrations}}
             <tr>
@@ -34,12 +34,12 @@
                 {{if .Requirements}}<div class="hint">{{.Requirements}}</div>{{end}}
                 {{if .Blocked}}<div class="hint"><span class="pill warn">restart required</span> {{.Blocked}}</div>{{end}}
               </td>
-              <td><code>{{.Kind}}</code></td>
-              <td>{{if .Enabled}}<span class="pill ok">enabled</span>{{else}}<span class="pill warn">disabled</span>{{end}}</td>
+              <td><span class="category-pill">{{.CategoryLabel}}</span></td>
+              <td>{{if .Enabled}}<span class="pill ok integration-state">enabled</span>{{else}}<span class="pill warn integration-state">disabled</span>{{end}}</td>
               <td>
                 <form method="post" action="/settings/integrations/{{.Kind}}/{{if .Enabled}}disable{{else}}enable{{end}}">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
-                  <button class="btn small {{if .Enabled}}danger{{else}}primary{{end}}" type="submit" {{if .Blocked}}disabled{{end}}>{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
+                  <button class="btn small integration-toggle {{if .Enabled}}danger{{else}}primary{{end}}" type="submit" {{if .Blocked}}disabled{{end}}>{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
                 </form>
               </td>
             </tr>

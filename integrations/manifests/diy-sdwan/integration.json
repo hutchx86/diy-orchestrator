@@ -4,6 +4,7 @@
   "kind": "diy-sdwan",
   "path": "diy-sdwan",
   "name": "diy-sdwan",
+  "category": "network",
   "mark": "SD",
   "class": "k-sdwan",
   "summary": "SD-WAN hub and site controller with WireGuard peers.",

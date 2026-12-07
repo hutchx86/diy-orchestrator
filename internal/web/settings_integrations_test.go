@@ -86,6 +86,14 @@ func TestSettingsTogglesIntegrationAndPersists(t *testing.T) {
 	if !strings.Contains(body, "Integrations") || !strings.Contains(body, "diy-port") {
 		t.Fatalf("settings page does not list integrations:\n%s", body)
 	}
+	if !strings.Contains(body, "Category") || strings.Contains(body, "<th>Kind</th>") {
+		t.Fatal("settings table does not show the Category column")
+	}
+	for _, want := range []string{"AI", "Network", "Communication", "Management"} {
+		if !strings.Contains(body, ">"+want+"<") {
+			t.Errorf("settings page is missing category %q", want)
+		}
+	}
 
 	rec := postSettings(t, srv, "/settings/integrations/diy-port/disable", nil)
 	if rec.Code != http.StatusSeeOther {

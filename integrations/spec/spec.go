@@ -29,6 +29,7 @@ type Manifest struct {
 	Schema         string            `json:"schema"`
 	ID             string            `json:"id"`
 	Kind           string            `json:"kind"`
+	Category       string            `json:"category"`
 	Path           string            `json:"path"`
 	Name           string            `json:"name"`
 	Mark           string            `json:"mark"`
@@ -239,6 +240,13 @@ func (m *Manifest) normalizeAndValidate() error {
 	if !keyPattern.MatchString(m.Kind) {
 		return fmt.Errorf("kind %q must match [a-z][a-z0-9-]*", m.Kind)
 	}
+	m.Category = strings.ToLower(strings.TrimSpace(m.Category))
+	if m.Category == "" {
+		m.Category = "other"
+	}
+	if !keyPattern.MatchString(m.Category) {
+		return fmt.Errorf("category %q must match [a-z][a-z0-9-]*", m.Category)
+	}
 	if m.ID == "" {
 		m.ID = m.Kind
 	}
@@ -411,6 +419,7 @@ func (i Integration) Metadata() integrations.Metadata {
 	m := i.manifest
 	return integrations.Metadata{
 		Kind:         m.Kind,
+		Category:     m.Category,
 		Path:         m.Path,
 		Name:         m.Name,
 		Mark:         m.Mark,
