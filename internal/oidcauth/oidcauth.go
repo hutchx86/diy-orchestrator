@@ -38,9 +38,9 @@ type Config struct {
 	CookieSecure   bool
 	AllowedEmails  []string
 	AllowedDomains []string
-	// AllowUnverifiedEmail accepts an allowlisted address whose provider
-	// does not assert email_verified=true. Off by default: an IdP that lets
-	// users edit their own email would otherwise let them claim any address.
+	// AllowUnverifiedEmail accepts a provider identity whose email is not
+	// asserted as verified. Off by default: an IdP that lets users set an
+	// arbitrary email would otherwise let them claim another address.
 	AllowUnverifiedEmail bool
 	// Sessions mints the session cookie after a successful callback. When
 	// set (the normal case), OIDC sessions share the local manager's
@@ -203,7 +203,7 @@ func (a *Authenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "account is not allowed", http.StatusForbidden)
 		return
 	}
-	if a.restricted() && !a.cfg.AllowUnverifiedEmail && (claims.EmailVerified == nil || !*claims.EmailVerified) {
+	if !a.cfg.AllowUnverifiedEmail && (claims.EmailVerified == nil || !*claims.EmailVerified) {
 		log.Printf("oidcauth: account %q has no verified email", claims.Email)
 		http.Error(w, "the provider did not verify this email address", http.StatusForbidden)
 		return

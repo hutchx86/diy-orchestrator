@@ -324,6 +324,12 @@ publish the same assets as a GitHub release. The host agent reports CPU, memory,
 disk, temperature where available, load average and OS facts, and implements
 `host.update`, `host.deploy` and `host.undeploy`.
 
+OIDC accounts are matched by the provider subject only, never by email. A local
+account with the same email is not linked; the OIDC login creates a separate
+account, and an administrator must grant it access or an admin group. The
+provider must mark the email verified unless `-oidc-allow-unverified-email` is
+set.
+
 It also classifies the machine. A VM guest is detected through
 `systemd-detect-virt`, DMI strings and the CPUID hypervisor flag. Hypervisor
 evidence comes from a Proxmox `/etc/pve`, Xen dom0, a running libvirt socket,
@@ -425,7 +431,7 @@ changing the certificate or proxy.
 | `-oidc-redirect-url` | empty | OIDC callback URL |
 | `-oidc-allowed-emails` | empty | Comma-separated OIDC email allowlist |
 | `-oidc-allowed-domains` | empty | Comma-separated OIDC email domain allowlist |
-| `-oidc-allow-unverified-email` | false | With an allowlist, also accept emails the provider does not mark `email_verified` |
+| `-oidc-allow-unverified-email` | false | Accept OIDC emails the provider does not mark `email_verified` |
 | `-alert-webhook` | empty | URL for alert lifecycle webhook events |
 | `-mock` | false | Seed synthetic projects in a temporary state directory |
 

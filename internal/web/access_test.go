@@ -133,6 +133,10 @@ func TestProjectAccessFiltersListsAndRoutes(t *testing.T) {
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("non-admin /users = %d, want 403", rr.Code)
 	}
+	rr = requestAs(t, handler, auth, alice.ID, http.MethodGet, "/groups", nil)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("non-admin /groups = %d, want 403", rr.Code)
+	}
 	rr = requestAs(t, handler, auth, "admin", http.MethodGet, "/users", nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("admin /users = %d", rr.Code)
@@ -303,4 +307,38 @@ func postAs(t *testing.T, handler http.Handler, auth *authn.Manager, userID, pat
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 	return rr
+}
+
+func TestCannotDisableOrDeleteSelf(t *testing.T) {
+	srv, _ := testServer(t, 60, time.Now().UTC())
+	auth, err := authn.New(t.TempDir()+"/auth.json", bytes.Repeat([]byte{8}, 32), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.SetPassword("admin", "admin-password-123"); err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.Auth = auth
+	srv.cfg.DevNoAuth = false
+	admin := auth.Users()[0]
+	handler := srv.Handler()
+
+	rr := postAs(t, handler, auth, "admin", "/users/"+admin.ID+"/update", url.Values{
+		"name": {admin.Name}, "email": {admin.Email}, "admin": {"on"}, "account_toggle": {"1"},
+	})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("self disable = %d", rr.Code)
+	}
+	got, ok := auth.User(admin.ID)
+	if !ok || got.Disabled {
+		t.Fatal("self account was disabled")
+	}
+
+	rr = postAs(t, handler, auth, "admin", "/users/"+admin.ID+"/delete", nil)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("self delete = %d", rr.Code)
+	}
+	if _, ok := auth.User(admin.ID); !ok {
+		t.Fatal("self account was deleted")
+	}
 }

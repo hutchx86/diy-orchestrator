@@ -176,3 +176,52 @@ func TestLastAdministratorProtected(t *testing.T) {
 		t.Fatal("the last administrator was demoted")
 	}
 }
+
+func TestProvisionOIDCDoesNotLinkLocalAccount(t *testing.T) {
+	m := testManager(t)
+	if err := m.SetPassword("admin", "admin-password-123"); err != nil {
+		t.Fatal(err)
+	}
+	admin := m.Users()[0]
+	if err := m.UpdateUser(admin.ID, "Admin", "admin@example.test", true, false); err != nil {
+		t.Fatal(err)
+	}
+	uid, err := m.ProvisionOIDC("sub-attacker", "admin@example.test", "Attacker", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uid == admin.ID {
+		t.Fatal("OIDC identity was linked to the local admin by email")
+	}
+	p, ok := m.Principal(uid)
+	if !ok || p.Admin {
+		t.Fatalf("provisioned identity = %+v, want non-admin", p)
+	}
+	if p, _ := m.Principal(admin.ID); !p.Admin {
+		t.Fatal("local admin lost its admin flag")
+	}
+}
+
+func TestGroupOnlyAdministratorProtected(t *testing.T) {
+	m := testManager(t)
+	group, err := m.CreateGroup("Admins", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := m.CreateUser("only", "Only Admin", "", "only-password-123", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetUserGroups(user.ID, []string{group.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteUser(user.ID); err == nil {
+		t.Fatal("deleted the only group-backed administrator")
+	}
+	if err := m.UpdateUser(user.ID, user.Name, user.Email, false, true); err == nil {
+		t.Fatal("disabled the only group-backed administrator")
+	}
+	if err := m.SetUserGroups(user.ID, nil); err == nil {
+		t.Fatal("removed the only group-backed administrator from its group")
+	}
+}

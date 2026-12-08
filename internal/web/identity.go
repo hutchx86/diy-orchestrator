@@ -417,6 +417,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("account_toggle") == "1" {
 		disabled = r.PostFormValue("account_enabled") == ""
 	}
+	if p, ok := s.principal(r); ok && id == p.User.ID && disabled {
+		identityError(w, r, "/users?user="+url.QueryEscape(id), "You cannot disable your own account.")
+		return
+	}
 	if err := s.cfg.Auth.UpdateUser(id, r.PostFormValue("name"), r.PostFormValue("email"),
 		r.PostFormValue("admin") != "", disabled); err != nil {
 		identityError(w, r, "/users", err.Error())
@@ -498,6 +502,10 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if p, ok := s.principal(r); ok && id == p.User.ID {
+		identityError(w, r, "/users?user="+url.QueryEscape(id), "You cannot delete your own account.")
+		return
+	}
 	if err := s.cfg.Auth.DeleteUser(id); err != nil {
 		identityError(w, r, "/users", err.Error())
 		return

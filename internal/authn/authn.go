@@ -491,14 +491,19 @@ func (m *Manager) UpdateUser(id, name, email string, admin, disabled bool) error
 		return errors.New("user not found")
 	}
 	old := m.cfg.Users[idx]
-	if old.Admin && (disabled || !admin) && m.activeUserAdminsLocked() <= 1 {
-		return errors.New("the last administrator cannot be demoted or disabled")
-	}
 	m.cfg.Users[idx].Name = strings.TrimSpace(name)
 	m.cfg.Users[idx].Email = normalizeEmail(email)
 	m.cfg.Users[idx].Admin = admin
 	m.cfg.Users[idx].Disabled = disabled
-	return m.saveLocked()
+	if !m.effectiveAdminExistsLocked() {
+		m.cfg.Users[idx] = old
+		return errors.New("at least one administrator is required")
+	}
+	if err := m.saveLocked(); err != nil {
+		m.cfg.Users[idx] = old
+		return err
+	}
+	return nil
 }
 
 // DeleteUser removes an account and its group memberships.
@@ -509,11 +514,17 @@ func (m *Manager) DeleteUser(id string) error {
 	if idx < 0 {
 		return errors.New("user not found")
 	}
-	if m.cfg.Users[idx].Admin && m.activeUserAdminsLocked() <= 1 {
-		return errors.New("the last administrator cannot be deleted")
-	}
+	old := append([]User(nil), m.cfg.Users...)
 	m.cfg.Users = append(m.cfg.Users[:idx], m.cfg.Users[idx+1:]...)
-	return m.saveLocked()
+	if !m.effectiveAdminExistsLocked() {
+		m.cfg.Users = old
+		return errors.New("at least one administrator is required")
+	}
+	if err := m.saveLocked(); err != nil {
+		m.cfg.Users = old
+		return err
+	}
+	return nil
 }
 
 // ResetUserPassword sets a new password, optionally forcing another change.
@@ -749,14 +760,9 @@ func (m *Manager) ProvisionOIDC(subject, email, name string, oidcGroups []string
 			break
 		}
 	}
-	if idx < 0 && email != "" {
-		for i, u := range m.cfg.Users {
-			if normalizeEmail(u.Email) == email {
-				idx = i
-				break
-			}
-		}
-	}
+	// Match only the provider subject. Never link an existing account by
+	// email: an IdP email is not proof of ownership unless the provider marks
+	// it verified, and even then the local admin must grant access explicitly.
 	if idx < 0 {
 		username := usernameFromEmail(email)
 		if username == "" {
