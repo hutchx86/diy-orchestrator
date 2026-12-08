@@ -29,17 +29,17 @@ func (s *Server) buildUsage(project store.ProjectView) []usageView {
 	disk := diskSeries(project.History, project.HistoryTimes)
 
 	return []usageView{
-		makeUsage("CPU", "cpu", cpu, project.LastOutage, func() (float64, bool) {
+		makeUsage("CPU", "cpu", cpu, func() (float64, bool) {
 			v, ok := latest["cpu.percent"]
 			return v, ok
 		}),
-		makeUsage("RAM", "ram", ram, project.LastOutage, func() (float64, bool) {
+		makeUsage("RAM", "ram", ram, func() (float64, bool) {
 			if v, ok := percentOf(latest, "mem.percent", "mem.used_bytes", "mem.total_bytes"); ok {
 				return v, true
 			}
 			return percentOf(latest, "mem.percent", "mem.used.bytes", "mem.total.bytes")
 		}),
-		makeUsage("DISK", "disk", disk, project.LastOutage, func() (float64, bool) {
+		makeUsage("DISK", "disk", disk, func() (float64, bool) {
 			if v, ok := percentOf(latest, "disk.percent", "disk.used_bytes", "disk.total_bytes"); ok {
 				return v, true
 			}
@@ -51,14 +51,14 @@ func (s *Server) buildUsage(project store.ProjectView) []usageView {
 	}
 }
 
-func makeUsage(label, class string, points []seriesPoint, outage *info.Outage, current func() (float64, bool)) usageView {
+func makeUsage(label, class string, points []seriesPoint, current func() (float64, bool)) usageView {
 	v := usageView{Label: label, Class: class, Available: len(points) > 0}
 	if value, ok := current(); ok {
 		v.Current = fmt.Sprintf("%.0f%%", value)
 	} else {
 		v.Current = "n/a"
 	}
-	v.Line, v.Area, v.Gaps, v.GapLabel = spark(points, outage)
+	v.Line, v.Area, v.Gaps, v.GapLabel = spark(points)
 	return v
 }
 

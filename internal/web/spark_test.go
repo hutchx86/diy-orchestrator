@@ -3,31 +3,36 @@ package web
 import (
 	"testing"
 	"time"
-
-	"github.com/hutchx86/diy-orchestrator/internal/info"
 )
 
-func TestSparkMarksOutageOverBackfilledSamples(t *testing.T) {
+func TestSparkDoesNotOverlayOutageOnBackfilledSamples(t *testing.T) {
 	now := time.Now().UTC()
 	points := []seriesPoint{
 		{At: now.Add(-10 * time.Minute), Value: 1},
 		{At: now.Add(-5 * time.Minute), Value: 2},
 		{At: now, Value: 3},
 	}
-	outage := &info.Outage{Start: now.Add(-9 * time.Minute), End: now.Add(-6 * time.Minute)}
-	_, _, gaps, label := spark(points, outage)
-	if len(gaps) != 1 {
-		t.Fatalf("gaps = %+v, want the outage overlay", gaps)
+	_, _, gaps, label := spark(points)
+	if len(gaps) != 0 {
+		t.Fatalf("backfilled samples produced gaps: %+v", gaps)
 	}
-	if gaps[0].Width <= 0 {
-		t.Fatalf("outage gap width = %v", gaps[0].Width)
+	if label != "" {
+		t.Fatalf("backfilled samples produced gap label %q", label)
+	}
+}
+
+func TestSparkMarksActualSampleGap(t *testing.T) {
+	now := time.Now().UTC()
+	points := []seriesPoint{
+		{At: now.Add(-60 * time.Minute), Value: 1},
+		{At: now.Add(-55 * time.Minute), Value: 2},
+		{At: now, Value: 3},
+	}
+	_, _, gaps, label := spark(points)
+	if len(gaps) != 1 || gaps[0].Width <= 0 {
+		t.Fatalf("gaps = %+v, want one real gap", gaps)
 	}
 	if label == "" {
-		t.Fatal("outage gap has no label")
-	}
-
-	_, _, none, _ := spark(points, nil)
-	if len(none) != 0 {
-		t.Fatalf("gaps without an outage = %+v", none)
+		t.Fatal("real gap has no label")
 	}
 }

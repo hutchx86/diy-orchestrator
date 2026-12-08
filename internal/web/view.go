@@ -212,7 +212,7 @@ func (s *Server) deviceView(p store.ProjectView, now time.Time) deviceView {
 		}
 	}
 	points := series(p.History, p.HistoryTimes, s.integrations.PrimaryMetric(d.Kind))
-	v.SparkLine, v.SparkArea, v.Gaps, v.GapLabel = spark(points, p.LastOutage)
+	v.SparkLine, v.SparkArea, v.Gaps, v.GapLabel = spark(points)
 	return v
 }
 
@@ -421,7 +421,7 @@ func series(samples []map[string]float64, times []time.Time, key string) []serie
 	return out
 }
 
-func spark(points []seriesPoint, outage *info.Outage) (string, string, []sparkGap, string) {
+func spark(points []seriesPoint) (string, string, []sparkGap, string) {
 	const w, h, pad = 300.0, 42.0, 3.0
 	if len(points) == 0 {
 		return "", "", nil, ""
@@ -487,23 +487,9 @@ func spark(points []seriesPoint, outage *info.Outage) (string, string, []sparkGa
 				}
 			}
 		}
-		// Buffered samples can fill a transport gap with real points. Keep the
-		// outage marked so a filled chart still says when contact was lost.
-		if outage != nil && !outage.End.IsZero() && outage.End.After(outage.Start) {
-			start, end := outage.Start, outage.End
-			if start.Before(t0) {
-				start = t0
-			}
-			if end.After(t1) {
-				end = t1
-			}
-			if end.After(start) {
-				gaps = append(gaps, sparkGap{X: xAt(start), Width: xAt(end) - xAt(start)})
-				if d := outage.End.Sub(outage.Start); d > widest {
-					widest = d
-				}
-			}
-		}
+		// The actual sample gaps already mark a transport outage. Do not add a
+		// second outage rectangle: it overlays a backfilled line and makes a
+		// filled chart look like a gap.
 	}
 	gapLabel := ""
 	if widest > 0 {
