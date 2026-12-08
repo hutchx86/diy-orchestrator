@@ -1,0 +1,21 @@
+[Unit]
+Description=diy-orchestrator live dev instance
+Documentation=https://github.com/hutchx86/diy-orchestrator
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=opencode
+Group=opencode
+Environment=HOME=/home/opencode
+Environment=DIY_ORCH_CONFIG=/srv/projects/diy-orchestrator/build/orchestrator.env
+WorkingDirectory=/srv/projects/diy-orchestrator
+ExecStart=/srv/projects/diy-orchestrator/build/diyorchestrator-live
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
