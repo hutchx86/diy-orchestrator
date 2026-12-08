@@ -13,9 +13,10 @@ latest monitoring report pushed by each `diy-*` device.**
 
 > [!WARNING]
 > This service issues credentials and tells root agents what to install. Run it
-> behind TLS or a trusted reverse proxy, use `-allow-plaintext` only on a
-> trusted lab network, and store issued keys in the project's secret store,
-> never in a repository or a world-readable file.
+> behind TLS or a trusted reverse proxy. Plaintext HTTP serves only loopback,
+> private, link-local and CGNAT clients; `DIY_ORCH_ALLOW_PLAINTEXT=1` lifts that
+> and belongs only on a trusted lab network. Store issued keys in the project's
+> secret store, never in a repository or a world-readable file.
 
 > [!NOTE]
 > Not affiliated with Ubiquiti Inc. No vendor firmware or binaries are
@@ -26,12 +27,18 @@ latest monitoring report pushed by each `diy-*` device.**
 
 ```
 go build ./...
-./diyorchestrator -mock -listen 127.0.0.1:8095
+cat > .env <<'EOF'
+DIY_ORCH_LISTEN=127.0.0.1:8095
+DIY_ORCH_PUBLIC_URL=http://127.0.0.1:8095
+DIY_ORCH_PROTOCOL=http
+DIY_ORCH_MOCK=1
+EOF
+./diyorchestrator
 ```
 
-Open `http://127.0.0.1:8095/`. `-mock` seeds three synthetic deployments in a
-temporary state directory; the first visit still asks you to create the local
-administrator, and the setup code is printed in the log. For a real one, open
+Open `http://127.0.0.1:8095/`. `DIY_ORCH_MOCK=1` seeds three synthetic
+deployments in a temporary state directory; the first visit still asks you to
+create the local administrator, and the setup code is printed in the log. For a real one, open
 `/deployments`, choose **New deployment**, pick the diy-suite project,
 then **Quick install**, **Manual install** or **Import existing**. Quick hands
 you one command that installs diy-port and redeems a single-use enrollment
@@ -137,7 +144,7 @@ report is written to an audit log without the key itself.
   an explicit confirmation.
 - **Command hygiene**: commands are in memory only, secret parameters are
   redacted in admin responses, and the audit log records metadata only.
-- **Alert webhook**: `-alert-webhook` posts opened, resolved and dismissed
+- **Alert webhook**: `DIY_ORCHESTRATOR_ALERT_WEBHOOK` posts opened, resolved and dismissed
   events as `diy.orchestrator.alert/v1` JSON to an operator-controlled URL.
   Delivery is asynchronous, retries twice, and never blocks alert
   reconciliation.
@@ -191,14 +198,16 @@ The full catalog, lease and delivery rules are in
   compiler is older.
 - For OIDC: an Authentik application with an explicit signing key selected.
   Leaving the signing key blank can produce tokens the verifier rejects.
-- TLS, or a TLS-terminating reverse proxy, for anything that is not loopback.
+- TLS, or a TLS-terminating reverse proxy, for anything reachable beyond a
+  trusted private network. Plaintext is accepted from loopback, private,
+  link-local and CGNAT peers, but keys and code then travel unencrypted.
 - A writable state directory for the registry, reports, pepper, session key and
   audit log.
 
 ## Repository layout
 
 ```
-cmd/diyorchestrator/   entry point, flags, posture checks
+cmd/diyorchestrator/   entry point, config loader, posture checks
 internal/apikey/       key generation, HMAC digest, constant-time verify
 internal/control/      typed action catalog and in-memory command queue
 internal/store/        projects, keys, reports, samples, persistence, audit
@@ -206,7 +215,7 @@ internal/web/          ingest, admin API, pages, CSRF, rate limits, headers
 internal/oidcauth/     Authentik OIDC relying party
 internal/websession/   signed session cookie
 internal/info/         the diy.info/v1 types and validation
-internal/demo/         synthetic projects for -mock
+internal/demo/         synthetic projects for DIY_ORCH_MOCK
 packaging/             systemd unit, container, example report/environment
 docs/api.md            full monitoring API reference
 docs/control-plane.md  control channel, catalog and lifecycle
@@ -226,9 +235,14 @@ install -d -m 0700 /var/lib/diy-orchestrator
 Run on loopback:
 
 ```
-diyorchestrator \
-  -state-dir /var/lib/diy-orchestrator \
-  -listen 127.0.0.1:8095
+cat > /etc/diy-orchestrator/env <<'EOF'
+DIY_ORCH_LISTEN=127.0.0.1:8095
+DIY_ORCH_PUBLIC_URL=http://127.0.0.1:8095
+DIY_ORCH_PROTOCOL=http
+DIY_ORCH_STATE_DIR=/var/lib/diy-orchestrator
+EOF
+chmod 0600 /etc/diy-orchestrator/env
+diyorchestrator
 ```
 
 The first start logs a one-time setup code. Open `/auth/setup`, enter that code
@@ -328,7 +342,8 @@ OIDC accounts are matched by provider subject first, then by email only when the
 provider marks the email verified. A verified email can link an existing local
 account by user ID; roles and groups stay on that local user. An unverified
 email never links and creates a separate account. The provider must mark the
-email verified unless `-oidc-allow-unverified-email` is set.
+email verified unless `DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL=1` is in the
+config file.
 
 It also classifies the machine. A VM guest is detected through
 `systemd-detect-virt`, DMI strings and the CPUID hypervisor flag. Hypervisor
@@ -382,88 +397,92 @@ supports monitoring and self-update.
 
 ## Production TLS
 
-Run the orchestrator on loopback and let a reverse proxy terminate TLS:
+Keep the app on loopback and let a reverse proxy terminate TLS. In the config
+file:
 
 ```
-diyorchestrator \
-  -state-dir /var/lib/diy-orchestrator \
-  -listen 127.0.0.1:8097 \
-  -behind-tls-proxy \
-  -trusted-proxy 127.0.0.1/32 \
-  -public-url https://orchestrator.example.com
+DIY_ORCH_LISTEN=127.0.0.1:8095
+DIY_ORCH_PUBLIC_URL=https://orchestrator.example.com
+DIY_ORCH_PROTOCOL=proxy
+DIY_ORCH_TRUSTED_PROXIES=127.0.0.1/32
+DIY_ORCH_STATE_DIR=/var/lib/diy-orchestrator
 ```
 
 `packaging/caddy/Caddyfile.example` is a minimal Caddy front end. Set the OIDC
-redirect URL to the HTTPS callback, add the host agents with the HTTPS endpoint,
-and do not expose the plaintext relay on a public interface. The relay's private
-source filter is a development aid, not a substitute for TLS. The relay caps
-concurrent connections (`-max-conns`, default 256) and closes connections idle
-for five minutes. It forwards raw TCP, so the orchestrator sees relayed clients
-as loopback: do not include loopback in `-trusted-proxy` while the relay runs.
-`X-Forwarded-For` is read from the right, so only hops appended by trusted
-proxies are skipped.
+redirect URL to the HTTPS callback and add the host agents with the HTTPS
+endpoint. The proxy must overwrite `X-Forwarded-For`, not append to a
+client-supplied value. The orchestrator trusts forwarding headers only from the
+CIDRs in `DIY_ORCH_TRUSTED_PROXIES` and walks `X-Forwarded-For` from the right,
+so only hops appended by those proxies are skipped.
 
-The built-in `-tls-cert` and `-tls-key` flags are an alternative when no proxy is
-used. Keep the state directory on persistent storage and back it up before
-changing the certificate or proxy.
+For built-in TLS instead of a proxy:
+
+```
+DIY_ORCH_LISTEN=0.0.0.0:443
+DIY_ORCH_PUBLIC_URL=https://orchestrator.example.com
+DIY_ORCH_PROTOCOL=https
+DIY_ORCH_TLS_CERT=/etc/diy-orchestrator/tls/fullchain.pem
+DIY_ORCH_TLS_KEY=/etc/diy-orchestrator/tls/privkey.pem
+```
+
+Keep the state directory on persistent storage and back it up before changing
+the certificate or proxy.
 
 ## Configuration
 
-| Flag | Default | Meaning |
+The binary has no flags. It reads the file named by `DIY_ORCH_CONFIG`; if that
+is unset it looks for `./.env`, then `/etc/diy-orchestrator/env`. A loaded file
+is authoritative: inherited `DIY_*` settings not named in the file are ignored,
+so a stale shell variable cannot silently change a configured instance.
+
+| Entry | Default | Meaning |
 | --- | --- | --- |
-| `-state-dir` | `$XDG_STATE_HOME/diy-orchestrator` | Registry, reports, samples, pepper, session key, audit |
-| `-listen` | `127.0.0.1:8095` | HTTP listen address |
-| `-public-url` | empty | External base URL used in issued endpoints |
-| `-stale-after` | `5m` | Age after which a report is stale |
-| `-report-rate` | `60` | Reports per minute per key |
-| `-key-ttl` | `2160h` | Default API key lifetime |
-| `-key-renew-window` | `720h` | Extend a key when it is within this window before expiry. Must be shorter than `-key-ttl` |
-| `-sample-retention` | `168h` | How long raw metric samples stay in `orchestrator.db` |
-| `-audit-max-bytes` | `16777216` | Rotate `audit.jsonl` at this size; one previous file is kept |
-| `-tls-cert`, `-tls-key` | empty | Serve TLS directly |
-| `-behind-tls-proxy` | false | TLS is terminated by a trusted proxy |
-| `-trusted-proxy` | empty | Comma-separated CIDRs allowed to supply `X-Forwarded-For` / `X-Real-IP` |
-| `-allow-plaintext` | false | Allow plaintext HTTP on a non-loopback listen address or an `http://` `-public-url`; generated install commands then carry `--allow-plaintext`. Trusted lab networks only |
-| `-dev-insecure-no-auth` | false | Deprecated and ignored: the local administrator login is always required |
-| `-oidc-issuer` | empty | Authentik issuer URL |
-| `-oidc-client-id` | empty | Authentik client ID |
-| `-oidc-client-secret` | empty | Authentik client secret, or the environment variable |
-| `-oidc-redirect-url` | empty | OIDC callback URL |
-| `-oidc-allowed-emails` | empty | Comma-separated OIDC email allowlist |
-| `-oidc-allowed-domains` | empty | Comma-separated OIDC email domain allowlist |
-| `-oidc-allow-unverified-email` | false | Accept OIDC emails the provider does not mark `email_verified` |
-| `-alert-webhook` | empty | URL for alert lifecycle webhook events |
-| `-mock` | false | Seed synthetic projects in a temporary state directory |
+| `DIY_ORCH_LISTEN` | `127.0.0.1:8095` | HTTP listen address |
+| `DIY_ORCH_PUBLIC_URL` | required | External base URL used in issued endpoints |
+| `DIY_ORCH_PROTOCOL` | `http` | `http` for plaintext, `https` for built-in TLS, `proxy` for TLS at a reverse proxy |
+| `DIY_ORCH_STATE_DIR` | `$XDG_STATE_HOME/diy-orchestrator` | Registry, reports, samples, pepper, session key, audit |
+| `DIY_ORCH_TLS_CERT`, `DIY_ORCH_TLS_KEY` | empty | Required for `protocol=https`; leave empty for `http` and `proxy` |
+| `DIY_ORCH_TRUSTED_PROXIES` | empty | Comma-separated CIDRs allowed to supply `X-Forwarded-For` / `X-Real-IP`; required for `proxy` |
+| `DIY_ORCH_ALLOW_PLAINTEXT` | false | Serve plaintext HTTP to clients outside loopback, private, link-local and CGNAT ranges, and accept an `http://` public URL on a public address or hostname. Generated install commands then carry `--allow-plaintext`. Valid only with `protocol=http` |
+| `DIY_ORCH_STALE_AFTER` | `5m` | Age after which a report is stale |
+| `DIY_ORCH_REPORT_RATE` | `60` | Reports per minute per key |
+| `DIY_ORCH_KEY_TTL` | `2160h` | Default API key lifetime |
+| `DIY_ORCH_KEY_RENEW_WINDOW` | `720h` | Extend a key when it is within this window before expiry. Must be shorter than the TTL |
+| `DIY_ORCH_SAMPLE_RETENTION` | `168h` | How long raw metric samples stay in `orchestrator.db` |
+| `DIY_ORCH_AUDIT_MAX_BYTES` | `16777216` | Rotate `audit.jsonl` at this size; one previous file is kept |
+| `DIY_ORCH_HOST_BIN_DIR` | empty | Directory of `diy-host` release assets |
+| `DIY_ORCH_INTEGRATION_DIR` | empty | Directory of integration manifests |
+| `DIY_ORCH_DISABLE_INTEGRATIONS` | empty | Seed the disabled set on first run only; later runs use `<state>/integrations.json` |
+| `DIY_ORCH_MOCK` | false | Seed synthetic projects in a temporary state directory |
+| `DIY_ORCH_RESET_LOCAL_PASSWORD` | false | Clear the local admin password and show first-run setup |
+| `DIY_ORCHESTRATOR_OIDC_ISSUER` | empty | Authentik issuer URL |
+| `DIY_ORCHESTRATOR_OIDC_CLIENT_ID` | empty | Authentik client ID |
+| `DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET` | empty | Authentik client secret |
+| `DIY_ORCHESTRATOR_OIDC_REDIRECT_URL` | empty | OIDC callback URL |
+| `DIY_ORCHESTRATOR_OIDC_ALLOWED_EMAILS` | empty | Comma-separated OIDC email allowlist |
+| `DIY_ORCHESTRATOR_OIDC_ALLOWED_DOMAINS` | empty | Comma-separated OIDC email domain allowlist |
+| `DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL` | false | Accept OIDC emails the provider does not mark `email_verified` |
+| `DIY_ORCHESTRATOR_ALERT_WEBHOOK` | empty | URL for alert lifecycle webhook events |
+| `DIY_ORCHESTRATOR_PEPPER` | generated | HMAC pepper, 32+ bytes hex or base64. Losing it invalidates every key |
+| `DIY_ORCHESTRATOR_SESSION_KEY` | generated | Session cookie signing key, 32+ bytes hex or base64 |
 
-Environment variables:
-
-| Variable | Use |
-| --- | --- |
-| `DIY_ORCHESTRATOR_PUBLIC_URL` | External base URL, same as `-public-url` |
-| `DIY_ORCHESTRATOR_TRUSTED_PROXIES` | Comma-separated proxy CIDRs, same as `-trusted-proxy` |
-| `DIY_ORCHESTRATOR_OIDC_ISSUER` | Authentik issuer URL |
-| `DIY_ORCHESTRATOR_OIDC_CLIENT_ID` | Authentik client ID |
-| `DIY_ORCHESTRATOR_OIDC_REDIRECT_URL` | OIDC callback URL |
-| `DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET` | Authentik client secret |
-| `DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL` | `1` sets `-oidc-allow-unverified-email` |
-| `DIY_ORCHESTRATOR_OIDC_ALLOWED_EMAILS` | Comma-separated OIDC email allowlist |
-| `DIY_ORCHESTRATOR_OIDC_ALLOWED_DOMAINS` | Comma-separated OIDC email domain allowlist |
-| `DIY_ORCHESTRATOR_ALERT_WEBHOOK` | URL for alert lifecycle webhook events |
-| `DIY_ORCHESTRATOR_PEPPER` | HMAC pepper, 32+ bytes hex or base64. Losing it invalidates every key |
-| `DIY_ORCHESTRATOR_SESSION_KEY` | Session cookie signing key, 32+ bytes hex or base64 |
+`DIY_ORCHESTRATOR_PUBLIC_URL`, `DIY_ORCHESTRATOR_TRUSTED_PROXIES` and
+`DIY_HOST_BIN_DIR` are accepted as aliases for the `DIY_ORCH_*` names above.
+Unknown `DIY_*` keys in the config file are rejected, and a duplicate key is an
+error.
 
 State files, all `0600` inside a `0700` directory:
 
 - `projects.json`: project registry and key digests.
 - `reports/<project-id>.json`: the latest report.
 - `orchestrator.db`: SQLite sample history (WAL, so `-wal` and `-shm` sidecars
-  are present too). Raw samples are pruned after `-sample-retention`.
+  are present too). Raw samples are pruned after `DIY_ORCH_SAMPLE_RETENTION`.
 - `protect/<project-id>.json`: optional Protect console API key and TLS choice
   for camera names. Never returned by the API or logged.
 - `pepper`: the HMAC pepper.
 - `session.key`: the session signing key.
 - `audit.jsonl`: append-only security events. It rotates to `audit.jsonl.1` at
-  `-audit-max-bytes`; one previous file is kept.
+  `DIY_ORCH_AUDIT_MAX_BYTES`; one previous file is kept.
 
 ## Backup and restore
 
@@ -494,7 +513,13 @@ go build ./...
 A live smoke test without a device:
 
 ```
-./diyorchestrator -mock -listen 127.0.0.1:8095 &
+cat > /tmp/orchestrator.env <<'EOF'
+DIY_ORCH_LISTEN=127.0.0.1:8095
+DIY_ORCH_PUBLIC_URL=http://127.0.0.1:8095
+DIY_ORCH_PROTOCOL=http
+DIY_ORCH_MOCK=1
+EOF
+DIY_ORCH_CONFIG=/tmp/orchestrator.env ./diyorchestrator &
 curl -fsS http://127.0.0.1:8095/healthz
 curl -fsS http://127.0.0.1:8095/api/v1/fleet
 ```
@@ -532,20 +557,27 @@ the deployment page for the key status and expiry, then rotate or issue a new ke
 **A project shows 403 on an admin call.** The CSRF token is missing or stale.
 Fetch `/csrf` again and send its value in `X-CSRF-Token` with the same cookie.
 
-**The daemon refuses to start.** A non-loopback listen needs TLS, a trusted
-proxy, or an explicit `-allow-plaintext`, plus `-public-url`. An `http://`
-`-public-url` on a non-loopback host also needs `-allow-plaintext`, even when
-the process listens on loopback behind a relay.
+**The daemon refuses to start.** A non-loopback listener needs
+`DIY_ORCH_PUBLIC_URL`. An `http://` public URL on a public address or a hostname
+needs `DIY_ORCH_ALLOW_PLAINTEXT=1`; on a loopback, private or CGNAT address it
+does not. `DIY_ORCH_PROTOCOL=https` also needs both TLS paths, and
+`DIY_ORCH_PROTOCOL=proxy` needs `DIY_ORCH_TRUSTED_PROXIES`.
+
+**Plaintext requests get 403.** With `DIY_ORCH_PROTOCOL=http` and no
+`DIY_ORCH_ALLOW_PLAINTEXT`, the daemon answers only loopback, private,
+link-local and CGNAT clients. The check uses the TCP peer, not
+`X-Forwarded-For`. With `DIY_ORCH_PROTOCOL=proxy`, the guard is off and the
+trusted proxy must enforce who can reach it.
 
 **Sign-in returns 429.** Five failed passwords from one address lock that
-address out for 15 minutes. Behind the TCP relay every client shares the
-loopback address, so failures from anyone count against everyone; sign in with
-OIDC or wait for the window.
+address out for 15 minutes. A reverse proxy must overwrite `X-Forwarded-For`
+and be listed in `DIY_ORCH_TRUSTED_PROXIES`; otherwise every client shares the
+proxy address and failures from anyone count against everyone.
 
 **Setup asks for a code.** It is printed in the orchestrator log at startup and
-again after `-reset-local-password`.
+again after `DIY_ORCH_RESET_LOCAL_PASSWORD=1`.
 
-**Issued endpoints show the wrong host.** Set `-public-url` to the external
+**Issued endpoints show the wrong host.** Set `DIY_ORCH_PUBLIC_URL` to the external
 base URL. Without it the endpoint is derived from the request Host header.
 
 **Every key stopped working after a restart.** The pepper changed. Keep

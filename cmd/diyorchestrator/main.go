@@ -8,12 +8,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"flag"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -38,105 +36,29 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		log.Fatal("diyorchestrator takes no flags; set DIY_ORCH_CONFIG or edit the .env file")
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
 }
 
 func run() error {
-	var (
-		stateDirFlag        = flag.String("state-dir", "", "state directory (default: $XDG_STATE_HOME/diy-orchestrator)")
-		hostBinDir          = flag.String("host-bin-dir", "", "directory of diy-host release assets (or DIY_HOST_BIN_DIR)")
-		listen              = flag.String("listen", "127.0.0.1:8095", "HTTP listen address")
-		publicURL           = flag.String("public-url", "", "external base URL used in issued endpoints")
-		staleAfter          = flag.Duration("stale-after", 5*time.Minute, "age after which a report is stale")
-		reportRate          = flag.Int("report-rate", 60, "reports per minute per key")
-		keyTTL              = flag.Duration("key-ttl", 90*24*time.Hour, "default API key lifetime")
-		keyRenewWindow      = flag.Duration("key-renew-window", 30*24*time.Hour, "renew a key's expiry when it is within this window before expiry")
-		sampleRetention     = flag.Duration("sample-retention", 7*24*time.Hour, "how long raw metric samples stay in SQLite")
-		auditMaxBytes       = flag.Int64("audit-max-bytes", 16<<20, "rotate audit.jsonl at this size (one previous file is kept)")
-		tlsCert             = flag.String("tls-cert", "", "TLS certificate path")
-		tlsKey              = flag.String("tls-key", "", "TLS key path")
-		behindTLSProxy      = flag.Bool("behind-tls-proxy", false, "TLS is terminated by a trusted reverse proxy")
-		trustedProxies      = flag.String("trusted-proxy", "", "comma-separated CIDRs allowed to supply X-Forwarded-For / X-Real-IP")
-		allowPlaintext      = flag.Bool("allow-plaintext", false, "allow plaintext HTTP on a non-loopback listen address or -public-url (trusted lab networks only)")
-		devNoAuth           = flag.Bool("dev-insecure-no-auth", false, "deprecated and ignored: the local administrator login is always required")
-		resetLocal          = flag.Bool("reset-local-password", false, "clear the local admin password and show first-run setup")
-		mockMode            = flag.Bool("mock", false, "seed synthetic projects in a temporary state directory")
-		oidcIssuer          = flag.String("oidc-issuer", "", "Authentik issuer URL")
-		oidcClientID        = flag.String("oidc-client-id", "", "Authentik client ID")
-		oidcSecret          = flag.String("oidc-client-secret", "", "Authentik client secret (or DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET)")
-		oidcRedirect        = flag.String("oidc-redirect-url", "", "OIDC callback URL")
-		oidcEmails          = flag.String("oidc-allowed-emails", "", "comma-separated OIDC email allowlist")
-		oidcDomains         = flag.String("oidc-allowed-domains", "", "comma-separated OIDC email domain allowlist")
-		oidcUnverified      = flag.Bool("oidc-allow-unverified-email", false, "accept allowlisted emails the provider does not mark email_verified (or DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL=1)")
-		alertWebhook        = flag.String("alert-webhook", "", "URL for alert lifecycle webhook events")
-		disableIntegrations = flag.String("disable-integrations", "", `comma-separated integration kinds to disable on first run, or "all"; later runs use <state>/integrations.json`)
-		integrationDir      = flag.String("integration-dir", "", "directory of drop-in integration manifests (or DIY_ORCH_INTEGRATION_DIR)")
-	)
-	flag.Parse()
-
-	if *publicURL == "" {
-		*publicURL = os.Getenv("DIY_ORCHESTRATOR_PUBLIC_URL")
-	}
-	if *trustedProxies == "" {
-		*trustedProxies = os.Getenv("DIY_ORCHESTRATOR_TRUSTED_PROXIES")
-	}
-	if *hostBinDir == "" {
-		*hostBinDir = os.Getenv("DIY_HOST_BIN_DIR")
-	}
-	if *oidcIssuer == "" {
-		*oidcIssuer = os.Getenv("DIY_ORCHESTRATOR_OIDC_ISSUER")
-	}
-	if *oidcClientID == "" {
-		*oidcClientID = os.Getenv("DIY_ORCHESTRATOR_OIDC_CLIENT_ID")
-	}
-	if *oidcRedirect == "" {
-		*oidcRedirect = os.Getenv("DIY_ORCHESTRATOR_OIDC_REDIRECT_URL")
-	}
-	if *oidcSecret == "" {
-		*oidcSecret = os.Getenv("DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET")
-	}
-	if *oidcEmails == "" {
-		*oidcEmails = os.Getenv("DIY_ORCHESTRATOR_OIDC_ALLOWED_EMAILS")
-	}
-	if *oidcDomains == "" {
-		*oidcDomains = os.Getenv("DIY_ORCHESTRATOR_OIDC_ALLOWED_DOMAINS")
-	}
-	if !*oidcUnverified && envBool("DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL") {
-		*oidcUnverified = true
-	}
-	if *alertWebhook == "" {
-		*alertWebhook = os.Getenv("DIY_ORCHESTRATOR_ALERT_WEBHOOK")
-	}
-	if *disableIntegrations == "" {
-		*disableIntegrations = os.Getenv("DIY_ORCH_DISABLE_INTEGRATIONS")
-	}
-	if *integrationDir == "" {
-		*integrationDir = os.Getenv("DIY_ORCH_INTEGRATION_DIR")
-	}
-	if !*resetLocal && envBool("DIY_ORCHESTRATOR_RESET_LOCAL_PASSWORD") {
-		*resetLocal = true
-	}
-
-	stateDir := *stateDirFlag
-	if stateDir == "" {
-		stateDir = defaultStateDir()
-	}
-	if *mockMode {
-		*devNoAuth = true
-		if *stateDirFlag == "" {
-			dir, err := os.MkdirTemp("", "diy-orchestrator-mock-*")
-			if err != nil {
-				return fmt.Errorf("mock state dir: %w", err)
-			}
-			stateDir = dir
-		}
-	}
-
-	if err := validatePosture(*listen, *tlsCert, *tlsKey,
-		*behindTLSProxy, *allowPlaintext, *publicURL); err != nil {
+	cfg, err := loadConfig()
+	if err != nil {
 		return err
+	}
+	behindTLSProxy := cfg.Protocol == "proxy"
+	tlsEnabled := cfg.Protocol == "https"
+
+	stateDir := cfg.StateDir
+	if cfg.Mock && !cfg.StateDirSet {
+		dir, err := os.MkdirTemp("", "diy-orchestrator-mock-*")
+		if err != nil {
+			return fmt.Errorf("mock state dir: %w", err)
+		}
+		stateDir = dir
 	}
 
 	pepper, err := loadPepper(stateDir)
@@ -144,10 +66,10 @@ func run() error {
 		return err
 	}
 	st, err := store.Open(stateDir, pepper, store.Options{
-		KeyTTL:          *keyTTL,
-		KeyRenewWindow:  *keyRenewWindow,
-		SampleRetention: *sampleRetention,
-		AuditMaxBytes:   *auditMaxBytes,
+		KeyTTL:          cfg.KeyTTL,
+		KeyRenewWindow:  cfg.KeyRenewWindow,
+		SampleRetention: cfg.SampleRetention,
+		AuditMaxBytes:   cfg.AuditMaxBytes,
 	})
 	if err != nil {
 		return err
@@ -158,8 +80,8 @@ func run() error {
 		return err
 	}
 	alertsStore.SetLogger(st.Audit)
-	if *alertWebhook != "" {
-		hook, err := notify.NewWebhook(*alertWebhook, nil, log.Default())
+	if cfg.AlertWebhook != "" {
+		hook, err := notify.NewWebhook(cfg.AlertWebhook, nil, log.Default())
 		if err != nil {
 			return err
 		}
@@ -167,14 +89,14 @@ func run() error {
 		alertsStore.SetNotifier(hook.Notify)
 	}
 
-	if *mockMode {
+	if cfg.Mock {
 		if err := demo.Seed(st); err != nil {
 			return err
 		}
 		log.Printf("diy-orchestrator: mock mode, seeded state in %s", stateDir)
 	}
 
-	cookieSecure := *tlsCert != "" || *behindTLSProxy
+	cookieSecure := tlsEnabled || behindTLSProxy
 	sessionKey, err := loadOrCreateSecret(filepath.Join(stateDir, "session.key"), "DIY_ORCHESTRATOR_SESSION_KEY")
 	if err != nil {
 		return err
@@ -184,7 +106,7 @@ func run() error {
 		return err
 	}
 	auth.SetLogger(st.Audit)
-	if *resetLocal {
+	if cfg.ResetLocalPassword {
 		if err := auth.ClearLocalPassword(); err != nil {
 			return fmt.Errorf("reset local password: %w", err)
 		}
@@ -195,39 +117,39 @@ func run() error {
 		log.Printf("diy-orchestrator: no local administrator yet; complete setup at /auth/setup with setup code %s", auth.SetupCode())
 	}
 
-	// Explicit flags/environment win over the auth file, so automated
+	// Explicit environment values win over the auth file, so automated
 	// provisioning stays authoritative. Otherwise use the saved settings.
 	fileOIDC := auth.OIDCConfig()
-	if *oidcIssuer == "" && *oidcClientID == "" && *oidcRedirect == "" && *oidcSecret == "" && fileOIDC != nil {
-		*oidcIssuer = fileOIDC.IssuerURL
-		*oidcClientID = fileOIDC.ClientID
-		*oidcRedirect = fileOIDC.RedirectURL
-		*oidcSecret = fileOIDC.ClientSecret
-	} else if *oidcIssuer != "" || *oidcClientID != "" || *oidcRedirect != "" || *oidcSecret != "" {
+	if cfg.OIDCIssuer == "" && cfg.OIDCClientID == "" && cfg.OIDCRedirectURL == "" && cfg.OIDCClientSecret == "" && fileOIDC != nil {
+		cfg.OIDCIssuer = fileOIDC.IssuerURL
+		cfg.OIDCClientID = fileOIDC.ClientID
+		cfg.OIDCRedirectURL = fileOIDC.RedirectURL
+		cfg.OIDCClientSecret = fileOIDC.ClientSecret
+	} else if cfg.OIDCIssuer != "" || cfg.OIDCClientID != "" || cfg.OIDCRedirectURL != "" || cfg.OIDCClientSecret != "" {
 		auth.SetOIDCManaged(true)
 	}
 
 	var provider *oidcauth.Authenticator
-	if *oidcIssuer != "" {
-		if *oidcSecret == "" {
-			return errors.New("OIDC client secret is missing; set -oidc-client-secret or DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET")
+	if cfg.OIDCIssuer != "" {
+		if cfg.OIDCClientSecret == "" {
+			return errors.New("OIDC client secret is missing; set DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET in the config file")
 		}
-		if *oidcClientID == "" || *oidcRedirect == "" {
-			return errors.New("OIDC requires -oidc-client-id and -oidc-redirect-url")
+		if cfg.OIDCClientID == "" || cfg.OIDCRedirectURL == "" {
+			return errors.New("OIDC requires DIY_ORCHESTRATOR_OIDC_CLIENT_ID and DIY_ORCHESTRATOR_OIDC_REDIRECT_URL")
 		}
 		provider, err = oidcauth.New(context.Background(), oidcauth.Config{
-			IssuerURL:      *oidcIssuer,
-			ClientID:       *oidcClientID,
-			ClientSecret:   *oidcSecret,
-			RedirectURL:    *oidcRedirect,
+			IssuerURL:      cfg.OIDCIssuer,
+			ClientID:       cfg.OIDCClientID,
+			ClientSecret:   cfg.OIDCClientSecret,
+			RedirectURL:    cfg.OIDCRedirectURL,
 			SessionKey:     sessionKey,
 			CookieSecure:   cookieSecure,
-			AllowedEmails:  splitList(*oidcEmails),
-			AllowedDomains: splitList(*oidcDomains),
+			AllowedEmails:  splitList(cfg.OIDCAllowedEmails),
+			AllowedDomains: splitList(cfg.OIDCAllowedDomains),
 			// The local manager mints OIDC sessions too, so logout,
 			// password reset and local-login changes revoke them.
 			Sessions:             auth,
-			AllowUnverifiedEmail: *oidcUnverified,
+			AllowUnverifiedEmail: cfg.OIDCAllowUnverified,
 		})
 		if err != nil {
 			return err
@@ -235,18 +157,18 @@ func run() error {
 	}
 
 	items := []integrations.Integration{}
-	if *integrationDir != "" {
-		discovered, errs := spec.LoadDir(*integrationDir)
+	if cfg.IntegrationDir != "" {
+		discovered, errs := spec.LoadDir(cfg.IntegrationDir)
 		for _, err := range errs {
 			log.Printf("diy-orchestrator: integration manifest rejected: %v", err)
 		}
 		if len(discovered) > 0 {
-			log.Printf("diy-orchestrator: loaded %d integration manifest(s) from %s", len(discovered), *integrationDir)
+			log.Printf("diy-orchestrator: loaded %d integration manifest(s) from %s", len(discovered), cfg.IntegrationDir)
 		}
 		items = append(items, discovered...)
 	}
 	if len(items) == 0 {
-		log.Printf("diy-orchestrator: no integrations loaded; set -integration-dir or DIY_ORCH_INTEGRATION_DIR")
+		log.Printf("diy-orchestrator: no integrations loaded; set DIY_ORCH_INTEGRATION_DIR in the config file")
 	}
 	integrationRegistry, err := integrations.New(items...)
 	if err != nil {
@@ -274,8 +196,8 @@ func run() error {
 		return err
 	}
 	if havePrefs {
-		if strings.TrimSpace(*disableIntegrations) != "" {
-			log.Printf("diy-orchestrator: -disable-integrations ignored; %s controls integration state", prefsPath)
+		if strings.TrimSpace(cfg.DisableIntegrations) != "" {
+			log.Printf("diy-orchestrator: DIY_ORCH_DISABLE_INTEGRATIONS ignored; %s controls integration state", prefsPath)
 		}
 		for _, kind := range disabled {
 			if !integrationRegistry.Registered(kind) {
@@ -287,7 +209,7 @@ func run() error {
 			}
 		}
 	} else {
-		disabled, err = applyDisabledIntegrations(integrationRegistry, *disableIntegrations)
+		disabled, err = applyDisabledIntegrations(integrationRegistry, cfg.DisableIntegrations)
 		if err != nil {
 			return err
 		}
@@ -302,22 +224,21 @@ func run() error {
 	srv, err := web.New(web.Config{
 		Store:                st,
 		AuditPath:            filepath.Join(stateDir, "audit.jsonl"),
-		HostBinDir:           *hostBinDir,
+		HostBinDir:           cfg.HostBinDir,
 		Control:              control.New(st.Audit),
 		Integrations:         integrationRegistry,
-		IntegrationDir:       *integrationDir,
+		IntegrationDir:       cfg.IntegrationDir,
 		IntegrationPrefsPath: prefsPath,
-		PublicURL:            *publicURL,
-		StaleAfter:           *staleAfter,
-		ReportsPerMinute:     *reportRate,
+		PublicURL:            cfg.PublicURL,
+		StaleAfter:           cfg.StaleAfter,
+		ReportsPerMinute:     cfg.ReportRate,
 		Auth:                 auth,
 		Alerts:               alertsStore,
 		OIDC:                 provider,
-		DevNoAuth:            *devNoAuth,
 		CookieSecure:         cookieSecure,
-		BehindTLSProxy:       *behindTLSProxy,
-		TrustedProxies:       splitList(*trustedProxies),
-		AllowPlaintext:       *allowPlaintext,
+		BehindTLSProxy:       behindTLSProxy,
+		TrustedProxies:       cfg.TrustedProxies,
+		AllowPlaintext:       cfg.AllowPlaintext,
 	})
 	if err != nil {
 		return err
@@ -343,8 +264,8 @@ func run() error {
 	}
 
 	httpSrv := &http.Server{
-		Addr:              *listen,
-		Handler:           srv.Handler(),
+		Addr:              cfg.Listen,
+		Handler:           plaintextGuard(srv.Handler(), tlsEnabled || behindTLSProxy || cfg.AllowPlaintext),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -368,24 +289,22 @@ func run() error {
 	if auth.NeedsSetup() {
 		authMode = "setup-required"
 	}
-	log.Printf("diy-orchestrator: state=%s listen=%s auth=%s rate=%d/min", stateDir, *listen, authMode, *reportRate)
-	if *devNoAuth {
-		// A relay can forward any loopback listener to the network, so the
-		// admin login stays on; the flag is kept only so old scripts start.
-		log.Printf("warning: -dev-insecure-no-auth is ignored; the local administrator login is always required")
+	log.Printf("diy-orchestrator: state=%s listen=%s auth=%s rate=%d/min", stateDir, cfg.Listen, authMode, cfg.ReportRate)
+	switch {
+	case cfg.AllowPlaintext:
+		log.Printf("warning: plaintext HTTP is explicitly allowed for every client (listen %s, public URL %s)", cfg.Listen, cfg.PublicURL)
+	case !tlsEnabled:
+		log.Printf("diy-orchestrator: plaintext HTTP limited to loopback, private, link-local and CGNAT clients")
 	}
-	if *allowPlaintext {
-		log.Printf("warning: plaintext HTTP is explicitly allowed (listen %s, public URL %s)", *listen, *publicURL)
-	}
-	for _, cidr := range splitList(*trustedProxies) {
+	for _, cidr := range cfg.TrustedProxies {
 		if _, network, err := net.ParseCIDR(cidr); err == nil && network.Contains(net.IPv4(127, 0, 0, 1)) {
-			log.Printf("warning: -trusted-proxy %s includes loopback; a TCP relay such as diyorchestrator-relay "+
-				"must not forward to this listener, or relayed clients can forge X-Forwarded-For", cidr)
+			log.Printf("warning: DIY_ORCH_TRUSTED_PROXIES %s includes loopback; only a local reverse proxy may forward to this listener, "+
+				"and it must overwrite X-Forwarded-For rather than append a client-supplied value", cidr)
 		}
 	}
 
-	if *tlsCert != "" {
-		if err := httpSrv.ListenAndServeTLS(*tlsCert, *tlsKey); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if tlsEnabled {
+		if err := httpSrv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}
 		return nil
@@ -396,53 +315,22 @@ func run() error {
 	return nil
 }
 
-func validatePosture(listen, tlsCert, tlsKey string,
-	behindTLSProxy, allowPlaintext bool, publicURL string) error {
-	if (tlsCert == "") != (tlsKey == "") {
-		return errors.New("both -tls-cert and -tls-key are required, or neither")
+// plaintextGuard refuses plaintext requests whose TCP peer is outside the
+// local ranges. It checks RemoteAddr, never X-Forwarded-For, so a client
+// cannot talk its way in. TLS, a TLS proxy or an explicit opt-in turns it off.
+func plaintextGuard(next http.Handler, off bool) http.Handler {
+	if off {
+		return next
 	}
-	loopback := isLoopback(listen)
-	if !loopback {
-		if tlsCert == "" && !behindTLSProxy && !allowPlaintext {
-			return errors.New("non-loopback listen requires TLS, -behind-tls-proxy, or explicit -allow-plaintext")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !netpolicy.PlaintextRemoteAllowed(r.RemoteAddr) {
+			log.Printf("diy-orchestrator: denied plaintext client %s", r.RemoteAddr)
+			w.Header().Set("Connection", "close")
+			http.Error(w, "Plaintext HTTP is only allowed from local or private addresses.", http.StatusForbidden)
+			return
 		}
-		if publicURL == "" {
-			return errors.New("non-loopback listen requires -public-url so issued endpoints are correct")
-		}
-	}
-	// Agents and installers fetch code and keys from the public URL. Plain
-	// HTTP there is only acceptable on a trusted network, and must be asked
-	// for, even when the process itself listens on loopback behind a relay.
-	if publicURL != "" {
-		u, err := url.Parse(publicURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("-public-url %q must be an absolute http(s) URL", publicURL)
-		}
-		if u.Scheme == "http" && !netpolicy.PlaintextHostAllowed(u.Hostname()) && !allowPlaintext {
-			return errors.New("an http:// -public-url on a public or hostname host requires explicit -allow-plaintext")
-		}
-	}
-	return nil
-}
-
-func isLoopback(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return false
-	}
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-func envBool(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
+		next.ServeHTTP(w, r)
+	})
 }
 
 func splitList(value string) []string {

@@ -22,6 +22,7 @@ import (
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/modules"
+	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -358,57 +359,14 @@ func (s *Server) proxyHeaders(next http.Handler) http.Handler {
 	if len(s.trustedProxies) == 0 {
 		return next
 	}
+	trusted := func(ip net.IP) bool { return netpolicy.TrustedProxy(ip, s.trustedProxies) }
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		peer, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			peer = r.RemoteAddr
-		}
-		if !s.trustedProxy(net.ParseIP(peer)) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		// Each proxy appends the address it received the request from, so
-		// only the right-hand end of X-Forwarded-For is trustworthy. Walk it
-		// from the right and stop at the first hop that is not one of our
-		// proxies: that is the client. Anything further left was supplied
-		// by the client itself.
-		client := ""
-		var hops []string
-		for _, header := range r.Header.Values("X-Forwarded-For") {
-			hops = append(hops, strings.Split(header, ",")...)
-		}
-		for i := len(hops) - 1; i >= 0; i-- {
-			candidate := net.ParseIP(strings.TrimSpace(hops[i]))
-			if candidate == nil {
-				break
-			}
-			client = candidate.String()
-			if !s.trustedProxy(candidate) {
-				break
-			}
-		}
-		if client == "" {
-			if candidate := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); candidate != nil {
-				client = candidate.String()
-			}
-		}
-		if client != "" {
-			r.RemoteAddr = net.JoinHostPort(client, "0")
+		client, ok := netpolicy.ClientIP(r.RemoteAddr, r.Header.Values("X-Forwarded-For"), r.Header.Get("X-Real-IP"), trusted)
+		if ok && client != nil {
+			r.RemoteAddr = net.JoinHostPort(client.String(), "0")
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func (s *Server) trustedProxy(ip net.IP) bool {
-	if ip == nil {
-		return false
-	}
-	for _, network := range s.trustedProxies {
-		if network.Contains(ip) {
-			return true
-		}
-	}
-	return false
 }
 
 // requireIntegration closes a module's routes while the module is disabled,

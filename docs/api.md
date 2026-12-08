@@ -4,7 +4,7 @@ The orchestrator is a push receiver. It issues a report key per project, the
 project posts a monitoring report to the orchestrator, and the orchestrator
 renders the last report. There is no device polling and no write path.
 
-Base URL: `https://orchestrator.example` (or the `-public-url` value). Every
+Base URL: `https://orchestrator.example` (or the `DIY_ORCH_PUBLIC_URL` value). Every
 API path below is relative to it.
 
 ## Authentication
@@ -27,11 +27,10 @@ Send the key on every report:
 The scheme is case-insensitive. The token must not be placed in a query string,
 a URL, a log line or a referrer.
 
-Deployment values can come from flags or, when the flag is empty, from the
-environment: `DIY_ORCHESTRATOR_PUBLIC_URL`, `DIY_ORCHESTRATOR_OIDC_ISSUER`,
-`DIY_ORCHESTRATOR_OIDC_CLIENT_ID`, `DIY_ORCHESTRATOR_OIDC_REDIRECT_URL`,
-`DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET`, `DIY_ORCHESTRATOR_PEPPER`, and
-`DIY_ORCHESTRATOR_SESSION_KEY`.
+Configuration comes from the `.env` file named by `DIY_ORCH_CONFIG`. A loaded
+file is authoritative. The public URL, OIDC settings, pepper and session key
+can all be set there; inherited `DIY_*` values not named in the file are
+ignored.
 
 ## Report key format
 
@@ -47,7 +46,7 @@ from the orchestrator. Compare is constant time.
 
 Keys carry one scope, `report:write` for reports or `control:execute` for the
 command channel, and have an expiry. The default lifetime is 90 days
-(`-key-ttl`); a creation request can shorten or lengthen it with `ttl_seconds`.
+(`DIY_ORCH_KEY_TTL`); a creation request can shorten or lengthen it with `ttl_seconds`.
 A project may have at most five active keys.
 
 ## Enrolling a deployment
@@ -133,9 +132,9 @@ with `DIY_ORCHESTRATOR_ENDPOINT`, `DIY_ORCHESTRATOR_COMMANDS_ENDPOINT`,
 systemd drop-in that loads the file and restarts the instance. It never prints a
 key. The script is public and contains no secret.
 
-The token exchange is only safe over TLS. The server blocks a non-loopback
-plaintext listen unless the operator passes `-allow-plaintext`; do not do that
-for a real enrollment.
+The token exchange is only safe over TLS. Over plaintext the server answers
+only loopback, private, link-local and CGNAT clients unless the operator passes
+`DIY_ORCH_ALLOW_PLAINTEXT`; do not do that for a real enrollment.
 
 ### Over the admin API
 
@@ -482,7 +481,7 @@ Every JSON error has this shape:
 ## Rate limits
 
 The report endpoint allows 60 requests per minute per key by default
-(`-report-rate`), with a burst of `max(5, perMinute/6)`. The bucket refills
+(`DIY_ORCH_REPORT_RATE`), with a burst of `max(5, perMinute/6)`. The bucket refills
 continuously. A `429` includes `Retry-After: 1`.
 
 The rate limit is per key, not per IP. A client that rotates keys to evade the
@@ -498,7 +497,7 @@ limit is a provisioning problem and should be handled by revoking the keys.
 3. **Renew.** While a key is in use, the orchestrator extends its expiry
    automatically. On any authenticated request, if the key is within
    `-key-renew-window` (default 30 days) of expiry, its expiry moves to now +
-   `-key-ttl` (default 90 days). The key value does not change and the agent
+   `DIY_ORCH_KEY_TTL` (default 90 days). The key value does not change and the agent
    does nothing. A key that is unused for the full TTL expires.
 4. **Rotate.** Optional. `rotate` revokes the old key and returns a replacement.
    Use it when you want a new secret, or on suspicion. Deploy the new key,
@@ -603,26 +602,30 @@ What the implementation does:
 - **Per-key rate limiting** and a 256 KiB body cap.
 - **Strict payload validation** before storage.
 - **Project-kind binding**: a key for one kind cannot post another kind.
-- **TLS enforcement**: a non-loopback listen needs `-tls-cert`/`-tls-key`, a
-  trusted `-behind-tls-proxy`, or an explicit `-allow-plaintext`. Production
-  also needs `-public-url`.
+- **TLS enforcement**: with `DIY_ORCH_PROTOCOL=http`, plaintext requests are
+  refused unless the TCP peer is loopback, private, link-local or CGNAT.
+  `DIY_ORCH_ALLOW_PLAINTEXT=1` lifts that. `protocol=https` serves TLS directly
+  and `protocol=proxy` trusts a TLS terminator. A non-loopback listen also needs
+  `DIY_ORCH_PUBLIC_URL`.
 - **OIDC for humans**, with a signed session cookie (`HttpOnly`,
   `SameSite=Lax`, `Secure` under TLS) and an ID-token verifier from
   `go-oidc`. Authentik must have an explicit signing key selected.
 - **CSRF**: a double-submit token for every state-changing admin request.
 - **Security headers**: CSP without inline script, `nosniff`, `DENY` framing,
   `no-referrer`, HSTS under TLS.
-- **Local administrator always on**: `-dev-insecure-no-auth` is ignored. First
+- **Local administrator always on**: there is no no-auth mode. First
   setup needs the one-time code from the log. Five failed sign-ins per address
   lock it out for 15 minutes, and at most two password hashes run at once.
 - **Revocable sessions**: each session carries an ID and a generation. Logout
   revokes the ID; a password change, credential reset or local-login toggle
   bumps the generation and ends every session, OIDC sessions included.
 - **OIDC email verification**: with an allowlist, the ID token must carry
-  `email_verified: true` unless `-oidc-allow-unverified-email` is set.
-- **Plaintext opt-in**: an `http://` `-public-url` on a non-loopback host needs
-  `-allow-plaintext`; installers and the host agent refuse plaintext code
-  downloads unless given `--allow-plaintext` / `DIY_HOST_ALLOW_PLAINTEXT=1`.
+  `email_verified: true` unless `DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL` is set.
+- **Plaintext opt-in**: an `http://` `DIY_ORCH_PUBLIC_URL` on a public address or a
+  hostname needs `DIY_ORCH_ALLOW_PLAINTEXT=1`; installers and the host agent refuse such
+  plaintext code downloads unless given `--allow-plaintext` /
+  `DIY_HOST_ALLOW_PLAINTEXT=1`. Loopback, private and CGNAT addresses need no
+  opt-in.
 - **Command secrets**: secret parameters are replaced with `[redacted]` once a
   command finishes, and each project keeps at most 100 finished commands.
 - **Protect pinning**: the API key is only sent to the console saved with it.
@@ -635,7 +638,7 @@ What the implementation does:
   and session key `0600`. Atomic writes with `fsync`.
 - **Sample history**: the last 120 report samples per project are kept in
   memory and restored from SQLite on startup, so the CPU/RAM/DISK curves
-  survive a restart. Raw rows are pruned after `-sample-retention` (7 days by
+  survive a restart. Raw rows are pruned after `DIY_ORCH_SAMPLE_RETENTION` (7 days by
   default).
 
 Out of scope for v1:

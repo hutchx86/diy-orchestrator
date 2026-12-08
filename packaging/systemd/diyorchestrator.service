@@ -12,8 +12,8 @@ Group=diyorchestrator
 UMask=0077
 StateDirectory=diyorchestrator
 StateDirectoryMode=0700
-EnvironmentFile=-/etc/diy-orchestrator/env
-ExecStart=/usr/local/bin/diyorchestrator -state-dir /var/lib/diyorchestrator -listen 127.0.0.1:8095 -behind-tls-proxy
+Environment=DIY_ORCH_CONFIG=/etc/diy-orchestrator/env
+ExecStart=/usr/local/bin/diyorchestrator
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=true

@@ -16,7 +16,7 @@ Point the orchestrator at a directory with one subdirectory per integration:
 
 Enable it with:
 
-    diyorchestrator -integration-dir /path/to/integrations
+    DIY_ORCH_INTEGRATION_DIR=/path/to/integrations diyorchestrator
 
 or through the supervisor:
 
@@ -172,7 +172,7 @@ effect immediately: the nav, deployment catalog, routes and masking all follow
 the registry. The choice is written to `<state-dir>/integrations.json`, so it
 survives a restart.
 
-`-disable-integrations` and `DIY_ORCH_DISABLE_INTEGRATIONS` only seed that file
+`DIY_ORCH_DISABLE_INTEGRATIONS` and `DIY_ORCH_DISABLE_INTEGRATIONS` only seed that file
 on the first run. Once the file exists it is authoritative and the flag is
 ignored with a log line. Delete the file to seed again.
 
@@ -193,7 +193,7 @@ stamp the real version with
 ## Loading boundary
 
 A manifest is registered when it loads. It is loaded unless disabled with
-`-disable-integrations <kind>` on first run, or from Settings. Unknown kinds
+`DIY_ORCH_DISABLE_INTEGRATIONS=<kind>` on first run, or from Settings. Unknown kinds
 receive `422 unknown_integration`; installed but unloaded kinds receive `503
 integration_not_loaded` with `Retry-After`. See `docs/api.md`.
 
@@ -259,7 +259,7 @@ The six original adapters ship as manifests in `integrations/manifests`.
 diy-switch, diy-phone and diy-host are manifest-only. diy-port, diy-key and
 diy-sdwan add sidecars (`cmd/diy-port-plugin`, `cmd/diy-key-plugin`,
 `cmd/diy-sdwan-plugin`) for their custom views. Copy each sidecar into its
-manifest directory and point `-integration-dir` at the parent. The Go packages
+manifest directory and point `DIY_ORCH_INTEGRATION_DIR` at the parent. The Go packages
 remain only as libraries for those sidecars and the tests; neither the
 orchestrator server nor the host agent links them. The host agent receives the
 install descriptor with each `host.deploy` command and validates it before

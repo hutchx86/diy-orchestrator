@@ -25,12 +25,10 @@ jobs:
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/diyorchestrator-linux-amd64 ./cmd/diyorchestrator
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/diyorchestrator-linux-arm64 ./cmd/diyorchestrator
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/diyorchestrator-relay-linux-amd64 ./cmd/diyorchestrator-relay
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/diyorchestrator-relay-linux-arm64 ./cmd/diyorchestrator-relay
       - name: Checksums
         run: |
           cd dist
-          sha256sum diyorchestrator-* diyorchestrator-relay-* > SHA256SUMS
+          sha256sum diyorchestrator-* > SHA256SUMS
       - name: Publish
         uses: softprops/action-gh-release@v2
         with:
@@ -47,6 +45,4 @@ jobs:
             dist/diy-host-darwin-arm64.sha256
             dist/diyorchestrator-linux-amd64
             dist/diyorchestrator-linux-arm64
-            dist/diyorchestrator-relay-linux-amd64
-            dist/diyorchestrator-relay-linux-arm64
             dist/SHA256SUMS

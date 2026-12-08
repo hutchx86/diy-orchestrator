@@ -9,4 +9,3 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/diyorchestrator /usr/local/bin/diyorchestrator
 EXPOSE 8095
 ENTRYPOINT ["/usr/local/bin/diyorchestrator"]
-CMD ["-state-dir", "/var/lib/diy-orchestrator", "-listen", "0.0.0.0:8095", "-behind-tls-proxy"]

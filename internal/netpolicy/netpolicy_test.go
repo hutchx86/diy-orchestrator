@@ -27,3 +27,34 @@ func TestPlaintextHostAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaintextRemoteAllowed(t *testing.T) {
+	for remote, want := range map[string]bool{
+		"127.0.0.1:5000":   true,
+		"[::1]:5000":       true,
+		"10.1.2.3:80":      true, // leak-allow: test address
+		"192.168.0.9:1":    true, // leak-allow: test address
+		"100.64.1.1:1":     true, // leak-allow: test address
+		"169.254.1.1:1":    true, // leak-allow: test address
+		"[fe80::1%eth0]:1": true, // leak-allow: test address
+		"[fd12::5]:443":    true, // leak-allow: test address
+		"8.8.8.8:53":       false,
+		"[2001:db8::1]:1":  false,
+		"203.0.113.7:9":    false,
+		"not-an-address":   false,
+		"":                 false,
+	} {
+		if got := PlaintextRemoteAllowed(remote); got != want {
+			t.Errorf("PlaintextRemoteAllowed(%q) = %v, want %v", remote, got, want)
+		}
+	}
+}
+
+func TestEnvTrue(t *testing.T) {
+	for value, want := range map[string]bool{"1": true, "TRUE": true, " yes ": true, "on": true,
+		"": false, "0": false, "no": false, "off": false} {
+		if got := EnvTrue(value); got != want {
+			t.Errorf("EnvTrue(%q) = %v, want %v", value, got, want)
+		}
+	}
+}

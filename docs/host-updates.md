@@ -171,7 +171,7 @@ command it can run.
 
 It is not recommended for the first version:
 
-- The orchestrator is reachable over the LAN relay. A web root terminal is a
+- The orchestrator is reachable over the LAN listener. A web root terminal is a
   high-value target.
 - It needs websocket proxying, origin checks, a one-time token, TLS, session
   timeout, clipboard policy and session recording.

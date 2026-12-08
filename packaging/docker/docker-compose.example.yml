@@ -1,3 +1,5 @@
+# Linux example. Host networking lets the app bind 127.0.0.1:8095 and a
+# host-side reverse proxy reach it; the config file is still the only input.
 services:
   diyorchestrator:
     build:
@@ -5,10 +7,10 @@ services:
       dockerfile: packaging/docker/Dockerfile
     image: diyorchestrator:local
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:8095:8095"
+    network_mode: host
     volumes:
       # Bind mount so the state survives. Run: chown 65532:65532 ./state
       - ./state:/var/lib/diy-orchestrator
-    env_file:
-      - ./orchestrator.env
+      - ./orchestrator.env:/etc/diy-orchestrator/env:ro
+    environment:
+      - DIY_ORCH_CONFIG=/etc/diy-orchestrator/env
