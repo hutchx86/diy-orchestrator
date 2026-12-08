@@ -7,7 +7,7 @@
   <main>
     {{template "topbar" .}}
     <div class="content">
-      <div class="page-head"><div><h1>Add host</h1><p class="hint">Create a host record, then install the host agent on that machine.</p></div><a class="btn ghost" href="/hosts" data-nav>Cancel</a></div>
+      <div class="page-head"><div><p class="hint">Create a host record, then install the host agent on that machine.</p></div><a class="btn ghost" href="/hosts" data-nav>Cancel</a></div>
       {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
       <section class="panel narrow">
         <form method="post" action="/hosts/new">

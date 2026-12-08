@@ -147,6 +147,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		problem.write(w)
 		return
 	}
+	if !validTTLSeconds(req.TTLSeconds) {
+		writeJSONError(w, http.StatusBadRequest, "invalid_ttl", "ttl_seconds must be between 0 and 365 days")
+		return
+	}
 	project, key, err := s.cfg.Store.CreateProject(req.Name, req.Kind, durationSeconds(req.TTLSeconds))
 	if err != nil {
 		s.writeStoreError(w, err)
@@ -195,6 +199,10 @@ func (s *Server) handleAddKey(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if !validTTLSeconds(req.TTLSeconds) {
+		writeJSONError(w, http.StatusBadRequest, "invalid_ttl", "ttl_seconds must be between 0 and 365 days")
+		return
+	}
 	project, key, err := s.cfg.Store.AddKey(r.PathValue("id"), req.Name, req.Scopes, durationSeconds(req.TTLSeconds))
 	if err != nil {
 		s.writeStoreError(w, err)
@@ -231,6 +239,10 @@ func (s *Server) handleRotateKey(w http.ResponseWriter, r *http.Request) {
 	var req rotateKeyRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if !validTTLSeconds(req.TTLSeconds) {
+		writeJSONError(w, http.StatusBadRequest, "invalid_ttl", "ttl_seconds must be between 0 and 365 days")
 		return
 	}
 	project, key, err := s.cfg.Store.RotateKey(r.PathValue("id"), r.PathValue("keyID"), durationSeconds(req.TTLSeconds))
@@ -292,6 +304,10 @@ func durationSeconds(seconds int) time.Duration {
 		return 0
 	}
 	return time.Duration(seconds) * time.Second
+}
+
+func validTTLSeconds(seconds int) bool {
+	return seconds >= 0 && seconds <= 365*24*60*60
 }
 
 func decodeJSON(r *http.Request, v any) error {

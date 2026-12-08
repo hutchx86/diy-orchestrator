@@ -745,7 +745,7 @@ func (m *Manager) PrincipalForSubject(subject string) (Principal, bool) {
 
 // ProvisionOIDC creates or updates the account for an Authentik identity and
 // syncs OIDC-sourced memberships. Local group assignments are left alone.
-func (m *Manager) ProvisionOIDC(subject, email, name string, oidcGroups []string) (string, error) {
+func (m *Manager) ProvisionOIDC(subject, email, name string, oidcGroups []string, emailVerified bool) (string, error) {
 	if strings.TrimSpace(subject) == "" {
 		return "", errors.New("OIDC subject is empty")
 	}
@@ -760,9 +760,17 @@ func (m *Manager) ProvisionOIDC(subject, email, name string, oidcGroups []string
 			break
 		}
 	}
-	// Match only the provider subject. Never link an existing account by
-	// email: an IdP email is not proof of ownership unless the provider marks
-	// it verified, and even then the local admin must grant access explicitly.
+	// Match the provider subject first. A verified email may link an existing
+	// local account, but an unverified email never does. Roles stay on the
+	// local user ID and its groups; the email is only the linking key.
+	if idx < 0 && emailVerified && email != "" {
+		for i, u := range m.cfg.Users {
+			if normalizeEmail(u.Email) == email {
+				idx = i
+				break
+			}
+		}
+	}
 	if idx < 0 {
 		username := usernameFromEmail(email)
 		if username == "" {
@@ -1310,7 +1318,6 @@ func (m *Manager) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /auth/setup", m.setupPostHandler)
 	mux.HandleFunc("GET /auth/password", m.passwordPageHandler)
 	mux.HandleFunc("POST /auth/password", m.passwordPostHandler)
-	mux.HandleFunc("GET /auth/logout", m.logoutHandler)
 	mux.HandleFunc("POST /auth/logout", m.logoutHandler)
 }
 
@@ -1744,7 +1751,7 @@ const passwordTemplate = `<!doctype html>
 <label>Confirm new password<input name="confirm" type="password" autocomplete="new-password" minlength="12" required></label>
 <button class="btn primary" type="submit">Update password</button>
 </form>
-<form method="get" action="/auth/logout"><button class="btn ghost" type="submit">Sign out</button></form>
+<form method="post" action="/auth/logout"><button class="btn ghost" type="submit">Sign out</button></form>
 </section>
 </main>
 </body>

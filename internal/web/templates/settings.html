@@ -37,7 +37,7 @@
               <td><span class="category-pill">{{.CategoryLabel}}</span></td>
               <td>{{if .Enabled}}<span class="pill ok integration-state">enabled</span>{{else}}<span class="pill warn integration-state">disabled</span>{{end}}</td>
               <td>
-                <form method="post" action="/settings/integrations/{{.Kind}}/{{if .Enabled}}disable{{else}}enable{{end}}">
+                <form method="post" action="/settings/integrations/{{.Kind}}/{{if .Enabled}}disable{{else}}enable{{end}}"{{if .Enabled}} data-confirm="Disable integration {{.Name}}? Its deployments will be hidden from the console."{{end}}>
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <button class="btn small integration-toggle {{if .Enabled}}danger{{else}}primary{{end}}" type="submit" {{if .Blocked}}disabled{{end}}>{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
                 </form>
@@ -50,9 +50,9 @@
 
       <section class="panel">
         <div class="panel-head"><h2>Administrator access</h2><span class="hint">local fallback</span></div>
-        {{with .Auth}}
+        {{if .AuthConfigured}}
         <p class="hint">Signed in as <b>{{$.CurrentUser}}</b>. The password is stored as a salted PBKDF2-HMAC-SHA256 hash in the state directory, never as plaintext.</p>
-        <form method="post" action="/settings/security/password" class="grid-form">
+        <form method="post" action="/settings/security/password" class="grid-form four">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
           <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
           <label>New password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
@@ -64,7 +64,7 @@
         {{end}}
       </section>
 
-      {{with .Auth}}
+      {{if .AuthConfigured}}{{with .Auth}}
       <section class="panel">
         <div class="panel-head"><h2>Single sign-on</h2><span class="hint">{{if .OIDCActive}}active{{else if .OIDCConfigured}}saved, restart required{{else}}not configured{{end}}</span></div>
         <p class="hint">Authentik or another OIDC provider. The client secret is stored in the auth file with mode 0600. Changes require a restart before they take effect.</p>
@@ -90,7 +90,7 @@
           <div class="actions"><button class="btn primary" type="submit" {{if not .OIDCActive}}disabled{{end}}>Save login policy</button></div>
         </form>
       </section>
-      {{end}}
+      {{end}}{{end}}
     </div>
   </main>
 </div>

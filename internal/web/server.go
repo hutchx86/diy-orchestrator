@@ -281,7 +281,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /deployments/{id}/host", s.admin(s.csrfHTML(deploy(s.handleAssignDeploymentHost))))
 	mux.Handle("POST /deployments/{id}/delete", s.admin(s.csrfHTML(decommission(s.handleDeleteDeployment))))
 	mux.Handle("POST /deployments/{id}/protect", s.admin(s.csrfHTML(edit(s.handleProtectSettings))))
-	mux.Handle("POST /deployments/{id}/protect-hint", s.admin(s.csrfHTML(view(s.handleProtectHint))))
+	mux.Handle("POST /deployments/{id}/protect-hint", s.admin(s.csrfHTML(edit(s.handleProtectHint))))
 	mux.Handle("POST /deployments/{id}/keys", s.admin(s.csrfHTML(edit(s.handleAddKeyForm))))
 	mux.Handle("POST /deployments/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(edit(s.handleRevokeKeyForm))))
 	mux.Handle("POST /deployments/{id}/keys/{keyID}/delete", s.admin(s.csrfHTML(edit(s.handleDeleteKeyForm))))
@@ -623,6 +623,8 @@ type oneTime struct {
 
 type oneTimeItem struct {
 	Action       string
+	ProjectID    string
+	Actor        string
 	ProjectName  string
 	Kind         string
 	Endpoint     string
@@ -660,16 +662,20 @@ func (o *oneTime) stash(item oneTimeItem) (string, error) {
 	return token, nil
 }
 
-func (o *oneTime) take(token string) (oneTimeItem, bool) {
+func (o *oneTime) take(token, actor string) (oneTimeItem, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	item, ok := o.items[token]
 	if !ok {
 		return oneTimeItem{}, false
 	}
-	delete(o.items, token)
 	if time.Now().After(item.Expires) {
+		delete(o.items, token)
 		return oneTimeItem{}, false
 	}
+	if item.Actor != "" && item.Actor != actor {
+		return oneTimeItem{}, false
+	}
+	delete(o.items, token)
 	return item, true
 }

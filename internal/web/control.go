@@ -263,6 +263,7 @@ type actionPage struct {
 	baseData
 	Project store.ProjectView
 	Action  actionView
+	CanEdit bool
 	Error   string
 }
 
@@ -435,10 +436,13 @@ func (s *Server) actionPageData(w http.ResponseWriter, r *http.Request, project 
 		base.BackURL = "/deployments/" + project.ID + "/sites/" + av.SiteID
 	}
 	base.DevicesCount = s.visibleDeploymentCount(r)
+	principal, _ := s.principal(r)
+	level, _ := projectGrant(project, principal)
 	return actionPage{
 		baseData: base,
 		Project:  project,
 		Action:   av,
+		CanEdit:  accessRank(level) >= accessRank(store.AccessEdit),
 		Error:    errMsg,
 	}
 }
@@ -634,7 +638,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		cameraProvider.ApplyCameraNames(cameras, names)
 		protectState = state
 	}
-	showProtectHint := cameraFirst && len(cameras) > 0 && !protectState.Configured &&
+	showProtectHint := canEdit && cameraFirst && len(cameras) > 0 && !protectState.Configured &&
 		!s.cfg.Store.ProtectHintDismissed(project.ID) && !protectHintMuted(r, project.ID)
 	caps := capabilities(project)
 	allowed := make(map[string]bool, len(caps))
@@ -659,11 +663,11 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		if siteFirst && siteScoped(a) {
 			continue
 		}
-		if siteFirst && a.Name == "site.create" {
+		if canEdit && siteFirst && a.Name == "site.create" {
 			addSite = true
 			continue
 		}
-		if cameraFirst && a.Name == "instance.create" {
+		if canEdit && cameraFirst && a.Name == "instance.create" {
 			addInstance = true
 		}
 		av := s.buildActionView(project, a)

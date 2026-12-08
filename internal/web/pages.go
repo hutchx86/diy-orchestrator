@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
@@ -31,8 +32,15 @@ func (s *Server) handleAddKeyForm(w http.ResponseWriter, r *http.Request) {
 		s.renderDeploymentError(w, r, "Could not read the form.")
 		return
 	}
-	days, _ := strconv.Atoi(r.PostFormValue("ttl_days"))
-	ttl := time.Duration(days) * 24 * time.Hour
+	ttl := time.Duration(0)
+	if raw := strings.TrimSpace(r.PostFormValue("ttl_days")); raw != "" {
+		days, err := strconv.Atoi(raw)
+		if err != nil || days < 1 || days > 365 {
+			s.renderDeploymentError(w, r, "Key lifetime must be between 1 and 365 days.")
+			return
+		}
+		ttl = time.Duration(days) * 24 * time.Hour
+	}
 	scopes := []string{apikey.ScopeReport}
 	if r.PostFormValue("scope") == "control" {
 		scopes = []string{apikey.ScopeControl}
@@ -48,6 +56,7 @@ func (s *Server) handleAddKeyForm(w http.ResponseWriter, r *http.Request) {
 	}
 	s.finishKey(w, r, oneTimeItem{
 		Action:      action,
+		ProjectID:   project.ID,
 		ProjectName: project.Name,
 		Kind:        project.Kind,
 		Endpoint:    s.reportEndpoint(r),
@@ -117,6 +126,8 @@ func (s *Server) handleRevealResult(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := s.oneTime.stash(oneTimeItem{
 		Action:      "Secret result: " + cmd.Action,
+		ProjectID:   project.ID,
+		Actor:       s.actorID(r),
 		ProjectName: project.Name,
 		ResultJSON:  jsonText(result),
 	})
@@ -128,8 +139,8 @@ func (s *Server) handleRevealResult(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleResultPage(w http.ResponseWriter, r *http.Request) {
-	item, ok := s.oneTime.take(r.PathValue("token"))
-	if !ok {
+	item, ok := s.oneTime.take(r.PathValue("token"), s.actorID(r))
+	if !ok || !s.tokenProjectVisible(r, item.ProjectID) {
 		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(),
 			"This result was already shown or the link expired. Run the action again for a new one."))
 		return
@@ -170,8 +181,8 @@ func (s *Server) renderDeploymentError(w http.ResponseWriter, r *http.Request, m
 }
 
 func (s *Server) handleCreated(w http.ResponseWriter, r *http.Request) {
-	item, ok := s.oneTime.take(r.PathValue("token"))
-	if !ok {
+	item, ok := s.oneTime.take(r.PathValue("token"), s.actorID(r))
+	if !ok || !s.tokenProjectVisible(r, item.ProjectID) {
 		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(),
 			"This key link expired or was already used. Issue a new key."))
 		return
@@ -203,6 +214,9 @@ func (s *Server) handleCreated(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) finishKey(w http.ResponseWriter, r *http.Request, item oneTimeItem) {
+	if item.Actor == "" {
+		item.Actor = s.actorID(r)
+	}
 	token, err := s.oneTime.stash(item)
 	if err != nil {
 		http.Error(w, "could not prepare the key page", http.StatusInternalServerError)
@@ -230,4 +244,17 @@ func formError(err error) string {
 	default:
 		return "The operation failed. Check the daemon log."
 	}
+}
+
+// tokenProjectVisible keeps a one-time result or key bound to a project the
+// actor can still see. An empty ProjectID is an older/global item.
+func (s *Server) tokenProjectVisible(r *http.Request, projectID string) bool {
+	if projectID == "" {
+		return true
+	}
+	project, ok := s.cfg.Store.Get(projectID)
+	if !ok || s.integrationDisabled(projectKind(project)) {
+		return false
+	}
+	return s.canAccessProject(r, project, store.AccessView)
 }

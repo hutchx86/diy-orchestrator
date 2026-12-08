@@ -1,6 +1,6 @@
 {{define "device_settings"}}<!doctype html>
 <html lang="en" data-theme="dark">
-<head>{{template "head" .}}{{if .Waiting}}<meta http-equiv="refresh" content="2">{{end}}</head>
+<head>{{template "head" .}}</head>
 <body>
 <div class="app">
   {{template "sidebar" .}}
@@ -9,10 +9,10 @@
     <div class="content">
       {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
       {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
+      {{if not .CanEdit}}<div class="alert warn"><strong>View only.</strong> Settings are read-only. Ask an administrator for edit access.</div>{{end}}
 
       <div class="page-head">
-        <h1>Device settings</h1>
-        <p class="hint">{{.Project.Name}}{{if .Kind}} · <span class="kind {{.KindClass}}">{{.Kind}}</span>{{end}} · ID {{.Project.ID}}</p>
+                <p class="hint">{{.Project.Name}}{{if .Kind}} · <span class="kind {{.KindClass}}">{{.Kind}}</span>{{end}} · ID {{.Project.ID}}</p>
       </div>
 
       <section class="panel settings-meta">
@@ -30,7 +30,7 @@
         {{if .LastError}}<div class="alert bad">{{.LastError}}</div>{{end}}
         <div class="actions">
           <a class="btn ghost small" href="/deployments/{{.Project.ID}}" data-nav>Back to deployment</a>
-          {{if not .Waiting}}
+          {{if and .CanEdit (not .Waiting)}}
           <form method="post" action="/device-settings/{{.Project.ID}}" class="inline-form">
             <input type="hidden" name="csrf" value="{{.CSRF}}">
             <input type="hidden" name="op" value="refresh">
@@ -45,6 +45,7 @@
         <div class="panel-head"><h2>Advertised model</h2><span class="hint">{{if .Model}}{{.Model}}{{else}}unknown{{end}}</span></div>
         <p class="hint">The device name is managed by Protect. Switching the model changes sysid, platform and firmware.</p>
         {{if .ModelBlocked}}<div class="alert warn">{{.ModelBlocked}}</div>{{end}}
+        {{if .CanEdit}}
         <form method="post" action="/deployments/{{.Project.ID}}/commands" class="inline-form">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="action" value="instance.model">
@@ -55,6 +56,7 @@
           </select>
           <button class="btn primary small" type="submit"{{if not .ModelCanApply}} disabled{{end}}>Apply model</button>
         </form>
+        {{end}}
       </section>
       {{end}}
 
@@ -103,21 +105,25 @@
         </section>
         {{end}}
 
+        {{if .CanEdit}}
         <div class="settings-savebar">
           <span class="hint">Only changed fields are sent. A blank secret keeps the stored value.</span>
           <button class="btn primary" type="submit"{{if not .Target.EnvWritable}} disabled{{end}}>Save settings</button>
           <button class="btn warn" type="submit" name="restart" value="1"{{if not .Target.EnvWritable}} disabled{{end}}>Save and restart</button>
         </div>
+        {{end}}
       </form>
 
       <section class="panel">
         <div class="panel-head"><h2>Restart</h2><span class="hint">{{if .Target.Restart}}{{.Target.Restart}}{{else}}no restart mechanism detected{{end}}</span></div>
         <p class="hint">A restart drops the instance's streams and re-dials Protect.</p>
+        {{if .CanEdit}}
         <form method="post" action="/device-settings/{{.Project.ID}}" class="inline-form">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="op" value="restart">
           <button class="btn warn small" type="submit">Restart now</button>
         </form>
+        {{end}}
       </section>
       {{end}}
     </div>
@@ -130,22 +136,22 @@
 {{define "settings_field"}}
 {{if eq .Kind "bool"}}
 <div class="field field-bool">
-  <label class="check"><input type="checkbox" id="{{.FormName}}" name="{{.FormName}}" value="1"{{if .Checked}} checked{{end}}> {{.Label}}</label>
+  <label class="check"><input type="checkbox" id="{{.FormName}}" name="{{.FormName}}" value="1"{{if .Checked}} checked{{end}}{{if .ReadOnly}} disabled{{end}}> {{.Label}}</label>
   {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
 </div>
 {{else}}
 <div class="field">
   <label for="{{.FormName}}">{{.Label}}{{if .Unit}} <span class="sub">({{.Unit}})</span>{{end}}</label>
   {{if eq .Kind "select"}}
-    <select id="{{.FormName}}" name="{{.FormName}}">
+    <select id="{{.FormName}}" name="{{.FormName}}"{{if .ReadOnly}} disabled{{end}}>
       {{range .Choices}}<option value="{{.}}"{{if eq . $.Value}} selected{{end}}>{{.}}</option>{{end}}
     </select>
   {{else if eq .Kind "number"}}
-    <input id="{{.FormName}}" type="number" name="{{.FormName}}" value="{{.Value}}" step="{{.Step}}"{{if .Min}} min="{{.Min}}"{{end}}{{if .Max}} max="{{.Max}}"{{end}}{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}>
+    <input id="{{.FormName}}" type="number" name="{{.FormName}}" value="{{.Value}}" step="{{.Step}}"{{if .Min}} min="{{.Min}}"{{end}}{{if .Max}} max="{{.Max}}"{{end}}{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .ReadOnly}} disabled{{end}}>
   {{else if eq .Kind "password"}}
-    <input id="{{.FormName}}" type="password" name="{{.FormName}}" autocomplete="new-password" placeholder="{{if .Placeholder}}{{.Placeholder}}{{else}}leave blank to keep the current value{{end}}">
+    <input id="{{.FormName}}" type="password" name="{{.FormName}}" autocomplete="new-password" placeholder="{{if .Placeholder}}{{.Placeholder}}{{else}}leave blank to keep the current value{{end}}"{{if .ReadOnly}} disabled{{end}}>
   {{else}}
-    <input id="{{.FormName}}" type="text" name="{{.FormName}}" value="{{.Value}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}>
+    <input id="{{.FormName}}" type="text" name="{{.FormName}}" value="{{.Value}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .ReadOnly}} disabled{{end}}>
   {{end}}
   {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
 </div>

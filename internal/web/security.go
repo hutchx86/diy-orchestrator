@@ -18,6 +18,7 @@ import (
 type settingsData struct {
 	baseData
 	Auth           authn.Status
+	AuthConfigured bool
 	Notice         string
 	Error          string
 	Version        string
@@ -71,6 +72,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.cfg.Auth != nil {
 		data.Auth = s.cfg.Auth.Status()
+		data.AuthConfigured = true
 	}
 	for _, status := range s.integrations.Status() {
 		kind := status.Metadata.Kind

@@ -90,6 +90,7 @@
 
       {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
       {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
+      {{if not .CanEdit}}<div class="alert warn"><strong>View only.</strong> You can inspect this site but not change it.</div>{{end}}
       {{if .AnyDisabled}}<div class="alert warn"><strong>Routes disabled.</strong> Some routes from {{.Site.Name}} are off. Enable them below to restore them.</div>{{end}}
       {{if not .RoutesKnown}}<div class="alert warn">This hub has not reported route state yet. The buttons assume routes are enabled.</div>{{end}}
 
@@ -148,7 +149,8 @@
               <td>{{if .Subnets}}<code>{{.Subnets}}</code>{{else}}<span class="muted">not reported</span>{{end}}</td>
               <td><span class="pill {{if .Disabled}}warn{{else}}ok{{end}}">{{if .Disabled}}disabled{{else}}enabled{{end}}</span></td>
               <td class="right">
-                <form method="post" action="/deployments/{{$.Project.ID}}/commands">
+                {{if $.CanEdit}}
+                <form method="post" action="/deployments/{{$.Project.ID}}/commands" data-confirm="{{if .Disabled}}Enable{{else}}Disable{{end}} all routes from this site to {{.PeerName}}?">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <input type="hidden" name="action" value="routes.set_enabled">
                   <input type="hidden" name="param_site_id" value="{{$.Site.ID}}">
@@ -157,6 +159,7 @@
                   <input type="hidden" name="return" value="/deployments/{{$.Project.ID}}/sites/{{$.Site.ID}}">
                   <button class="btn small {{if not .Disabled}}danger{{end}}" type="submit">{{if .Disabled}}Enable{{else}}Disable{{end}}</button>
                 </form>
+                {{end}}
               </td>
             </tr>
           {{end}}
@@ -168,6 +171,7 @@
       <div class="empty"><h3>No routes allowed</h3><p>Add another site or widen the exposure policy.</p></div>
       {{end}}
 
+      {{if .CanEdit}}
       <div class="section-head"><h2>Manage this site</h2><span class="hint">Choose an action.</span></div>
       {{if .Site.Fritz}}
       <div class="empty"><h3>FRITZ!Box control is not yet implemented</h3><p>This site is monitored only. Manage it in the sdwand web UI.</p></div>
@@ -188,6 +192,10 @@
       {{else}}
       <div class="empty"><h3>No site actions</h3><p>This agent has not advertised site-scoped capabilities.</p></div>
       {{end}}
+      {{else}}
+      <div class="section-head"><h2>Manage this site</h2><span class="hint">View only</span></div>
+      <div class="panel"><p class="hint">Ask an administrator for edit access to run site actions.</p></div>
+      {{end}}
 
       <div class="section-head"><h2>Command history</h2></div>
       {{if .Commands}}
@@ -204,7 +212,17 @@
                 {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
                 {{if .Params}}<details><summary>params</summary><pre>{{.Params}}</pre></details>{{end}}
                 {{if .Result}}<details><summary>result</summary><pre>{{.Result}}</pre></details>{{end}}
-                {{if .CanCancel}}
+                {{if .HasSecretResult}}
+                  {{if .ResultRevealed}}
+                  <div class="hint">Secret result revealed and discarded. Run the action again for a new one.</div>
+                  {{else if $.CanEdit}}
+                  <form method="post" action="/deployments/{{$.Project.ID}}/commands/{{.ID}}/reveal" class="inline-form">
+                    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                    <button class="btn small" type="submit">Reveal result once</button>
+                  </form>
+                  {{end}}
+                {{end}}
+                {{if and $.CanEdit .CanCancel}}
                 <form method="post" action="/deployments/{{$.Project.ID}}/commands/{{.ID}}/cancel" class="inline-form">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <button class="btn danger small" type="submit">Cancel</button>

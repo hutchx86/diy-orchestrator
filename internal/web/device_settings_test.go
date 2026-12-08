@@ -284,7 +284,7 @@ func TestDeviceSettingsRefreshRequiresCapability(t *testing.T) {
 	}
 }
 
-func TestDeviceSettingsAutoLoadsOnOpen(t *testing.T) {
+func TestDeviceSettingsRequiresExplicitLoad(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
 	p, _ := project(t, st, "key-1", "diy-key")
@@ -294,24 +294,22 @@ func TestDeviceSettingsAutoLoadsOnOpen(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("settings status = %d", rr.Code)
 	}
-	body := rr.Body.String()
-	if !strings.Contains(body, "Loading settings") && !strings.Contains(body, "Waiting for the agent") {
-		t.Fatalf("auto-load did not show a waiting state:\n%s", body)
+	if body := rr.Body.String(); !strings.Contains(body, "No settings loaded yet") {
+		t.Fatalf("settings page did not show the explicit load state:\n%s", body)
 	}
-	var cmd *control.Command
 	for _, c := range srv.cfg.Control.List(p.ID, 20) {
 		if c.Action == "settings.get" {
-			cc := c
-			cmd = &cc
-			break
+			t.Fatal("settings.get was queued by a GET")
 		}
 	}
-	if cmd == nil {
-		t.Fatal("settings.get was not queued on page open")
+
+	rr = settingsForm(t, srv.Handler(), p.ID, url.Values{"op": {"refresh"}})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("refresh = %d: %s", rr.Code, rr.Body.String())
 	}
 	next, ok := srv.cfg.Control.Next(p.ID)
-	if !ok {
-		t.Fatal("settings.get was not delivered")
+	if !ok || next.Action != "settings.get" {
+		t.Fatal("explicit refresh did not queue settings.get")
 	}
 	if _, err := srv.cfg.Control.Result(p.ID, next.ID, "succeeded",
 		map[string]any{"settings": testSettingsSnapshot()}, ""); err != nil {
@@ -319,14 +317,14 @@ func TestDeviceSettingsAutoLoadsOnOpen(t *testing.T) {
 	}
 
 	rr = serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil))
-	body = rr.Body.String()
+	body := rr.Body.String()
 	for _, want := range []string{"Faces", "AIPORT_FACE_THRESH", "Save settings"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("loaded page missing %q", want)
 		}
 	}
-	if strings.Contains(body, "Loading settings") {
-		t.Error("loaded page still shows the waiting state")
+	if strings.Contains(body, "Loading settings") || strings.Contains(body, "No settings loaded yet") {
+		t.Error("loaded page still shows a loading state")
 	}
 	count := 0
 	for _, c := range srv.cfg.Control.List(p.ID, 20) {

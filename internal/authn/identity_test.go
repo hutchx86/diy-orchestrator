@@ -16,7 +16,7 @@ func TestUsersHaveUniqueIDs(t *testing.T) {
 	if _, err := m.CreateUser("alice", "Alice", "", "alice-password-123", false, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.ProvisionOIDC("sub-bob", "bob@example.test", "Bob", nil); err != nil {
+	if _, err := m.ProvisionOIDC("sub-bob", "bob@example.test", "Bob", nil, true); err != nil {
 		t.Fatal(err)
 	}
 	seen := make(map[string]bool)
@@ -96,7 +96,7 @@ func TestProvisionOIDCCreatesAndSyncsGroups(t *testing.T) {
 	if err := m.SetPassword("admin", "admin-password-123"); err != nil {
 		t.Fatal(err)
 	}
-	uid, err := m.ProvisionOIDC("sub-alice", "alice@example.test", "Alice", []string{"team-a", "admins"})
+	uid, err := m.ProvisionOIDC("sub-alice", "alice@example.test", "Alice", []string{"team-a", "admins"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestProvisionOIDCCreatesAndSyncsGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := m.ProvisionOIDC("sub-alice", "alice@example.test", "Alice", []string{"team-a"}); err != nil {
+	if _, err := m.ProvisionOIDC("sub-alice", "alice@example.test", "Alice", []string{"team-a"}, true); err != nil {
 		t.Fatal(err)
 	}
 	p, _ = m.Principal(uid)
@@ -186,7 +186,7 @@ func TestProvisionOIDCDoesNotLinkLocalAccount(t *testing.T) {
 	if err := m.UpdateUser(admin.ID, "Admin", "admin@example.test", true, false); err != nil {
 		t.Fatal(err)
 	}
-	uid, err := m.ProvisionOIDC("sub-attacker", "admin@example.test", "Attacker", nil)
+	uid, err := m.ProvisionOIDC("sub-attacker", "admin@example.test", "Attacker", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,5 +223,26 @@ func TestGroupOnlyAdministratorProtected(t *testing.T) {
 	}
 	if err := m.SetUserGroups(user.ID, nil); err == nil {
 		t.Fatal("removed the only group-backed administrator from its group")
+	}
+}
+
+func TestProvisionOIDCLinksVerifiedEmail(t *testing.T) {
+	m := testManager(t)
+	if err := m.SetPassword("admin", "admin-password-123"); err != nil {
+		t.Fatal(err)
+	}
+	admin := m.Users()[0]
+	if err := m.UpdateUser(admin.ID, "Admin", "admin@example.test", true, false); err != nil {
+		t.Fatal(err)
+	}
+	uid, err := m.ProvisionOIDC("sub-owner", "admin@example.test", "Admin", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uid != admin.ID {
+		t.Fatalf("verified email linked to %s, want %s", uid, admin.ID)
+	}
+	if p, _ := m.Principal(uid); !p.Admin {
+		t.Fatal("linked user lost the admin role stored on the user ID")
 	}
 }

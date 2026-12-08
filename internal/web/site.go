@@ -94,6 +94,7 @@ type sitePage struct {
 	RoutesKnown     bool
 	Notice          string
 	Error           string
+	CanEdit         bool
 	CanSync         bool
 	CanPinCert      bool
 	Exposure        exposureView
@@ -118,6 +119,9 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 
 	snapshot := s.cfg.Store.Snapshot()
 	s.buildDevices(snapshot)
+	principal, _ := s.principal(r)
+	level, _ := projectGrant(project, principal)
+	canEdit := accessRank(level) >= accessRank(store.AccessEdit)
 	base := s.newBase(w, r, "Site control", project.Name, "deployments")
 	base.BackURL = "/deployments/" + project.ID
 	base.DevicesCount = s.visibleDeploymentCount(r)
@@ -128,16 +132,18 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		commands = append(commands, commandView{
-			ID:          c.ID,
-			Action:      c.Action,
-			Status:      string(c.Status),
-			StatusClass: commandStatusClass(c.Status),
-			Created:     c.CreatedAt.Format("2006-01-02 15:04:05"),
-			Completed:   formatOptionalTime(c.CompletedAt),
-			Error:       c.Error,
-			Params:      jsonText(c.Params),
-			Result:      jsonText(c.Result),
-			CanCancel:   c.Status == control.StatusPending,
+			ID:              c.ID,
+			Action:          c.Action,
+			Status:          string(c.Status),
+			StatusClass:     commandStatusClass(c.Status),
+			Created:         c.CreatedAt.Format("2006-01-02 15:04:05"),
+			Completed:       formatOptionalTime(c.CompletedAt),
+			Error:           c.Error,
+			Params:          jsonText(c.Params),
+			Result:          jsonText(c.Result),
+			CanCancel:       c.Status == control.StatusPending,
+			HasSecretResult: c.HasSecretResult,
+			ResultRevealed:  c.ResultRevealed,
 		})
 	}
 
@@ -170,10 +176,11 @@ func (s *Server) handleSite(w http.ResponseWriter, r *http.Request) {
 		RoutesKnown:     site.RoutesKnown,
 		Notice:          notice,
 		Error:           errMsg,
-		CanSync:         caps["site.sync"] && !site.Fritz && !site.Hub,
-		CanPinCert:      caps["cert.pin"] && !site.Fritz && !site.Hub,
+		CanEdit:         canEdit,
+		CanSync:         canEdit && caps["site.sync"] && !site.Fritz && !site.Hub,
+		CanPinCert:      canEdit && caps["cert.pin"] && !site.Fritz && !site.Hub,
 		Exposure:        s.exposureEditor(project, site),
-		CanEditExposure: caps["site.update"] && !site.Fritz && !site.Hub,
+		CanEditExposure: canEdit && caps["site.update"] && !site.Fritz && !site.Hub,
 	})
 }
 

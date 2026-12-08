@@ -177,7 +177,7 @@
             <div class="hint">You cannot delete the account you are signed in with.</div>
             {{else}}
             <div class="hint">Deleting removes group memberships and project grants. The audit trail stays.</div>
-            <form method="post" action="/users/{{.Row.ID}}/delete">
+            <form method="post" action="/users/{{.Row.ID}}/delete" data-confirm="Delete user {{.Row.Username}}? Group memberships and project grants will be removed.">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
               <button class="btn small danger" type="submit">Delete user</button>
             </form>

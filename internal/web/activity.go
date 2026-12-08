@@ -22,6 +22,7 @@ type activityView struct {
 	Summary       string
 	Detail        string
 	Actor         string
+	ProjectExists bool
 }
 
 type activityFilter struct {
@@ -95,6 +96,11 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		visible = append(visible, a)
 	}
 	items = visible
+	for i := range items {
+		if items[i].ProjectID != "" {
+			_, items[i].ProjectExists = s.cfg.Store.Get(items[i].ProjectID)
+		}
+	}
 	counts := map[string]int{"all": len(items)}
 	for _, a := range items {
 		counts[a.Category]++

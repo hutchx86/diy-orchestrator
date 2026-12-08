@@ -222,6 +222,7 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 	}
 	s.finishKey(w, r, oneTimeItem{
 		Action:      action,
+		ProjectID:   project.ID,
 		ProjectName: project.Name,
 		Kind:        project.Kind,
 		Endpoint:    s.reportEndpoint(r),
@@ -256,6 +257,11 @@ func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request, typ d
 	install, ok := s.integrations.Install(typ.Kind)
 	if !ok {
 		data.Error = "This integration has no installer."
+		s.renderDeploymentForm(w, r, data)
+		return
+	}
+	if strings.TrimSpace(install.ScriptName) == "" {
+		data.Error = "This integration has no install script."
 		s.renderDeploymentForm(w, r, data)
 		return
 	}
@@ -325,6 +331,7 @@ func (s *Server) handleQuickCreate(w http.ResponseWriter, r *http.Request, typ d
 	})
 	s.finishKey(w, r, oneTimeItem{
 		Action:       "Quick install ready",
+		ProjectID:    project.ID,
 		ProjectName:  project.Name,
 		Kind:         project.Kind,
 		Mode:         "quick",

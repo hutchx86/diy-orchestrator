@@ -732,3 +732,12 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6p
   flex-direction: row; align-items: center; gap: 7px;
   text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--ink); font-weight: 500;
 }
+
+.side-account form, .top-account form { display: inline; margin: 0; }
+.side-account button, .top-account button.ghost {
+  background: none; border: 0; padding: 0; font: inherit; cursor: pointer;
+}
+.side-account button { color: var(--accent); font-weight: 650; }
+
+.grid-form.four { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.grid-form.four .btn { justify-self: start; }

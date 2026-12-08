@@ -324,11 +324,11 @@ publish the same assets as a GitHub release. The host agent reports CPU, memory,
 disk, temperature where available, load average and OS facts, and implements
 `host.update`, `host.deploy` and `host.undeploy`.
 
-OIDC accounts are matched by the provider subject only, never by email. A local
-account with the same email is not linked; the OIDC login creates a separate
-account, and an administrator must grant it access or an admin group. The
-provider must mark the email verified unless `-oidc-allow-unverified-email` is
-set.
+OIDC accounts are matched by provider subject first, then by email only when the
+provider marks the email verified. A verified email can link an existing local
+account by user ID; roles and groups stay on that local user. An unverified
+email never links and creates a separate account. The provider must mark the
+email verified unless `-oidc-allow-unverified-email` is set.
 
 It also classifies the machine. A VM guest is detected through
 `systemd-detect-virt`, DMI strings and the CPUID hypervisor flag. Hypervisor

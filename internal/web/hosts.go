@@ -46,18 +46,26 @@ type hostsData struct {
 	Hosts []hostView
 }
 
+type hostDeploymentView struct {
+	store.ProjectView
+	KindClass   string
+	HealthLabel string
+	HealthClass string
+}
+
 type hostPage struct {
 	baseData
-	Host        hostView
-	Deployments []store.ProjectView
-	Commands    []commandView
-	Usage       []usageView
-	CanUpdate   bool
-	CanRetry    bool
-	CanDeploy   bool
-	CanUndeploy bool
-	Notice      string
-	Error       string
+	Host              hostView
+	Deployments       []hostDeploymentView
+	Commands          []commandView
+	Usage             []usageView
+	CanUpdate         bool
+	CanRetry          bool
+	CanDeploy         bool
+	CanUndeploy       bool
+	HiddenDeployments int
+	Notice            string
+	Error             string
 }
 
 type newHostData struct {
@@ -290,10 +298,16 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	}
 	snapshot := s.cfg.Store.Snapshot()
 	deployments := make([]store.ProjectView, 0)
+	hidden := 0
 	for _, p := range snapshot {
-		if p.HostID == r.PathValue("id") && !s.integrationDisabled(projectKind(p)) {
-			deployments = append(deployments, p)
+		if p.HostID != r.PathValue("id") {
+			continue
 		}
+		if s.integrationDisabled(projectKind(p)) {
+			hidden++
+			continue
+		}
+		deployments = append(deployments, p)
 	}
 	base := s.newBase(w, r, "Host", p.Name, "hosts")
 	base.BackURL = "/hosts"
@@ -309,18 +323,31 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	case "orchestrator.retry":
 		notice = "Retry queued. The host agent will report on its next poll instead of waiting out its backoff."
 	}
+	views := make([]hostDeploymentView, 0, len(deployments))
+	for _, d := range deployments {
+		v := hostDeploymentView{
+			ProjectView: d, KindClass: s.integrations.Class(projectKind(d)),
+			HealthLabel: "never reported", HealthClass: "muted",
+		}
+		if d.Report != nil {
+			v.HealthLabel = d.Report.Instance.Health
+			v.HealthClass = healthClass(d.Report.Instance.Health)
+		}
+		views = append(views, v)
+	}
 	s.render(w, "host", hostPage{
-		baseData:    base,
-		Host:        hostViewFor(p, s.now(), len(deployments)),
-		Deployments: deployments,
-		Commands:    s.commandViews(p.ID, 10),
-		Usage:       s.buildUsage(p),
-		CanUpdate:   hasCapability(p, "host.update"),
-		CanRetry:    hasCapability(p, "orchestrator.retry"),
-		CanDeploy:   hasCapability(p, "host.deploy"),
-		CanUndeploy: hasCapability(p, "host.undeploy"),
-		Notice:      notice,
-		Error:       r.URL.Query().Get("error"),
+		baseData:          base,
+		Host:              hostViewFor(p, s.now(), len(deployments)),
+		Deployments:       views,
+		Commands:          s.commandViews(p.ID, 10),
+		Usage:             s.buildUsage(p),
+		CanUpdate:         hasCapability(p, "host.update"),
+		CanRetry:          hasCapability(p, "orchestrator.retry"),
+		CanDeploy:         hasCapability(p, "host.deploy"),
+		CanUndeploy:       hasCapability(p, "host.undeploy"),
+		HiddenDeployments: hidden,
+		Notice:            notice,
+		Error:             r.URL.Query().Get("error"),
 	})
 }
 
@@ -826,6 +853,7 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 	base := s.baseURL(r)
 	s.finishKey(w, r, oneTimeItem{
 		Action:       "Host install ready",
+		ProjectID:    project.ID,
 		ProjectName:  project.Name,
 		Kind:         "diy-host",
 		Endpoint:     s.reportEndpoint(r),

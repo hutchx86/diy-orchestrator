@@ -96,6 +96,7 @@ type settingsFieldView struct {
 	Checked     bool
 	Placeholder string
 	Unit        string
+	ReadOnly    bool
 }
 
 type settingsModuleView struct {
@@ -129,6 +130,7 @@ type deviceSettingsPage struct {
 	Notice        string
 	Error         string
 
+	CanEdit       bool
 	Model         string
 	ModelOptions  []string
 	ModelBlocked  string
@@ -394,6 +396,8 @@ func (s *Server) deviceSettingsPageData(w http.ResponseWriter, r *http.Request, 
 
 	kind := projectKind(project)
 	snap, cmd := s.latestDeviceSettings(project)
+	principal, _ := s.principal(r)
+	level, _ := projectGrant(project, principal)
 	data := deviceSettingsPage{
 		baseData:    base,
 		Project:     project,
@@ -402,6 +406,7 @@ func (s *Server) deviceSettingsPageData(w http.ResponseWriter, r *http.Request, 
 		Notice:      notice,
 		Error:       errMsg,
 		HasSnapshot: snap != nil,
+		CanEdit:     accessRank(level) >= accessRank(store.AccessEdit),
 	}
 	if snap != nil {
 		data.Target = snap.Target
@@ -409,6 +414,22 @@ func (s *Server) deviceSettingsPageData(w http.ResponseWriter, r *http.Request, 
 		data.System = settingsSystemViews(snap)
 		if cmd != nil && cmd.CompletedAt != nil {
 			data.LastRefreshed = cmd.CompletedAt.Format("2006-01-02 15:04:05")
+		}
+	}
+	if !data.CanEdit {
+		for i := range data.System {
+			data.System[i].ReadOnly = true
+		}
+		for i := range data.Modules {
+			if data.Modules[i].Enable != nil {
+				data.Modules[i].Enable.ReadOnly = true
+			}
+			for j := range data.Modules[i].Fields {
+				data.Modules[i].Fields[j].ReadOnly = true
+			}
+			for j := range data.Modules[i].Advanced {
+				data.Modules[i].Advanced[j].ReadOnly = true
+			}
 		}
 	}
 	if kind == "diy-port" {
@@ -485,7 +506,6 @@ func (s *Server) handleDeviceSettings(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "device_settings", s.deviceSettingsPageData(w, r, project, "", err.Error()))
 		return
 	}
-	s.autoLoadDeviceSettings(r, project)
 	notice := ""
 	if q := r.URL.Query().Get("queued"); q != "" {
 		notice = "Queued " + q + ". The agent runs it on its next poll."

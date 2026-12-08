@@ -45,8 +45,10 @@
                   <button class="btn small" type="submit">Save</button>
                 </form>
               </td>
-              <td><form method="post" action="/groups/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger" type="submit">Delete</button></form></td>
+              <td><form method="post" action="/groups/{{.ID}}/delete" data-confirm="Delete group {{.Name}}? Project grants for this group will be removed."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn small danger" type="submit">Delete</button></form></td>
             </tr>
+          {{else}}
+            <tr><td colspan="5"><div class="hint">No groups yet. Create one above.</div></td></tr>
           {{end}}
           </tbody>
         </table>

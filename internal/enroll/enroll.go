@@ -81,6 +81,18 @@ func (m *Manager) Issue(rec Record) (string, error) {
 	return token, nil
 }
 
+// Peek returns a token's record without consuming it.
+func (m *Manager) Peek(token string) (Record, bool) {
+	sum := sha256.Sum256([]byte(token))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	item, ok := m.entries[hex.EncodeToString(sum[:])]
+	if !ok || !m.now().Before(item.expires) {
+		return Record{}, false
+	}
+	return item.rec, true
+}
+
 // Redeem consumes a token and returns its record. A second call fails, as does
 // a call after the TTL.
 func (m *Manager) Redeem(token string) (Record, bool) {

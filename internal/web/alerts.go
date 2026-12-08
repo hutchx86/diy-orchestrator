@@ -30,6 +30,7 @@ type alertView struct {
 	Active        bool
 	Dismissed     bool
 	Resolved      bool
+	ProjectExists bool
 }
 
 type alertsData struct {
@@ -97,6 +98,7 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		default:
 			data.ActiveCount++
 		}
+		_, projectExists := s.cfg.Store.Get(a.ProjectID)
 		data.Alerts = append(data.Alerts, alertView{
 			ID: a.ID, ProjectID: a.ProjectID, ProjectName: a.ProjectName, Kind: a.Kind,
 			Severity: a.Severity, SeverityClass: severityClass(a.Severity),
@@ -105,6 +107,7 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 			LastSeen:  a.LastSeen.Local().Format("2006-01-02 15:04:05"),
 			Status:    status, StatusClass: class, Active: active,
 			Dismissed: a.DismissedAt != nil, Resolved: a.ResolvedAt != nil,
+			ProjectExists: projectExists,
 		})
 	}
 	s.render(w, "alerts", data)

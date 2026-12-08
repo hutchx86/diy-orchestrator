@@ -43,7 +43,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		s.enrollDenied(w, r)
 		return
 	}
-	rec, ok := s.cfg.Enroll.Redeem(token)
+	rec, ok := s.cfg.Enroll.Peek(token)
 	if !ok {
 		s.enrollDenied(w, r)
 		return
@@ -53,6 +53,11 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 			"kind": rec.Kind, "code": problem.Code, "remote": remoteHost(r),
 		})
 		problem.write(w)
+		return
+	}
+	rec, ok = s.cfg.Enroll.Redeem(token)
+	if !ok {
+		s.enrollDenied(w, r)
 		return
 	}
 

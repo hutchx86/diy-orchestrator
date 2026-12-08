@@ -23,6 +23,7 @@ type recordingIssuer struct {
 	provisioned    bool
 	groups         []string
 	name           string
+	verified       bool
 }
 
 func (r *recordingIssuer) IssueSession(w http.ResponseWriter, subject, email string) error {
@@ -30,10 +31,11 @@ func (r *recordingIssuer) IssueSession(w http.ResponseWriter, subject, email str
 	return nil
 }
 
-func (r *recordingIssuer) ProvisionOIDC(subject, email, name string, groups []string) (string, error) {
+func (r *recordingIssuer) ProvisionOIDC(subject, email, name string, groups []string, emailVerified bool) (string, error) {
 	r.provisioned = true
 	r.groups = append([]string(nil), groups...)
 	r.name = name
+	r.verified = emailVerified
 	return subject, nil
 }
 

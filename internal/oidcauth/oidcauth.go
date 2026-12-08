@@ -57,7 +57,7 @@ type SessionIssuer interface {
 // session issuer implements it, the callback provisions or updates the account
 // and signs the session with that local ID instead of the provider subject.
 type OIDCProvisioner interface {
-	ProvisionOIDC(subject, email, name string, groups []string) (string, error)
+	ProvisionOIDC(subject, email, name string, groups []string, emailVerified bool) (string, error)
 }
 
 const stateCookieName = "diyo_oauth_state"
@@ -211,7 +211,7 @@ func (a *Authenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) 
 	if a.cfg.Sessions != nil {
 		subject := idToken.Subject
 		if provisioner, ok := a.cfg.Sessions.(OIDCProvisioner); ok {
-			userID, err := provisioner.ProvisionOIDC(idToken.Subject, claims.Email, claims.Name, claims.Groups)
+			userID, err := provisioner.ProvisionOIDC(idToken.Subject, claims.Email, claims.Name, claims.Groups, claims.EmailVerified != nil && *claims.EmailVerified)
 			if err != nil {
 				log.Printf("oidcauth: provision %q: %v", claims.Email, err)
 				http.Error(w, "this account could not be provisioned", http.StatusForbidden)

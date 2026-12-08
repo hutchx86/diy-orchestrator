@@ -160,3 +160,11 @@ func (s *Server) requireProject(want string, needDeploy bool) func(http.HandlerF
 		})
 	}
 }
+
+// actorID is the stable local user ID for token ownership and audit fields.
+func (s *Server) actorID(r *http.Request) string {
+	if p, ok := s.principal(r); ok && p.User.ID != "" {
+		return p.User.ID
+	}
+	return ""
+}

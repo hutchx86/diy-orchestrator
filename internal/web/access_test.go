@@ -178,7 +178,7 @@ func TestUserGroupsPreserveOIDCMembership(t *testing.T) {
 	if err := auth.SetPassword("admin", "admin-password-123"); err != nil {
 		t.Fatal(err)
 	}
-	uid, err := auth.ProvisionOIDC("sub-oidc", "oidc@example.test", "OIDC User", []string{"synced-team"})
+	uid, err := auth.ProvisionOIDC("sub-oidc", "oidc@example.test", "OIDC User", []string{"synced-team"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,5 +340,23 @@ func TestCannotDisableOrDeleteSelf(t *testing.T) {
 	}
 	if _, ok := auth.User(admin.ID); !ok {
 		t.Fatal("self account was deleted")
+	}
+}
+
+func TestOneTimeTokenBoundToActorAndProject(t *testing.T) {
+	srv, st := testServer(t, 60, time.Now().UTC())
+	project, _ := project(t, st, "alpha", "diy-key")
+	token, err := srv.oneTime.stash(oneTimeItem{
+		Action: "Secret", ProjectID: project.ID, Actor: "u_one",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := srv.oneTime.take(token, "u_two"); ok {
+		t.Fatal("another actor consumed the token")
+	}
+	item, ok := srv.oneTime.take(token, "u_one")
+	if !ok || item.ProjectID != project.ID {
+		t.Fatalf("owner take = %+v %v", item, ok)
 	}
 }
