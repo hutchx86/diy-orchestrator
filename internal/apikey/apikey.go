@@ -222,6 +222,12 @@ func LoadOrCreatePepper(path string) ([]byte, error) {
 	return b, nil
 }
 
+// DecodePepper validates a pepper supplied outside the environment, so a
+// caller can keep it out of child-process environments.
+func DecodePepper(value string) ([]byte, error) {
+	return decodePepper(strings.TrimSpace(value))
+}
+
 func decodePepper(s string) ([]byte, error) {
 	if b, err := hex.DecodeString(s); err == nil && len(b) >= 32 {
 		return b, nil

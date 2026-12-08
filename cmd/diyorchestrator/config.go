@@ -47,6 +47,8 @@ type config struct {
 	OIDCAllowedDomains  string
 	OIDCAllowUnverified bool
 	AlertWebhook        string
+	Pepper              string
+	SessionKey          string
 }
 
 // EnvConfigPath names the .env file to load. It is the only environment
@@ -91,6 +93,12 @@ var knownEnvKeys = map[string]bool{
 	"DIY_ORCHESTRATOR_SESSION_KEY":                 true,
 }
 
+var secretEnvKeys = map[string]bool{
+	"DIY_ORCHESTRATOR_PEPPER":             true,
+	"DIY_ORCHESTRATOR_SESSION_KEY":        true,
+	"DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET": true,
+}
+
 func loadConfig() (config, error) {
 	values, path, err := loadDotEnv()
 	if err != nil {
@@ -109,7 +117,13 @@ func loadConfig() (config, error) {
 				_ = os.Unsetenv(key)
 			}
 		}
+		// Secrets stay in this process and are passed explicitly. Exporting
+		// them would hand the pepper, session key and OIDC secret to every
+		// plugin sidecar through os.Environ().
 		for key, value := range values {
+			if secretEnvKeys[key] {
+				continue
+			}
 			if err := os.Setenv(key, value); err != nil {
 				return config{}, fmt.Errorf("apply %s: %w", key, err)
 			}
@@ -117,6 +131,9 @@ func loadConfig() (config, error) {
 	}
 	get := func(keys ...string) string {
 		for _, key := range keys {
+			if value, ok := values[key]; ok {
+				return strings.TrimSpace(value)
+			}
 			if value, ok := os.LookupEnv(key); ok {
 				return strings.TrimSpace(value)
 			}
@@ -146,6 +163,8 @@ func loadConfig() (config, error) {
 		OIDCAllowedDomains:  get("DIY_ORCHESTRATOR_OIDC_ALLOWED_DOMAINS"),
 		OIDCAllowUnverified: netpolicy.EnvTrue(get("DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL")),
 		AlertWebhook:        get("DIY_ORCHESTRATOR_ALERT_WEBHOOK"),
+		Pepper:              get("DIY_ORCHESTRATOR_PEPPER"),
+		SessionKey:          get("DIY_ORCHESTRATOR_SESSION_KEY"),
 	}
 	_, cfg.StateDirSet = os.LookupEnv("DIY_ORCH_STATE_DIR")
 	if cfg.StateDir == "" {
@@ -210,6 +229,17 @@ func (c config) validate() error {
 	if c.StaleAfter <= 0 || c.KeyTTL <= 0 || c.KeyRenewWindow <= 0 || c.SampleRetention <= 0 {
 		return errors.New("durations must be positive")
 	}
+	if c.KeyRenewWindow >= c.KeyTTL {
+		return errors.New("DIY_ORCH_KEY_RENEW_WINDOW must be shorter than DIY_ORCH_KEY_TTL")
+	}
+	for _, cidr := range c.TrustedProxies {
+		if _, _, err := net.ParseCIDR(cidr); err != nil {
+			return fmt.Errorf("DIY_ORCH_TRUSTED_PROXIES %q: %w", cidr, err)
+		}
+	}
+	if c.Protocol != "proxy" && isLoopbackListen(c.Listen) && !isLoopbackHost(u.Hostname()) {
+		return errors.New("DIY_ORCH_LISTEN is loopback but DIY_ORCH_PUBLIC_URL is not; devices cannot reach it without a proxy, so use protocol=proxy or bind a reachable address")
+	}
 
 	switch c.Protocol {
 	case "http":
@@ -228,6 +258,12 @@ func (c config) validate() error {
 		}
 		if c.TLSCert == "" || c.TLSKey == "" {
 			return errors.New("DIY_ORCH_PROTOCOL=https requires DIY_ORCH_TLS_CERT and DIY_ORCH_TLS_KEY")
+		}
+		if err := readableFile("DIY_ORCH_TLS_CERT", c.TLSCert); err != nil {
+			return err
+		}
+		if err := readableFile("DIY_ORCH_TLS_KEY", c.TLSKey); err != nil {
+			return err
 		}
 		if c.AllowPlaintext {
 			return errors.New("DIY_ORCH_ALLOW_PLAINTEXT is only valid with DIY_ORCH_PROTOCOL=http")
@@ -399,4 +435,35 @@ func validEnvKey(key string) bool {
 		return false
 	}
 	return true
+}
+
+func isLoopbackListen(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	return isLoopbackHost(host)
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+func readableFile(key, path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("%s %q: %w", key, path, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s %q is a directory", key, path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("%s %q: %w", key, path, err)
+	}
+	return f.Close()
 }

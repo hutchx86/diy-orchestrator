@@ -61,7 +61,7 @@ func run() error {
 		stateDir = dir
 	}
 
-	pepper, err := loadPepper(stateDir)
+	pepper, err := loadPepper(stateDir, cfg.Pepper)
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func run() error {
 	}
 
 	cookieSecure := tlsEnabled || behindTLSProxy
-	sessionKey, err := loadOrCreateSecret(filepath.Join(stateDir, "session.key"), "DIY_ORCHESTRATOR_SESSION_KEY")
+	sessionKey, err := loadOrCreateSecret(filepath.Join(stateDir, "session.key"), cfg.SessionKey, "DIY_ORCHESTRATOR_SESSION_KEY")
 	if err != nil {
 		return err
 	}
@@ -366,10 +366,10 @@ func applyDisabledIntegrations(registry *integrations.Registry, spec string) ([]
 // loadPepper refuses to generate a replacement pepper when the state already
 // contains projects. A new pepper would silently invalidate every issued key;
 // the operator must restore the original or reset the keys deliberately.
-func loadPepper(stateDir string) ([]byte, error) {
+func loadPepper(stateDir, override string) ([]byte, error) {
 	path := filepath.Join(stateDir, "pepper")
-	if strings.TrimSpace(os.Getenv(apikey.PepperEnv)) != "" {
-		return apikey.LoadOrCreatePepper(path)
+	if strings.TrimSpace(override) != "" {
+		return apikey.DecodePepper(override)
 	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		if _, err := os.Stat(filepath.Join(stateDir, "projects.json")); err == nil {
@@ -392,9 +392,9 @@ func defaultStateDir() string {
 	return filepath.Join(home, ".local", "state", "diy-orchestrator")
 }
 
-func loadOrCreateSecret(path, envName string) ([]byte, error) {
-	if v := strings.TrimSpace(os.Getenv(envName)); v != "" {
-		return decodeSecret(v, envName)
+func loadOrCreateSecret(path, value, envName string) ([]byte, error) {
+	if strings.TrimSpace(value) != "" {
+		return decodeSecret(value, envName)
 	}
 	if raw, err := os.ReadFile(path); err == nil {
 		return decodeSecret(strings.TrimSpace(string(raw)), path)

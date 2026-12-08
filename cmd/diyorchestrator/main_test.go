@@ -17,7 +17,7 @@ func TestLoadPepperRefusesToReplaceExistingState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "projects.json"), []byte(`{"schema":"x","projects":[]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadPepper(dir); err == nil || !strings.Contains(err.Error(), "no pepper") {
+	if _, err := loadPepper(dir, ""); err == nil || !strings.Contains(err.Error(), "no pepper") {
 		t.Fatalf("loadPepper = %v, want missing pepper error", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "pepper")); !os.IsNotExist(err) {
@@ -27,7 +27,7 @@ func TestLoadPepperRefusesToReplaceExistingState(t *testing.T) {
 
 func TestLoadPepperCreatesOnEmptyState(t *testing.T) {
 	dir := t.TempDir()
-	pepper, err := loadPepper(dir)
+	pepper, err := loadPepper(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,14 +43,13 @@ func TestLoadPepperCreatesOnEmptyState(t *testing.T) {
 	}
 }
 
-func TestLoadPepperUsesEnvironmentOverride(t *testing.T) {
+func TestLoadPepperUsesExplicitOverride(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "projects.json"), []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	want := strings.Repeat("ab", 32)
-	t.Setenv("DIY_ORCHESTRATOR_PEPPER", want)
-	pepper, err := loadPepper(dir)
+	pepper, err := loadPepper(dir, want)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,24 +63,32 @@ func TestConfigPlaintextPublicURL(t *testing.T) {
 		name, listen, public, protocol string
 		allow, cert, wantErr           bool
 	}{
-		{"http private url", "127.0.0.1:8097", "http://10.0.0.5:8099", "http", false, false, false}, // leak-allow: test address
-		{"http CGNAT url", "127.0.0.1:8097", "http://100.64.0.1:8099", "http", false, false, false}, // leak-allow: test address
-		{"http public url", "127.0.0.1:8097", "http://8.8.8.8:8099", "http", false, false, true},
-		{"http public url, opted in", "127.0.0.1:8097", "http://8.8.8.8:8099", "http", true, false, false},
-		{"http link-local url", "127.0.0.1:8097", "http://169.254.1.1:8099", "http", false, false, true}, // leak-allow: test address
-		{"https public url", "127.0.0.1:8097", "https://orch.example", "https", false, true, false},
-		{"https missing cert", "127.0.0.1:8097", "https://orch.example", "https", false, false, true},
+		{"http private url", "0.0.0.0:8099", "http://10.0.0.5:8099", "http", false, false, false}, // leak-allow: test address
+		{"http CGNAT url", "0.0.0.0:8099", "http://100.64.0.1:8099", "http", false, false, false}, // leak-allow: test address
+		{"http public url", "0.0.0.0:8099", "http://8.8.8.8:8099", "http", false, false, true},
+		{"http public url, opted in", "0.0.0.0:8099", "http://8.8.8.8:8099", "http", true, false, false},
+		{"http link-local url", "0.0.0.0:8099", "http://169.254.1.1:8099", "http", false, false, true}, // leak-allow: test address
+		{"https public url", "0.0.0.0:8099", "https://orch.example", "https", false, true, false},
+		{"https missing cert", "0.0.0.0:8099", "https://orch.example", "https", false, false, true},
 		{"http loopback url", "127.0.0.1:8097", "http://127.0.0.1:8097", "http", false, false, false},
+		{"loopback listen, public url", "127.0.0.1:8097", "http://10.0.0.5:8099", "http", false, false, true}, // leak-allow: test address
 		{"empty public url", "127.0.0.1:8097", "", "http", false, false, true},
-		{"not a url", "127.0.0.1:8097", "orch.example", "http", false, false, true},
-		{"scheme mismatch", "127.0.0.1:8097", "https://orch.example", "http", false, false, true},
-		{"unknown protocol", "127.0.0.1:8097", "https://orch.example", "ftp", false, false, true},
+		{"not a url", "0.0.0.0:8099", "orch.example", "http", false, false, true},
+		{"scheme mismatch", "0.0.0.0:8099", "https://orch.example", "http", false, false, true},
+		{"unknown protocol", "0.0.0.0:8099", "https://orch.example", "ftp", false, false, true},
 	} {
 		cfg := config{Listen: tc.listen, PublicURL: tc.public, Protocol: tc.protocol, AllowPlaintext: tc.allow,
-			StaleAfter: time.Minute, ReportRate: 60, KeyTTL: time.Hour, KeyRenewWindow: time.Hour,
+			StaleAfter: time.Minute, ReportRate: 60, KeyTTL: time.Hour, KeyRenewWindow: time.Minute,
 			SampleRetention: time.Hour, AuditMaxBytes: 1}
 		if tc.cert {
-			cfg.TLSCert, cfg.TLSKey = "cert.pem", "key.pem"
+			dir := t.TempDir()
+			cfg.TLSCert = filepath.Join(dir, "cert.pem")
+			cfg.TLSKey = filepath.Join(dir, "key.pem")
+			for _, path := range []string{cfg.TLSCert, cfg.TLSKey} {
+				if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 		err := cfg.validate()
 		if (err != nil) != tc.wantErr {
@@ -92,7 +99,7 @@ func TestConfigPlaintextPublicURL(t *testing.T) {
 
 func TestConfigProxyRequiresTrustedProxies(t *testing.T) {
 	base := config{Listen: "127.0.0.1:8095", PublicURL: "https://orch.example", Protocol: "proxy",
-		StaleAfter: time.Minute, ReportRate: 60, KeyTTL: time.Hour, KeyRenewWindow: time.Hour,
+		StaleAfter: time.Minute, ReportRate: 60, KeyTTL: time.Hour, KeyRenewWindow: time.Minute,
 		SampleRetention: time.Hour, AuditMaxBytes: 1}
 	if err := base.validate(); err == nil {
 		t.Fatal("proxy without trusted proxies was accepted")
@@ -148,7 +155,7 @@ func TestConfigPlaintextListen(t *testing.T) {
 	// A non-loopback plaintext listener starts without opt-in; the guard
 	// limits its clients. A public URL is still required.
 	base := config{Listen: "0.0.0.0:8099", PublicURL: "http://10.0.0.5:8099", Protocol: "http", // leak-allow: test address
-		StaleAfter: time.Minute, ReportRate: 60, KeyTTL: time.Hour, KeyRenewWindow: time.Hour,
+		StaleAfter: time.Minute, ReportRate: 60, KeyTTL: time.Hour, KeyRenewWindow: time.Minute,
 		SampleRetention: time.Hour, AuditMaxBytes: 1} // leak-allow: test address
 	if err := base.validate(); err != nil {
 		t.Fatalf("private plaintext listen: %v", err)
@@ -238,6 +245,58 @@ func TestLoadConfigFileWinsOverEnvironment(t *testing.T) {
 	}
 	if cfg.PublicURL != "http://10.10.100.210:8099" { // leak-allow: test address
 		t.Fatalf("public URL = %q", cfg.PublicURL)
+	}
+}
+
+func TestLoadConfigKeepsSecretsOutOfEnvironment(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	body := "DIY_ORCH_LISTEN=127.0.0.1:8095\n" +
+		"DIY_ORCH_PUBLIC_URL=http://127.0.0.1:8095\n" +
+		"DIY_ORCH_PROTOCOL=http\n" +
+		"DIY_ORCH_STATE_DIR=/tmp/diy-orchestrator-secret-test\n" +
+		"DIY_ORCHESTRATOR_PEPPER=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" +
+		"DIY_ORCHESTRATOR_SESSION_KEY=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n" +
+		"DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET=oidc-secret\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		"DIY_ORCH_LISTEN", "DIY_ORCH_PUBLIC_URL", "DIY_ORCH_PROTOCOL", "DIY_ORCH_STATE_DIR",
+		"DIY_ORCHESTRATOR_PEPPER", "DIY_ORCHESTRATOR_SESSION_KEY", "DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET",
+	} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("DIY_ORCH_CONFIG", path)
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Pepper == "" || cfg.SessionKey == "" || cfg.OIDCClientSecret != "oidc-secret" {
+		t.Fatalf("secrets were not loaded into the config: %+v", cfg)
+	}
+	for _, key := range []string{"DIY_ORCHESTRATOR_PEPPER", "DIY_ORCHESTRATOR_SESSION_KEY", "DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET"} {
+		if got := os.Getenv(key); got != "" {
+			t.Errorf("%s leaked into the process environment as %q", key, got)
+		}
+	}
+}
+
+func TestConfigRejectsLongRenewWindow(t *testing.T) {
+	cfg := config{Listen: "0.0.0.0:8099", PublicURL: "http://10.0.0.5:8099", Protocol: "http", // leak-allow: test address
+		StaleAfter: time.Minute, ReportRate: 60, KeyTTL: time.Hour, KeyRenewWindow: time.Hour,
+		SampleRetention: time.Hour, AuditMaxBytes: 1} // leak-allow: test address
+	if err := cfg.validate(); err == nil {
+		t.Fatal("renew window equal to TTL was accepted")
+	}
+}
+
+func TestConfigRejectsInvalidTrustedProxy(t *testing.T) {
+	cfg := config{Listen: "127.0.0.1:8095", PublicURL: "https://orch.example", Protocol: "proxy",
+		TrustedProxies: []string{"not-a-cidr"},
+		StaleAfter:     time.Minute, ReportRate: 60, KeyTTL: time.Hour, KeyRenewWindow: time.Minute,
+		SampleRetention: time.Hour, AuditMaxBytes: 1}
+	if err := cfg.validate(); err == nil {
+		t.Fatal("invalid trusted proxy CIDR was accepted")
 	}
 }
 

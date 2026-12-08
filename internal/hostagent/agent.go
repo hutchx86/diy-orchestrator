@@ -761,7 +761,7 @@ func (a *Agent) postAndMaybeRestart(ctx context.Context, id string, result comma
 	a.updatedPath = ""
 	a.logf("diy-host: update installed; exec %s", path)
 	args := append([]string{path}, os.Args[1:]...)
-	if err := syscall.Exec(path, args, os.Environ()); err != nil {
+	if err := syscall.Exec(path, args, agentEnv()); err != nil {
 		return fmt.Errorf("exec updated binary: %w", err)
 	}
 	return nil
@@ -1281,12 +1281,33 @@ func sampleMetrics(metrics []info.Metric) map[string]float64 {
 func deployEnv(token string) []string {
 	env := make([]string, 0, len(os.Environ())+1)
 	for _, item := range os.Environ() {
-		if strings.HasPrefix(item, "DIY_ORCHESTRATOR_") {
+		key, _, _ := strings.Cut(item, "=")
+		if strings.HasPrefix(key, "DIY_ORCHESTRATOR_") || key == "DIY_HOST_REPORT_KEY" || key == "DIY_HOST_CONTROL_KEY" {
 			continue
 		}
 		env = append(env, item)
 	}
 	return append(env, "DIY_ORCHESTRATOR_TOKEN="+token)
+}
+
+// agentEnv removes report and control secrets before the agent execs a new
+// binary. The replacement reads its configuration from the env file.
+func agentEnv() []string {
+	secret := map[string]bool{
+		"DIY_ORCHESTRATOR_KEY":         true,
+		"DIY_ORCHESTRATOR_CONTROL_KEY": true,
+		"DIY_HOST_REPORT_KEY":          true,
+		"DIY_HOST_CONTROL_KEY":         true,
+	}
+	env := make([]string, 0, len(os.Environ()))
+	for _, item := range os.Environ() {
+		key, _, _ := strings.Cut(item, "=")
+		if secret[key] {
+			continue
+		}
+		env = append(env, item)
+	}
+	return env
 }
 
 type deploymentMarker struct {

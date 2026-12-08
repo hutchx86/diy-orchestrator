@@ -332,11 +332,17 @@ curl -fsSL https://orchestrator.example/install/diy-host.sh | \
 
 The installer writes `/etc/diy-host/env` at `0600`, installs
 `diy-host.service` on Linux or a launchd daemon on macOS, and starts it. The
-orchestrator serves Linux amd64, arm64 and armv7 and macOS amd64 and arm64
-binaries with checksums; a `v*` tag runs `.github/workflows/release.yml` to
-publish the same assets as a GitHub release. The host agent reports CPU, memory,
-disk, temperature where available, load average and OS facts, and implements
-`host.update`, `host.deploy` and `host.undeploy`.
+agent has no flags. Its env file carries `DIY_HOST_ENDPOINT`,
+`DIY_HOST_REPORT_KEY`, `DIY_HOST_CONTROL_KEY`, `DIY_HOST_INTERVAL`,
+`DIY_HOST_STATE_DIR`, optional `DIY_HOST_HOSTNAME` and `DIY_HOST_CA`, and
+`DIY_HOST_ALLOW_PLAINTEXT` for a lab endpoint. `DIY_HOST_CONFIG` selects a
+different file. Report and control keys are read into the process and stripped
+before installers or the self-update exec, so child commands do not inherit
+them. The orchestrator serves Linux amd64, arm64 and armv7 and macOS amd64 and
+arm64 binaries with checksums; a `v*` tag runs `.github/workflows/release.yml`
+to publish the same assets as a GitHub release. The host agent reports CPU,
+memory, disk, temperature where available, load average and OS facts, and
+implements `host.update`, `host.deploy` and `host.undeploy`.
 
 OIDC accounts are matched by provider subject first, then by email only when the
 provider marks the email verified. A verified email can link an existing local
@@ -368,12 +374,14 @@ per host.
 
 The host agent retries at its configured interval even after failures, by
 default every 5 seconds and never with a growing backoff: it is the management
-path for every deployment on the machine. To skip the wait, run this as the
-agent user (root for a systemd install), passing the same state directory the
-unit uses:
+path for every deployment on the machine. Its configuration is
+`/etc/diy-host/env` (or the file named by `DIY_HOST_CONFIG`), mode 0600, with
+the endpoint, report and control keys, interval, state directory and CA. It has
+no flags. To skip the wait, run this as the agent user (root for a systemd
+install):
 
 ```
-sudo diy-host -retry -state-dir /var/lib/diy-host
+sudo diy-host retry
 ```
 
 It writes a retry flag that the agent consumes within a second, so the agent

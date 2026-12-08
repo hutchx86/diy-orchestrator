@@ -48,13 +48,32 @@ func TestPluginHelperProcess(t *testing.T) {
 
 func helperConfig(t *testing.T, providers ...string) Config {
 	t.Helper()
-	t.Setenv(helperEnv, "1")
 	return Config{
 		Kind:      "diy-test",
 		Command:   os.Args[0],
 		Args:      []string{"-test.run=^TestPluginHelperProcess$"},
 		Dir:       ".",
 		Providers: providers,
+		Env:       []string{helperEnv + "=1"},
+	}
+}
+
+func TestPluginEnvExcludesSecrets(t *testing.T) {
+	t.Setenv("DIY_ORCHESTRATOR_PEPPER", "super-secret-pepper")
+	t.Setenv("DIY_ORCHESTRATOR_SESSION_KEY", "super-secret-session")
+	t.Setenv("PATH", "/usr/bin")
+	env := strings.Join(pluginEnv(Config{Kind: "diy-test", Env: []string{"EXTRA_FLAG=1"}}), "\n")
+	if strings.Contains(env, "super-secret") {
+		t.Fatalf("plugin environment contains a secret:\n%s", env)
+	}
+	if !strings.Contains(env, "PATH=/usr/bin") {
+		t.Fatalf("plugin environment lost PATH:\n%s", env)
+	}
+	if !strings.Contains(env, "EXTRA_FLAG=1") {
+		t.Fatalf("plugin environment lost the explicit entry:\n%s", env)
+	}
+	if !strings.Contains(env, "DIY_ORCH_PLUGIN_CONTRACT="+Contract) {
+		t.Fatalf("plugin environment lost the contract:\n%s", env)
 	}
 }
 

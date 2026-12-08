@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,44 @@ type Config struct {
 	Args      []string
 	Dir       string
 	Providers []string
+	// Env adds explicit entries to the sidecar environment. It is for tests
+	// and special launchers; production integrations normally leave it empty.
+	Env []string
+}
+
+// pluginEnvAllow lists the inherited variables a sidecar may see. Secrets and
+// orchestrator configuration are deliberately absent; integrations receive
+// project data through the protocol instead.
+var pluginEnvAllow = map[string]bool{
+	"PATH": true, "HOME": true, "TMPDIR": true, "TMP": true, "TEMP": true,
+	"LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true,
+	"SSL_CERT_FILE": true, "SSL_CERT_DIR": true, "SYSTEMROOT": true,
+	"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
+	"http_proxy": true, "https_proxy": true, "no_proxy": true,
+}
+
+func pluginEnv(cfg Config) []string {
+	values := make(map[string]string)
+	for _, entry := range os.Environ() {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok && pluginEnvAllow[key] {
+			values[key] = value
+		}
+	}
+	for _, entry := range cfg.Env {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok {
+			values[key] = value
+		}
+	}
+	values["DIY_ORCH_INTEGRATION_KIND"] = cfg.Kind
+	values["DIY_ORCH_PLUGIN_CONTRACT"] = Contract
+	out := make([]string, 0, len(values))
+	for key, value := range values {
+		out = append(out, key+"="+value)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Client owns one plugin process and multiplexes JSON-RPC calls over its
@@ -97,10 +136,7 @@ func (c *Client) Start() error {
 	}
 	cmd := exec.Command(c.command, c.cfg.Args...)
 	cmd.Dir = c.cfg.Dir
-	cmd.Env = append(os.Environ(),
-		"DIY_ORCH_INTEGRATION_KIND="+c.cfg.Kind,
-		"DIY_ORCH_PLUGIN_CONTRACT="+Contract,
-	)
+	cmd.Env = pluginEnv(c.cfg)
 	setChildDeathSignal(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

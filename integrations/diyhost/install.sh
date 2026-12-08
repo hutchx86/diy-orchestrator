@@ -170,6 +170,7 @@ cat > "$ENV_DIR/env" <<EOF
 DIY_ORCHESTRATOR_ENDPOINT='$ORCH'
 DIY_ORCHESTRATOR_KEY='$REPORT_KEY'
 DIY_ORCHESTRATOR_CONTROL_KEY='$CONTROL_KEY'
+DIY_HOST_STATE_DIR='$STATE_DIR'
 EOF
 if [ -n "$CA" ]; then
     printf "DIY_ORCHESTRATOR_CA='%s'\n" "$CA" >> "$ENV_DIR/env"
@@ -189,8 +190,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-EnvironmentFile=$ENV_DIR/env
-ExecStart=/usr/local/bin/diy-host -state-dir $STATE_DIR
+Environment=DIY_HOST_CONFIG=$ENV_DIR/env
+ExecStart=/usr/local/bin/diy-host
 Restart=always
 RestartSec=5
 
@@ -218,7 +219,7 @@ else
   <array>
     <string>/bin/sh</string>
     <string>-c</string>
-    <string>set -a; . $ENV_DIR/env; exec /usr/local/bin/diy-host -state-dir $STATE_DIR</string>
+    <string>exec /usr/local/bin/diy-host</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
