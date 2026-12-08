@@ -1199,3 +1199,19 @@ func TestPendingSamplesStayWithinWireLimit(t *testing.T) {
 		t.Fatalf("recovery report carried %d samples, want at most %d", len(last.Samples), info.MaxReportSamples)
 	}
 }
+
+func TestPendingSamplesMergeAndDrop(t *testing.T) {
+	a := &Agent{}
+	a.addPendingSample(info.Sample{CollectedAt: time.Unix(1, 0), Metrics: map[string]float64{"cpu": 1}})
+	a.addPendingSample(info.Sample{CollectedAt: time.Unix(2, 0), Metrics: map[string]float64{"cpu": 2}})
+	a.addPendingSample(info.Sample{CollectedAt: time.Unix(3, 0), Metrics: map[string]float64{"cpu": 3}})
+	got := a.samplesBefore(time.Unix(3, 0))
+	if len(got) != 2 || got[0].CollectedAt.Unix() != 1 || got[1].CollectedAt.Unix() != 2 {
+		t.Fatalf("samplesBefore = %+v", got)
+	}
+	a.dropPendingThrough(time.Unix(2, 0))
+	got = a.samplesBefore(time.Unix(4, 0))
+	if len(got) != 1 || got[0].CollectedAt.Unix() != 3 {
+		t.Fatalf("after drop = %+v", got)
+	}
+}

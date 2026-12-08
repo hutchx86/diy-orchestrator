@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/info"
@@ -22,6 +23,7 @@ type outageState struct {
 }
 
 type outageTracker struct {
+	mu     sync.Mutex
 	path   string
 	state  *outageState
 	logger *log.Logger
@@ -56,7 +58,12 @@ func newOutageTracker(stateDir string, logger *log.Logger) (*outageTracker, erro
 // report's collection time; a failed attempt simply produces another report
 // with a later end.
 func (t *outageTracker) pending(now time.Time) *info.Outage {
-	if t == nil || t.state == nil {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.state == nil {
 		return nil
 	}
 	return &info.Outage{
@@ -72,6 +79,8 @@ func (t *outageTracker) fail(now time.Time, err error) {
 	if t == nil {
 		return
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.state == nil {
 		t.state = &outageState{Start: now.UTC()}
 	}
@@ -88,7 +97,12 @@ func (t *outageTracker) fail(now time.Time, err error) {
 }
 
 func (t *outageTracker) succeed() {
-	if t == nil || t.state == nil {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.state == nil {
 		return
 	}
 	t.state = nil

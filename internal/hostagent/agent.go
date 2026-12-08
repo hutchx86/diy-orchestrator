@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -114,8 +115,13 @@ type Agent struct {
 	history     map[string]string
 	historyErr  string
 	// pendingSamples holds readings taken while reports could not be delivered.
-	// The first accepted report sends them so the orchestrator can backfill.
+	// The sampler fills it independently of the report POST; the first accepted
+	// report sends them so the orchestrator can backfill.
+	sampleMu       sync.Mutex
 	pendingSamples []info.Sample
+	// collectMu serializes the metrics collector between the report loop and
+	// the independent sampler.
+	collectMu sync.Mutex
 }
 
 type command struct {
@@ -389,6 +395,11 @@ func (a *Agent) Run(ctx context.Context) error {
 		defer wg.Done()
 		a.reportLoop(ctx)
 	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		a.sampleLoop(ctx)
+	}()
 	if a.controlKey != "" {
 		wg.Add(1)
 		go func() {
@@ -526,7 +537,7 @@ func (a *Agent) waitOrWake(ctx context.Context, d time.Duration, wake <-chan str
 
 func (a *Agent) reportOnce(ctx context.Context) error {
 	now := a.now().UTC()
-	stats, collectErr := a.collector.Collect()
+	stats, collectErr := a.collectStats()
 	report := a.buildReport(now, stats, collectErr)
 	if err := report.Validate(); err != nil {
 		err = fmt.Errorf("report: validate: %w", err)
@@ -535,18 +546,10 @@ func (a *Agent) reportOnce(ctx context.Context) error {
 	}
 	if len(report.Metrics) > 0 {
 		if sample := sampleMetrics(report.Metrics); len(sample) > 0 {
-			a.pendingSamples = append(a.pendingSamples, info.Sample{
-				CollectedAt: report.CollectedAt,
-				Metrics:     sample,
-			})
-		}
-		if len(a.pendingSamples) > maxPendingSamples {
-			a.pendingSamples = a.pendingSamples[len(a.pendingSamples)-maxPendingSamples:]
-		}
-		if len(a.pendingSamples) > 1 {
-			report.Samples = append([]info.Sample(nil), a.pendingSamples[:len(a.pendingSamples)-1]...)
+			a.addPendingSample(info.Sample{CollectedAt: report.CollectedAt, Metrics: sample})
 		}
 	}
+	report.Samples = a.samplesBefore(report.CollectedAt)
 	body, err := json.Marshal(report)
 	if err != nil {
 		err = fmt.Errorf("report: encode: %w", err)
@@ -583,8 +586,75 @@ func (a *Agent) reportOnce(ctx context.Context) error {
 		return err
 	}
 	a.outage.succeed()
-	a.pendingSamples = nil
+	a.dropPendingThrough(report.CollectedAt)
 	return nil
+}
+
+// sampleLoop takes readings on a fixed cadence, independent of the report POST.
+// A blocked or timed-out POST therefore cannot leave a hole in the backfill.
+func (a *Agent) sampleLoop(ctx context.Context) {
+	interval := a.interval
+	if interval <= 0 || interval > 5*time.Second {
+		interval = 5 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			now := a.now().UTC()
+			stats, err := a.collectStats()
+			report := a.buildReport(now, stats, err)
+			if metrics := sampleMetrics(report.Metrics); len(metrics) > 0 {
+				a.addPendingSample(info.Sample{CollectedAt: report.CollectedAt, Metrics: metrics})
+			}
+		}
+	}
+}
+
+func (a *Agent) collectStats() (Stats, error) {
+	a.collectMu.Lock()
+	defer a.collectMu.Unlock()
+	return a.collector.Collect()
+}
+
+func (a *Agent) addPendingSample(sample info.Sample) {
+	a.sampleMu.Lock()
+	defer a.sampleMu.Unlock()
+	a.pendingSamples = append(a.pendingSamples, sample)
+	if len(a.pendingSamples) > maxPendingSamples {
+		a.pendingSamples = a.pendingSamples[len(a.pendingSamples)-maxPendingSamples:]
+	}
+}
+
+func (a *Agent) samplesBefore(at time.Time) []info.Sample {
+	a.sampleMu.Lock()
+	defer a.sampleMu.Unlock()
+	out := make([]info.Sample, 0, len(a.pendingSamples))
+	for _, sample := range a.pendingSamples {
+		if sample.CollectedAt.Before(at) && len(sample.Metrics) > 0 {
+			out = append(out, sample)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CollectedAt.Before(out[j].CollectedAt) })
+	if len(out) > maxPendingSamples {
+		out = out[len(out)-maxPendingSamples:]
+	}
+	return out
+}
+
+func (a *Agent) dropPendingThrough(at time.Time) {
+	a.sampleMu.Lock()
+	defer a.sampleMu.Unlock()
+	kept := a.pendingSamples[:0]
+	for _, sample := range a.pendingSamples {
+		if sample.CollectedAt.After(at) {
+			kept = append(kept, sample)
+		}
+	}
+	a.pendingSamples = kept
 }
 
 func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.DeviceInfo {
