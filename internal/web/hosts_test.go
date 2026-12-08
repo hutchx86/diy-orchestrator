@@ -17,7 +17,7 @@ import (
 
 func TestHostInstallCommand(t *testing.T) {
 	cmd := hostInstallCommand("https://orchestrator.example", "diyo_enroll_test", false)
-	for _, want := range []string{"/install/diy-host.sh", "--orchestrator", "--token", "sudo sh"} {
+	for _, want := range []string{"/install/diy-host.sh", "--orchestrator", "--token-file", "sudo sh"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("host install command missing %q: %s", want, cmd)
 		}

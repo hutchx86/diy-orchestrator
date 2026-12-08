@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -366,5 +367,26 @@ func TestWaitTimesOut(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed < 15*time.Millisecond {
 		t.Fatalf("Wait returned after %s, want about 20ms", elapsed)
+	}
+}
+
+func TestRedactSettingsSecrets(t *testing.T) {
+	value := map[string]any{
+		"modules": []any{map[string]any{
+			"settings": []any{
+				map[string]any{"key": "PUBLIC", "kind": "text", "value": "visible"},
+				map[string]any{"key": "SECRET", "kind": "secret", "value": "hide-me"},
+				map[string]any{"key": "FLAG_SECRET", "secret": true, "value": "hide-too"},
+			},
+		}},
+	}
+	redactSettingsSecrets(value)
+	raw, _ := json.Marshal(value)
+	text := string(raw)
+	if strings.Contains(text, "hide-me") || strings.Contains(text, "hide-too") {
+		t.Fatalf("secret settings survived redaction: %s", text)
+	}
+	if !strings.Contains(text, "visible") {
+		t.Fatalf("non-secret setting was redacted: %s", text)
 	}
 }

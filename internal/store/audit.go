@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -13,7 +14,7 @@ const defaultAuditMaxBytes int64 = 16 << 20
 
 // Audit appends security events as JSON lines. It never writes a token or a
 // hash, only identifiers. When the file reaches its size limit it is renamed
-// to audit.jsonl.1 and a fresh file is opened; one old file is kept.
+// to audit.jsonl.1 and a fresh file is opened; five old files are kept.
 type Audit struct {
 	mu   sync.Mutex
 	f    *os.File
@@ -76,6 +77,11 @@ func (a *Audit) rotateLocked() {
 	}
 	if err := a.f.Close(); err != nil {
 		log.Printf("store: close audit for rotation: %v", err)
+	}
+	const backups = 5
+	_ = os.Remove(a.path + "." + strconv.Itoa(backups))
+	for i := backups - 1; i >= 1; i-- {
+		_ = os.Rename(a.path+"."+strconv.Itoa(i), a.path+"."+strconv.Itoa(i+1))
 	}
 	if err := os.Rename(a.path, a.path+".1"); err != nil {
 		log.Printf("store: rotate audit: %v", err)

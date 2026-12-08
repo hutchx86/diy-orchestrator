@@ -131,7 +131,7 @@ func (s *Server) handleHostAsset(w http.ResponseWriter, r *http.Request) {
 
 // quickInstallCommand builds the one line an operator runs on the target host.
 func quickInstallCommand(install integrations.Install, base, token, console, name, parent, accel string, allowPlain bool) string {
-	args := []string{"--orchestrator", base, "--token", token, "--name", name}
+	args := []string{"--orchestrator", base, "--name", name}
 	if install.Console != integrations.ConsoleIgnored && console != "" {
 		args = append(args, "--console", console)
 	}
@@ -148,8 +148,10 @@ func quickInstallCommand(install integrations.Install, base, token, console, nam
 	for _, a := range args {
 		quoted = append(quoted, shellQuote(a))
 	}
-	return "curl -fsSL " + shellQuote(base+"/install/"+install.ScriptName) +
-		" | sudo sh -s -- " + strings.Join(quoted, " ")
+	return "umask 077; TOKEN_FILE=$(mktemp); printf '%s' " + shellQuote(token) + " > \"$TOKEN_FILE\"; " +
+		"curl -fsSL " + shellQuote(base+"/install/"+install.ScriptName) +
+		" | sudo sh -s -- " + strings.Join(quoted, " ") + " --token-file \"$TOKEN_FILE\"" +
+		"; rc=$?; rm -f \"$TOKEN_FILE\"; exit $rc"
 }
 
 // plaintextURL reports whether base needs an explicit plaintext opt-in.

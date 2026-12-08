@@ -195,6 +195,16 @@ type failureWindow struct {
 }
 
 func New(path string, sessionKey []byte, secure bool) (*Manager, error) {
+	return newManager(path, sessionKey, secure, false)
+}
+
+// NewForRecovery tolerates an auth file with users but no active administrator.
+// The caller must immediately run the configured recovery action.
+func NewForRecovery(path string, sessionKey []byte, secure bool) (*Manager, error) {
+	return newManager(path, sessionKey, secure, true)
+}
+
+func newManager(path string, sessionKey []byte, secure, allowHeadless bool) (*Manager, error) {
 	if path == "" {
 		return nil, errors.New("authn: auth file path is required")
 	}
@@ -212,7 +222,7 @@ func New(path string, sessionKey []byte, secure bool) (*Manager, error) {
 		failures:     make(map[string]*failureWindow),
 		hashSem:      make(chan struct{}, maxConcurrentHashes),
 	}
-	if err := m.load(); err != nil {
+	if err := m.load(allowHeadless); err != nil {
 		return nil, err
 	}
 	// A valid dummy hash keeps username probing out of the timing signal.
@@ -262,7 +272,7 @@ func (m *Manager) log(event, username string) {
 	m.logger(event, map[string]any{"actor": username})
 }
 
-func (m *Manager) load() error {
+func (m *Manager) load(allowHeadless bool) error {
 	data, err := os.ReadFile(m.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -330,10 +340,8 @@ func (m *Manager) load() error {
 			}
 		}
 	}
-	if !hasAdmin && len(cfg.Users) > 0 {
-		cfg.Users[0].Admin = true
-		cfg.Users[0].Disabled = false
-		changed = true
+	if !hasAdmin && len(cfg.Users) > 0 && !allowHeadless {
+		return errors.New("authn: no active administrator; restore one in auth.json or start with DIY_ORCH_RESET_LOCAL_PASSWORD=1")
 	}
 	m.cfg = cfg
 	if changed {

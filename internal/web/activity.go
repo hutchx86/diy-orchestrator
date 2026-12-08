@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -133,6 +134,26 @@ func readActivity(path string, names map[string]string, limit int) ([]activityVi
 	if path == "" {
 		return nil, nil
 	}
+	paths := []string{path}
+	for i := 1; i <= 5; i++ {
+		paths = append(paths, path+"."+strconv.Itoa(i))
+	}
+	var out []activityView
+	for _, candidate := range paths {
+		items, err := readActivityFile(candidate, names, limit)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, items...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Time > out[j].Time })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func readActivityFile(path string, names map[string]string, limit int) ([]activityView, error) {
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -176,10 +197,6 @@ func readActivity(path string, names map[string]string, limit int) ([]activityVi
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Time > out[j].Time })
-	if len(out) > limit {
-		out = out[:limit]
 	}
 	return out, nil
 }

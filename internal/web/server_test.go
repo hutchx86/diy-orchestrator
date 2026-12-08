@@ -121,6 +121,17 @@ func TestSettingsRendersSecurityForms(t *testing.T) {
 	}
 }
 
+func postReveal(t *testing.T, h http.Handler, location, csrf string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	form := url.Values{"csrf": {csrf}}.Encode()
+	req := httptest.NewRequest(http.MethodPost, location+"/reveal", strings.NewReader(form))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	return serve(h, req)
+}
+
 func serve(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
@@ -626,11 +637,11 @@ func TestSecretResultOneTimeReveal(t *testing.T) {
 	if !strings.HasPrefix(loc, "/deployments/results/") {
 		t.Fatalf("location = %q", loc)
 	}
-	revealed := serve(h, httptest.NewRequest(http.MethodGet, loc, nil))
+	revealed := postReveal(t, h, loc, csrf, cookie)
 	if !strings.Contains(revealed.Body.String(), "SECRET-CONFIG") {
 		t.Fatal("reveal page is missing the result")
 	}
-	again := serve(h, httptest.NewRequest(http.MethodGet, loc, nil))
+	again := postReveal(t, h, loc, csrf, cookie)
 	if strings.Contains(again.Body.String(), "SECRET-CONFIG") {
 		t.Fatal("result was served twice")
 	}
@@ -834,7 +845,7 @@ func TestQuickSiteIssuesCommandAndRedeemsToken(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
 
-	created := serve(h, httptest.NewRequest(http.MethodGet, rr.Header().Get("Location"), nil))
+	created := postReveal(t, h, rr.Header().Get("Location"), tokenResp.Token, csrf.Result().Cookies()[0])
 	if created.Code != http.StatusOK {
 		t.Fatalf("created page status = %d", created.Code)
 	}
@@ -959,7 +970,7 @@ func TestOneTimeKeyPage(t *testing.T) {
 		t.Fatalf("Location = %q", location)
 	}
 
-	created := serve(h, httptest.NewRequest(http.MethodGet, location, nil))
+	created := postReveal(t, h, location, tokenResp.Token, cookies[0])
 	if created.Code != http.StatusOK || !strings.Contains(created.Body.String(), "diyo_") {
 		t.Fatalf("created page status = %d", created.Code)
 	}
@@ -972,7 +983,7 @@ func TestOneTimeKeyPage(t *testing.T) {
 	if strings.Count(createdBody, "diyo_") < 2 {
 		t.Fatal("created page did not show both keys")
 	}
-	again := serve(h, httptest.NewRequest(http.MethodGet, location, nil))
+	again := postReveal(t, h, location, tokenResp.Token, cookies[0])
 	if !strings.Contains(again.Body.String(), "expired") {
 		t.Fatal("one-time key page was reusable")
 	}

@@ -975,11 +975,12 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 }
 
 func hostInstallCommand(base, token string, allowPlain bool) string {
-	cmd := "curl -fsSL " + shellQuote(base+"/install/diy-host.sh") +
+	cmd := "umask 077; TOKEN_FILE=$(mktemp); printf '%s' " + shellQuote(token) + " > \"$TOKEN_FILE\"; " +
+		"curl -fsSL " + shellQuote(base+"/install/diy-host.sh") +
 		" | sudo sh -s -- --orchestrator " + shellQuote(base) +
-		" --token " + shellQuote(token)
+		" --token-file \"$TOKEN_FILE\""
 	if allowPlain && plaintextURL(base) {
 		cmd += " --allow-plaintext"
 	}
-	return cmd
+	return cmd + "; rc=$?; rm -f \"$TOKEN_FILE\"; exit $rc"
 }

@@ -8,6 +8,7 @@ set -eu
 
 ORCH=""
 TOKEN=""
+TOKEN_FILE=""
 BINARY=""
 BINARY_BASE="${DIY_HOST_BINARY_BASE:-}"
 OS=""
@@ -27,6 +28,7 @@ while [ $# -gt 0 ]; do
         --allow-plaintext) ALLOW_PLAINTEXT=1; shift ;;
         --orchestrator) ORCH="${2:?}"; shift 2 ;;
         --token) TOKEN="${2:?}"; shift 2 ;;
+        --token-file) TOKEN_FILE="${2:?}"; shift 2 ;;
         --binary) BINARY="${2:?}"; shift 2 ;;
         --binary-base) BINARY_BASE="${2:?}"; shift 2 ;;
         --state-dir) STATE_DIR="${2:?}"; shift 2 ;;
@@ -34,11 +36,12 @@ while [ $# -gt 0 ]; do
         --no-start) NO_START=1; shift ;;
         -h|--help)
             cat <<EOF
-Usage: install-diy-host.sh --orchestrator URL --token TOKEN [options]
+Usage: install-diy-host.sh --orchestrator URL (--token TOKEN | --token-file PATH) [options]
   --binary PATH       use a local diy-host binary instead of downloading one
   --binary-base URL   release asset base URL
   --state-dir PATH    agent state directory
   --ca PATH           CA bundle for the orchestrator certificate
+  --token-file PATH   read the one-time enrollment token from a 0600 file
   --no-start          install and configure but do not start the service
   --allow-plaintext   accept an http:// orchestrator (trusted lab network only);
                       also lets the agent download updates and installers over http
@@ -86,7 +89,12 @@ curl_ca() {
     fi
 }
 [ -n "$BINARY_BASE" ] || BINARY_BASE="$ORCH/install/diy-host"
-[ -n "$TOKEN" ] || die "--token is required"
+if [ -n "$TOKEN_FILE" ]; then
+    [ -z "$TOKEN" ] || die "use --token or --token-file, not both"
+    TOKEN="$(cat "$TOKEN_FILE")" || die "could not read $TOKEN_FILE"
+    rm -f "$TOKEN_FILE"
+fi
+[ -n "$TOKEN" ] || die "--token or --token-file is required"
 case "$TOKEN" in diyoe_*) ;; *) die "the enrollment token must start with diyoe_" ;; esac
 case "$TOKEN" in *[!A-Za-z0-9_-]*) die "the enrollment token contains unsupported characters" ;; esac
 command -v curl >/dev/null 2>&1 || die "curl is required"

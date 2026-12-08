@@ -73,8 +73,9 @@ record a project; the UI calls it a deployment.
      the endpoint and both keys; add them to its environment and restart it.
 4. Confirm the first report appears on the deployment page.
 
-The key page is a one-time reference. Refreshing it, or opening the link again,
-shows an expired message instead of the keys.
+The key page is a one-time reference. The link opens a confirmation page; the
+keys appear only after the POST reveal. Opening or posting the link again shows
+an expired message instead of the keys.
 
 **Manual install creates the deployment and issues the keys. It does not run
 anything on the orchestrator host.** Quick is the exception: the command you
@@ -92,9 +93,10 @@ Quick mode does not put the keys in the command. It mints a token:
 
 The token is 256 bits, single-use, valid for 30 minutes, and kept only as a
 SHA-256 digest in the orchestrator's memory. An orchestrator restart before the
-command runs invalidates it; create another deployment. The token is low-value but
-still appears in shell history and briefly in `ps`; that is why it is one-time
-and short-lived.
+command runs invalidates it; create another deployment. The generated command
+writes the token to a 0600 temporary file and passes `--token-file`, so it is not
+in the installer's argv. It can still appear in shell history while the command
+is entered; that is why it is one-time and short-lived.
 
 The target exchanges it for the keys:
 

@@ -143,16 +143,25 @@ func (s *Server) handleRevealResult(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/deployments/results/"+token, http.StatusSeeOther)
 }
 
-func isPrefetch(r *http.Request) bool {
-	value := strings.ToLower(r.Header.Get("Sec-Purpose") + " " + r.Header.Get("Purpose"))
-	return strings.Contains(value, "prefetch") || strings.Contains(value, "prerender")
+type revealData struct {
+	baseData
+	Heading   string
+	Message   string
+	ActionURL string
+}
+
+func (s *Server) handleResultConfirm(w http.ResponseWriter, r *http.Request) {
+	base := s.newBase(w, r, "Reveal result", "This link can be used once.", "deployments")
+	base.BackURL = "/deployments"
+	s.render(w, "reveal", revealData{
+		baseData:  base,
+		Heading:   "Reveal command result",
+		Message:   "The secret result is shown once. Opening the link again will not reveal it.",
+		ActionURL: "/deployments/results/" + r.PathValue("token") + "/reveal",
+	})
 }
 
 func (s *Server) handleResultPage(w http.ResponseWriter, r *http.Request) {
-	if isPrefetch(r) {
-		http.Error(w, "Open this one-time link directly to reveal the result.", http.StatusOK)
-		return
-	}
 	item, ok := s.oneTime.take(r.PathValue("token"), s.actorID(r))
 	if !ok || !s.tokenProjectVisible(r, item.ProjectID) {
 		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(),
@@ -194,11 +203,18 @@ func (s *Server) renderDeploymentError(w http.ResponseWriter, r *http.Request, m
 	s.render(w, "deployment", s.deploymentPageData(w, r, project, "", msg))
 }
 
+func (s *Server) handleCreatedConfirm(w http.ResponseWriter, r *http.Request) {
+	base := s.newBase(w, r, "Reveal keys", "This link can be used once.", "deployments")
+	base.BackURL = "/deployments"
+	s.render(w, "reveal", revealData{
+		baseData:  base,
+		Heading:   "Reveal deployment keys",
+		Message:   "The report and control keys are shown once. Opening the link again will not reveal them.",
+		ActionURL: "/deployments/created/" + r.PathValue("token") + "/reveal",
+	})
+}
+
 func (s *Server) handleCreated(w http.ResponseWriter, r *http.Request) {
-	if isPrefetch(r) {
-		http.Error(w, "Open this one-time link directly to reveal the keys.", http.StatusOK)
-		return
-	}
 	item, ok := s.oneTime.take(r.PathValue("token"), s.actorID(r))
 	if !ok || !s.tokenProjectVisible(r, item.ProjectID) {
 		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(),

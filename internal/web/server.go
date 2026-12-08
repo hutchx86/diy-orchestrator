@@ -345,8 +345,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /deployments/{id}/commands/{cmdID}/reveal", s.admin(s.csrfHTML(edit(s.handleRevealResult))))
 	mux.Handle("POST /deployments/{id}/access", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleProjectAccess)))))
 	mux.Handle("POST /deployments/{id}/access/remove", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleProjectAccessRemove)))))
-	mux.Handle("GET /deployments/created/{token}", s.admin(http.HandlerFunc(s.handleCreated)))
-	mux.Handle("GET /deployments/results/{token}", s.admin(http.HandlerFunc(s.handleResultPage)))
+	mux.Handle("GET /deployments/created/{token}", s.admin(http.HandlerFunc(s.handleCreatedConfirm)))
+	mux.Handle("POST /deployments/created/{token}/reveal", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreated))))
+	mux.Handle("GET /deployments/results/{token}", s.admin(http.HandlerFunc(s.handleResultConfirm)))
+	mux.Handle("POST /deployments/results/{token}/reveal", s.admin(s.csrfHTML(http.HandlerFunc(s.handleResultPage))))
 
 	mux.HandleFunc("GET /projects", redirectToDeployments)
 	mux.HandleFunc("GET /projects/{rest...}", redirectToDeployments)

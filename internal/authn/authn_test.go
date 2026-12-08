@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -383,5 +384,19 @@ func TestPasswordChangeOnlyEndsThatUsersSessions(t *testing.T) {
 	}
 	if sessionValid(m, aliceCookie) {
 		t.Fatal("alice session survived her own password reset")
+	}
+}
+
+func TestHeadlessAuthFileFailsUnlessRecovery(t *testing.T) {
+	path := t.TempDir() + "/auth.json"
+	body := `{"users":[{"id":"u_1","username":"alice","source":"local"}]}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(path, []byte(strings.Repeat("k", 32)), false); err == nil {
+		t.Fatal("headless auth file was accepted without recovery")
+	}
+	if _, err := NewForRecovery(path, []byte(strings.Repeat("k", 32)), false); err != nil {
+		t.Fatalf("recovery open: %v", err)
 	}
 }

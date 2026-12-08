@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/integrations"
@@ -613,11 +614,48 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		}
 		hosts = s.assignableHostOptions(r, snapshot)
 	}
-	siteProvider, siteFirst := s.integrations.Sites(kind)
-	sites := []integrations.Site(nil)
-	if siteFirst {
-		sites = siteProvider.Sites(project)
-	}
+	var (
+		sites        []integrations.Site
+		siteFirst    bool
+		cameras      []integrations.Camera
+		cameraFirst  bool
+		protectState protectView
+		entityLabel  string
+		entityCount  int
+		panels       []integrations.Panel
+		inference    *integrations.Inference
+	)
+	var pluginCalls sync.WaitGroup
+	pluginCalls.Add(4)
+	go func() {
+		defer pluginCalls.Done()
+		if provider, ok := s.integrations.Sites(kind); ok {
+			siteFirst = true
+			sites = provider.Sites(project)
+		}
+	}()
+	go func() {
+		defer pluginCalls.Done()
+		provider, ok := s.integrations.Cameras(kind)
+		if !ok {
+			return
+		}
+		cameraFirst = true
+		cameras = provider.Cameras(project)
+		names, state := s.protectNames(project)
+		provider.ApplyCameraNames(cameras, names)
+		protectState = state
+	}()
+	go func() {
+		defer pluginCalls.Done()
+		entityLabel, entityCount = s.projectEntityMeta(kind, project)
+	}()
+	go func() {
+		defer pluginCalls.Done()
+		panels = s.buildPanels(project, kind)
+		inference = s.buildInference(project)
+	}()
+	pluginCalls.Wait()
 	spokes := make([]integrations.Site, 0, len(sites))
 	isHub, hubName := false, ""
 	for _, site := range sites {
@@ -627,17 +665,6 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		}
 		spokes = append(spokes, site)
 	}
-	cameraProvider, cameraFirst := s.integrations.Cameras(kind)
-	cameras := []integrations.Camera(nil)
-	if cameraFirst {
-		cameras = cameraProvider.Cameras(project)
-	}
-	protectState := protectView{}
-	if cameraFirst {
-		names, state := s.protectNames(project)
-		cameraProvider.ApplyCameraNames(cameras, names)
-		protectState = state
-	}
 	showProtectHint := canEdit && cameraFirst && len(cameras) > 0 && !protectState.Configured &&
 		!s.cfg.Store.ProtectHintDismissed(project.ID) && !protectHintMuted(r, project.ID)
 	caps := capabilities(project)
@@ -645,7 +672,6 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	for _, c := range caps {
 		allowed[c] = true
 	}
-	entityLabel, entityCount := s.projectEntityMeta(kind, project)
 
 	addSite := false
 	addInstance := false
@@ -728,8 +754,8 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		ManageTitle:      manageTitle,
 		Groups:           groups,
 		Usage:            s.buildUsage(project),
-		Panels:           s.buildPanels(project, kind),
-		Inference:        s.buildInference(project),
+		Panels:           panels,
+		Inference:        inference,
 		Keys:             keyRows(project, s.now(), s.cfg.Store.KeyRenewWindow()),
 		Commands:         commands,
 		Outage:           s.activeOutageView(project, s.now()),

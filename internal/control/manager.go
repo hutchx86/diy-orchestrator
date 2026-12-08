@@ -300,7 +300,11 @@ func (m *Manager) Result(projectID, commandID, status string, result map[string]
 	}
 	now := m.now()
 	cmd.Status = Status(status)
-	cmd.Result = cloneMap(result)
+	stored := cloneMap(result)
+	if cmd.Action == "settings.get" {
+		redactSettingsSecrets(stored)
+	}
+	cmd.Result = stored
 	cmd.ResultRevealed = false
 	cmd.Error = errMsg
 	cmd.CompletedAt = &now
@@ -476,6 +480,29 @@ func isFinished(s Status) bool {
 // delivered, so enrollment tokens and API keys do not linger in memory.
 func scrubParams(cmd *Command) {
 	cmd.Params = redact(cmd.Params, cmd.secretFields)
+}
+
+// redactSettingsSecrets removes values that a settings snapshot marks as
+// secret. It is applied to settings.get results before they enter the command
+// history, so the device-settings page and every admin response stay safe.
+func redactSettingsSecrets(value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		kind, _ := v["kind"].(string)
+		secret, _ := v["secret"].(bool)
+		if secret || kind == "secret" {
+			if _, ok := v["value"]; ok {
+				v["value"] = "[redacted]"
+			}
+		}
+		for _, child := range v {
+			redactSettingsSecrets(child)
+		}
+	case []any:
+		for _, child := range v {
+			redactSettingsSecrets(child)
+		}
+	}
 }
 
 func (m *Manager) log(event string, fields map[string]any) {

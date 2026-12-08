@@ -101,7 +101,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	auth, err := authn.New(filepath.Join(stateDir, "auth.json"), sessionKey, cookieSecure)
+	authPath := filepath.Join(stateDir, "auth.json")
+	var auth *authn.Manager
+	if cfg.ResetLocalPassword {
+		auth, err = authn.NewForRecovery(authPath, sessionKey, cookieSecure)
+	} else {
+		auth, err = authn.New(authPath, sessionKey, cookieSecure)
+	}
 	if err != nil {
 		return err
 	}

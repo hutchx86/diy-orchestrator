@@ -139,6 +139,10 @@ type Store struct {
 	mu       sync.RWMutex
 	projects map[string]*Project
 	keyIndex map[string]string // key ID -> project ID
+
+	// reportMu serializes report writers so a report can release the state lock
+	// while it writes SQLite samples without racing another report.
+	reportMu sync.Mutex
 }
 
 // Open loads the registry and every stored report.
@@ -654,21 +658,28 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 		d.CollectedAt = now.UTC()
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// Report writers are serialized so the state lock can be released while
+	// SQLite work runs. Other readers and unrelated mutations can proceed.
+	s.reportMu.Lock()
+	defer s.reportMu.Unlock()
 
+	s.mu.Lock()
 	proj, ok := s.projects[projectID]
 	if !ok {
+		s.mu.Unlock()
 		return ErrNotFound
 	}
 	if proj.Kind != "" && !strings.EqualFold(proj.Kind, d.Kind) {
+		s.mu.Unlock()
 		return ErrKindMismatch
 	}
 	key := findKey(proj, keyID)
 	if key == nil {
+		s.mu.Unlock()
 		return ErrNotFound
 	}
 	if err := d.Validate(); err != nil {
+		s.mu.Unlock()
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 
@@ -691,13 +702,17 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 		}
 	}
 	key.LastUsedAt = &at
+	samples := reportSamples(d)
+	s.mu.Unlock()
+
 	restore := func() {
+		s.mu.Lock()
 		proj.Report, proj.LastReportAt, key.LastUsedAt = prevReport, prevLast, prevUsed
 		proj.LastOutage, proj.Kind = prevOutage, prevKind
 		proj.History, proj.HistoryTimes = prevHistory, prevTimes
+		s.mu.Unlock()
 	}
 
-	samples := reportSamples(d)
 	tx, err := s.db.Begin()
 	if err != nil {
 		restore()
@@ -708,27 +723,42 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 		restore()
 		return err
 	}
+
+	s.mu.Lock()
+	if current, still := s.projects[projectID]; !still || current != proj {
+		s.mu.Unlock()
+		tx.Rollback()
+		return ErrNotFound
+	}
 	if latest {
 		if err := s.saveReportLocked(proj); err != nil {
+			s.mu.Unlock()
 			tx.Rollback()
 			restore()
 			return err
 		}
 	}
 	if err := s.saveLocked(); err != nil {
+		s.mu.Unlock()
 		tx.Rollback()
 		restore()
 		return err
 	}
+	s.mu.Unlock()
+
 	if err := tx.Commit(); err != nil {
 		restore()
 		return fmt.Errorf("store: commit samples: %w", err)
 	}
 
-	for _, sample := range samples {
-		proj.History, proj.HistoryTimes = appendHistory(
-			proj.History, proj.HistoryTimes, sample.metrics, sample.at, s.opts.MaxHistory)
+	s.mu.Lock()
+	if current, still := s.projects[projectID]; still && current == proj {
+		for _, sample := range samples {
+			proj.History, proj.HistoryTimes = appendHistory(
+				proj.History, proj.HistoryTimes, sample.metrics, sample.at, s.opts.MaxHistory)
+		}
 	}
+	s.mu.Unlock()
 	return nil
 }
 
