@@ -1164,3 +1164,38 @@ func findState(d info.DeviceInfo, key string) (info.State, bool) {
 	}
 	return info.State{}, false
 }
+
+func TestPendingSamplesStayWithinWireLimit(t *testing.T) {
+	f, srv := newFakeOrchestrator(t)
+	c := testCollector(t)
+	if _, err := c.Collect(); err != nil {
+		t.Fatal(err)
+	}
+	a := newTestAgent(t, srv, c, nil)
+	base := time.Date(2026, 12, 6, 4, 0, 0, 0, time.UTC)
+	current := base
+	a.now = func() time.Time { return current }
+	f.mu.Lock()
+	f.reportStatus = http.StatusServiceUnavailable
+	f.mu.Unlock()
+	for i := 0; i < info.MaxReportSamples+100; i++ {
+		current = base.Add(time.Duration(i) * time.Minute)
+		_ = a.reportOnce(context.Background())
+	}
+	if len(a.pendingSamples) > info.MaxReportSamples {
+		t.Fatalf("pending samples = %d, want at most %d", len(a.pendingSamples), info.MaxReportSamples)
+	}
+	f.mu.Lock()
+	f.reportStatus = http.StatusAccepted
+	f.mu.Unlock()
+	current = current.Add(time.Minute)
+	if err := a.reportOnce(context.Background()); err != nil {
+		t.Fatalf("recovery report: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	last := f.reports[len(f.reports)-1]
+	if len(last.Samples) > info.MaxReportSamples {
+		t.Fatalf("recovery report carried %d samples, want at most %d", len(last.Samples), info.MaxReportSamples)
+	}
+}

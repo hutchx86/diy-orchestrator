@@ -360,3 +360,50 @@ func TestOneTimeTokenBoundToActorAndProject(t *testing.T) {
 		t.Fatalf("owner take = %+v %v", item, ok)
 	}
 }
+
+func TestHostAssignmentRequiresHostGrant(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	auth, err := authn.New(t.TempDir()+"/auth.json", bytes.Repeat([]byte{7}, 32), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.SetPassword("admin", "admin-password-123"); err != nil {
+		t.Fatal(err)
+	}
+	alice, err := auth.CreateUser("alice", "Alice", "alice@example.test", "alice-password-123", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.Auth = auth
+	srv.cfg.DevNoAuth = false
+
+	hostA, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostB, _, err := st.CreateProject("host-b", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, _, err := st.CreateProject("port-1", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProjectAccess(dep.ID, []store.AccessGrant{{UserID: alice.ID, Level: store.AccessEdit, CanDeploy: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProjectAccess(hostA.ID, []store.AccessGrant{{UserID: alice.ID, Level: store.AccessView, CanDeploy: true}}); err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	if rr := postAs(t, h, auth, alice.ID, "/deployments/"+dep.ID+"/host", url.Values{"host_id": {hostA.ID}}); rr.Code != http.StatusSeeOther {
+		t.Fatalf("granted host assignment = %d", rr.Code)
+	}
+	if err := st.SetHost(dep.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if rr := postAs(t, h, auth, alice.ID, "/deployments/"+dep.ID+"/host", url.Values{"host_id": {hostB.ID}}); rr.Code != http.StatusNotFound {
+		t.Fatalf("ungranted host assignment = %d, want 404", rr.Code)
+	}
+}

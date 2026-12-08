@@ -58,13 +58,12 @@ func (s *Server) handleCommandNext(w http.ResponseWriter, r *http.Request) {
 	project, key, err := s.cfg.Store.Authenticate(token, now, apikey.ScopeControl)
 	if err != nil {
 		id, _, _ := apikey.Parse(token)
-		s.cfg.Store.Audit("command_unauthorized", map[string]any{
+		s.auditAuthFailure(r, "command_unauthorized", map[string]any{
 			"remote": remoteHost(r), "key_id": id,
 		})
 		writeUnauthorized(w)
 		return
 	}
-	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
 	kind := projectKind(project)
 	if kind == "" {
 		writeJSONError(w, http.StatusConflict, "no_kind", "the project has not reported a kind yet")
@@ -74,6 +73,7 @@ func (s *Server) handleCommandNext(w http.ResponseWriter, r *http.Request) {
 		problem.write(w)
 		return
 	}
+	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
 	wait, err := commandWait(r.URL.Query().Get("wait"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_wait", err.Error())
@@ -105,7 +105,6 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		writeUnauthorized(w)
 		return
 	}
-	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
 	kind := projectKind(project)
 	if kind == "" {
 		writeJSONError(w, http.StatusConflict, "no_kind", "the project has not reported a kind yet")
@@ -125,7 +124,8 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		writeControlError(w, err)
 		return
 	}
-	success := req.Status == string(control.StatusSucceeded)
+	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
+	success := cmd.Status == control.StatusSucceeded
 	s.finishRetryKeys(cmd.ID, success)
 	if success && cmd.Action == "host.undeploy" {
 		if projectID, _ := cmd.Params["project_id"].(string); projectID != "" {
@@ -370,8 +370,8 @@ func (s *Server) handleAssignDeploymentHost(w http.ResponseWriter, r *http.Reque
 	hostID := strings.TrimSpace(r.PostFormValue("host_id"))
 	if hostID != "" {
 		host, ok := s.cfg.Store.Get(hostID)
-		if !ok || !isHostProject(host) {
-			http.Error(w, "host not found", http.StatusBadRequest)
+		if !ok || !isHostProject(host) || !s.canDeployToHost(r, host) {
+			http.Error(w, "host not found", http.StatusNotFound)
 			return
 		}
 	}
@@ -611,7 +611,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 				hostName = host.Name
 			}
 		}
-		hosts = hostOptions(snapshot)
+		hosts = s.assignableHostOptions(r, snapshot)
 	}
 	siteProvider, siteFirst := s.integrations.Sites(kind)
 	sites := []integrations.Site(nil)

@@ -17,8 +17,8 @@ type deploymentType = integrations.Metadata
 // otherDeploymentType is the fallback for a daemon that is not in the catalog.
 var otherDeploymentType = deploymentType{
 	Kind: "", Path: "other", Name: "Other", Mark: "??", Class: "k-other",
-	Summary:      "A diy-suite daemon that is not listed. Enter the kind it reports.",
-	Requirements: "Know the kind string the daemon sends, or leave it blank to accept the first report.",
+	Summary:      "A diy-suite daemon that is not listed. Enter its registered kind, or leave it blank to accept the first report.",
+	Requirements: "The kind must be installed on this orchestrator. Leave it blank to pin the first accepted report.",
 	Order:        1000,
 	GroupOrder:   1000,
 }
@@ -179,12 +179,31 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request) 
 	if kind == "" {
 		kind = strings.TrimSpace(r.PostFormValue("kind"))
 	}
+	if kind != "" {
+		if problem := s.integrationProblem(kind); problem != nil {
+			s.renderDeploymentForm(w, r, deploymentFormData{
+				Type: typ, Mode: mode, Error: problem.Message,
+				Name: r.PostFormValue("name"), Instance: "main", Accel: "auto",
+			})
+			return
+		}
+	}
 	if hostID != "" && !s.hostManagerEnabled() {
 		s.renderDeploymentForm(w, r, deploymentFormData{
 			Type: typ, Mode: mode, Error: "The host manager is disabled. Enable it in Settings, or leave Host blank.",
 			HostID: hostID, Name: r.PostFormValue("name"), Instance: "main", Accel: "auto",
 		})
 		return
+	}
+	if hostID != "" {
+		host, ok := s.cfg.Store.Get(hostID)
+		if !ok || !isHostProject(host) || !s.canDeployToHost(r, host) {
+			s.renderDeploymentForm(w, r, deploymentFormData{
+				Type: typ, Mode: mode, Error: "Choose a host you can deploy to.",
+				HostID: hostID, Name: r.PostFormValue("name"), Instance: "main", Accel: "auto",
+			})
+			return
+		}
 	}
 	project, reportKey, err := s.cfg.Store.CreateProject(r.PostFormValue("name"), kind, 0)
 	if err != nil {
@@ -363,7 +382,7 @@ func (s *Server) renderDeploymentForm(w http.ResponseWriter, r *http.Request, da
 	snapshot := s.cfg.Store.Snapshot()
 	data.HostManager = s.hostManagerEnabled()
 	if data.HostManager {
-		data.Hosts = hostOptions(snapshot)
+		data.Hosts = s.assignableHostOptions(r, snapshot)
 	}
 	s.buildDevices(snapshot)
 	base := s.newBase(w, r, title, subtitle, "deployments")

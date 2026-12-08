@@ -58,6 +58,7 @@ func TestHostAssetServedFromConfiguredDirectory(t *testing.T) {
 func TestHostUpdateButtonQueuesCommand(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
+	srv.cfg.HostBinDir = t.TempDir()
 	p, _, err := st.CreateProject("host-a", "diy-host", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -526,6 +527,9 @@ func TestHostUninstallQueuesCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.SetHost(dep.ID, host.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetHostInstall(dep.ID, &store.HostInstall{Kind: "diy-port", Instance: "main"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.RecordReport(host.ID, host.Keys[0].ID, info.DeviceInfo{

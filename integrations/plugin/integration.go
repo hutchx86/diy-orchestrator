@@ -9,7 +9,7 @@ import (
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
-const callTimeout = 10 * time.Second
+const callTimeout = 3 * time.Second
 
 // Integration wraps a manifest-backed integration with a sidecar process for
 // its dynamic view providers. Static metadata, actions and install data stay in

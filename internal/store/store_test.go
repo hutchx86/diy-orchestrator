@@ -737,3 +737,66 @@ func TestProtectHintDismissal(t *testing.T) {
 		t.Fatal("clearing the key did not clear the dismissal")
 	}
 }
+
+func TestRenewKeepsShortKeyLifetime(t *testing.T) {
+	s, _ := openTest(t, 90*24*time.Hour)
+	project, _, err := s.CreateProject("short", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, token, err := s.AddKey(project.ID, "short", []string{apikey.ScopeReport}, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyID, _, _ := apikey.Parse(token)
+	var key *apikey.PublicKey
+	for i := range project.Keys {
+		if project.Keys[i].ID == keyID {
+			key = &project.Keys[i]
+			break
+		}
+	}
+	if key == nil {
+		t.Fatal("short key not found")
+	}
+	due := key.ExpiresAt.Add(-time.Hour)
+	expiry, renewed := s.MaybeRenewExpiry(project.ID, keyID, due)
+	if !renewed {
+		t.Fatal("short key did not renew")
+	}
+	if expiry.After(due.Add(24*time.Hour + time.Minute)) {
+		t.Fatalf("short key renewed to %v, want at most one original lifetime", expiry)
+	}
+}
+
+func TestOlderReportDoesNotRefreshLiveness(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	project, token, err := s.CreateProject("replay", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := s.Authenticate(token, time.Now(), apikey.ScopeReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	newer := info.DeviceInfo{Schema: info.SchemaV1, Kind: "diy-port", CollectedAt: now,
+		Instance: info.Instance{ID: "p", Name: "p", Health: "ok"}}
+	if err := s.RecordReport(project.ID, key.ID, newer, now); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := s.Get(project.ID)
+	stamp := after.LastReportAt
+	older := newer
+	older.CollectedAt = now.Add(-time.Hour)
+	if err := s.RecordReport(project.ID, key.ID, older, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := s.Get(project.ID)
+	if again.LastReportAt == nil || stamp == nil || !again.LastReportAt.Equal(*stamp) {
+		t.Fatalf("older report refreshed liveness: before=%v after=%v", stamp, again.LastReportAt)
+	}
+	if again.Report == nil || !again.Report.CollectedAt.Equal(now) {
+		t.Fatalf("older report replaced the stored report: %+v", again.Report)
+	}
+}

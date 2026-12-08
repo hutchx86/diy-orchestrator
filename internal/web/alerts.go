@@ -121,10 +121,15 @@ func (s *Server) handleDismissAlert(w http.ResponseWriter, r *http.Request) {
 	if !s.isAdmin(r) {
 		allowed := false
 		for _, a := range s.cfg.Alerts.List() {
-			if a.ID == r.PathValue("id") {
-				allowed = a.ProjectID != "" && s.canViewProjectID(r, a.ProjectID)
-				break
+			if a.ID != r.PathValue("id") {
+				continue
 			}
+			if a.ProjectID != "" {
+				if project, ok := s.cfg.Store.Get(a.ProjectID); ok && s.canAccessProject(r, project, store.AccessEdit) {
+					allowed = true
+				}
+			}
+			break
 		}
 		if !allowed {
 			http.NotFound(w, r)
@@ -204,7 +209,7 @@ func buildAlerts(projects []store.ProjectView, now time.Time, staleAfter time.Du
 			if o.LastError != "" {
 				detail += " Last error: " + o.LastError
 			}
-			add(p, "outage:"+o.Start.UTC().Format(time.RFC3339Nano), "warn", "Relay outage", detail)
+			add(p, "outage:"+o.Start.UTC().Format(time.RFC3339Nano), "warn", "Report outage", detail)
 		}
 		for _, ent := range d.Entities {
 			if ent.Health == "error" {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -76,6 +77,7 @@ type Server struct {
 	integrations *integrations.Registry
 	static       http.Handler
 	limiter      *limiter
+	authFailures *limiter
 	oneTime      *oneTime
 	now          func() time.Time
 
@@ -92,11 +94,17 @@ type Server struct {
 
 	retryMu          sync.Mutex
 	retryRevocations map[string]retryRevocation
+
+	pluginStop     chan struct{}
+	pluginStopOnce sync.Once
+	pluginWG       sync.WaitGroup
 }
 
 type retryRevocation struct {
 	ProjectID string
-	KeyIDs    []string
+	CommandID string
+	KeyIDs    []string // replaced keys, revoked on success
+	NewKeyIDs []string // retry keys, revoked on failure or expiry
 	Actor     string
 }
 
@@ -168,12 +176,17 @@ func New(cfg Config) (*Server, error) {
 		integrations:     cfg.Integrations,
 		static:           http.FileServer(http.FS(staticFS)),
 		limiter:          newLimiter(cfg.ReportsPerMinute, cfg.Now),
+		authFailures:     newLimiter(30, cfg.Now),
 		oneTime:          newOneTime(),
 		now:              cfg.Now,
 		protectCache:     make(map[string]protectCacheEntry),
 		protectBusy:      make(map[string]bool),
 		retryRevocations: make(map[string]retryRevocation),
+		pluginStop:       make(chan struct{}),
 	}
+	srv.pluginWG.Add(1)
+	go srv.watchPlugins()
+
 	for _, raw := range cfg.TrustedProxies {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
@@ -195,11 +208,52 @@ func New(cfg Config) (*Server, error) {
 // Close stops process-backed integrations. The HTTP server must be drained
 // first, so no request can start a new call while a process is going away.
 func (s *Server) Close() {
+	s.pluginStopOnce.Do(func() { close(s.pluginStop) })
+	s.pluginWG.Wait()
 	if s.integrations == nil {
 		return
 	}
 	for _, managed := range s.integrations.ManagedAll() {
 		_ = managed.Stop()
+	}
+}
+
+// watchPlugins disables a process-backed integration when its sidecar has
+// exited unexpectedly. An enabled integration with no process would otherwise
+// serve empty panels and accept reports and commands it cannot render.
+func (s *Server) watchPlugins() {
+	defer s.pluginWG.Done()
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.pluginStop:
+			return
+		case <-ticker.C:
+		}
+		s.sweepRetries()
+		if s.integrations == nil {
+			continue
+		}
+		for _, status := range s.integrations.Status() {
+			if !status.Enabled {
+				continue
+			}
+			kind := status.Metadata.Kind
+			managed, ok := s.integrations.Managed(kind)
+			if !ok || managed.Running() {
+				continue
+			}
+			reason := "plugin exited unexpectedly; fix the sidecar, then enable it again"
+			if err := s.integrations.SetBlocked(kind, reason); err != nil {
+				log.Printf("web: block crashed plugin %s: %v", kind, err)
+				continue
+			}
+			if err := s.integrations.SetEnabled(kind, false); err != nil {
+				log.Printf("web: disable crashed plugin %s: %v", kind, err)
+			}
+			log.Printf("web: integration %s blocked: %s", kind, reason)
+		}
 	}
 }
 
@@ -602,6 +656,25 @@ func newOneTime() *oneTime {
 	return &oneTime{items: make(map[string]oneTimeItem)}
 }
 
+func (o *oneTime) sweepLocked() {
+	now := time.Now()
+	for token, item := range o.items {
+		if now.After(item.Expires) {
+			delete(o.items, token)
+		}
+	}
+	const maxItems = 128
+	if len(o.items) <= maxItems {
+		return
+	}
+	for token := range o.items {
+		delete(o.items, token)
+		if len(o.items) <= maxItems {
+			break
+		}
+	}
+}
+
 func (o *oneTime) stash(item oneTimeItem) (string, error) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
@@ -611,11 +684,7 @@ func (o *oneTime) stash(item oneTimeItem) (string, error) {
 	item.Expires = time.Now().Add(5 * time.Minute)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	for k, v := range o.items {
-		if time.Now().After(v.Expires) {
-			delete(o.items, k)
-		}
-	}
+	o.sweepLocked()
 	o.items[token] = item
 	return token, nil
 }
@@ -623,6 +692,7 @@ func (o *oneTime) stash(item oneTimeItem) (string, error) {
 func (o *oneTime) take(token, actor string) (oneTimeItem, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.sweepLocked()
 	item, ok := o.items[token]
 	if !ok {
 		return oneTimeItem{}, false

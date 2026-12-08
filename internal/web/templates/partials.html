@@ -26,7 +26,7 @@
     {{if .SessionEmail}}Signed in as <b>{{.SessionEmail}}</b><br>{{end}}
     {{if .DevMode}}dev auth, loopback only<br>{{end}}
     Report API <b>v1</b>
-    {{if .SessionEmail}}<div class="side-account"><a href="/auth/password">Password</a> · <form method="post" action="/auth/logout"><button type="submit">Sign out</button></form></div>{{end}}
+    {{if .SessionEmail}}<div class="side-account"><a href="/auth/password">Password</a> · <form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form></div>{{end}}
   </div>
 </aside>
 <div class="menu-backdrop" data-menu-close></div>
@@ -45,7 +45,7 @@
     <div class="sub">{{.Subtitle}}</div>
   </div>
   <div class="top-actions">
-    {{if .SessionEmail}}<span class="top-account"><a class="ghost" href="/auth/password">Password</a> <form method="post" action="/auth/logout"><button class="ghost" type="submit">Sign out</button></form></span>{{end}}
+    {{if .SessionEmail}}<span class="top-account"><a class="ghost" href="/auth/password">Password</a> <form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost" type="submit">Sign out</button></form></span>{{end}}
     <div class="accent-dots" role="group" aria-label="Accent colour">
       <button type="button" class="accent-dot" data-accent="indigo" title="Indigo" aria-label="Indigo accent"></button>
       <button type="button" class="accent-dot" data-accent="turquoise" title="Turquoise" aria-label="Turquoise accent"></button>

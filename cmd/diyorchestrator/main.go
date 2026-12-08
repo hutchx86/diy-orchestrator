@@ -137,7 +137,8 @@ func run() error {
 		if cfg.OIDCClientID == "" || cfg.OIDCRedirectURL == "" {
 			return errors.New("OIDC requires DIY_ORCHESTRATOR_OIDC_CLIENT_ID and DIY_ORCHESTRATOR_OIDC_REDIRECT_URL")
 		}
-		provider, err = oidcauth.New(context.Background(), oidcauth.Config{
+		discovery, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		provider, err = oidcauth.New(discovery, oidcauth.Config{
 			IssuerURL:      cfg.OIDCIssuer,
 			ClientID:       cfg.OIDCClientID,
 			ClientSecret:   cfg.OIDCClientSecret,
@@ -151,6 +152,7 @@ func run() error {
 			Sessions:             auth,
 			AllowUnverifiedEmail: cfg.OIDCAllowUnverified,
 		})
+		cancel()
 		if err != nil {
 			return err
 		}
@@ -275,11 +277,13 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	shutdownDone := make(chan struct{})
 	go func() {
 		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutdown)
+		close(shutdownDone)
 	}()
 
 	authMode := "local"
@@ -303,14 +307,17 @@ func run() error {
 		}
 	}
 
+	var serveErr error
 	if tlsEnabled {
-		if err := httpSrv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
+		serveErr = httpSrv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
+	} else {
+		serveErr = httpSrv.ListenAndServe()
 	}
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	if ctx.Err() != nil {
+		<-shutdownDone
+	}
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return serveErr
 	}
 	return nil
 }

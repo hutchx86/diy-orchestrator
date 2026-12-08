@@ -103,7 +103,7 @@ Status codes:
 
 ## Admin endpoints
 
-All admin endpoints use the OIDC session, or dev mode on loopback, plus a CSRF
+All admin endpoints use a local administrator session or OIDC, plus a CSRF
 token for state-changing requests.
 
 ### Queue a command

@@ -451,7 +451,7 @@ func TestDeploymentShowsGapAndOutage(t *testing.T) {
 
 	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
 	body := rr.Body.String()
-	for _, want := range []string{"spark-gap", "Last relay outage", "connection refused", "7 failed"} {
+	for _, want := range []string{"spark-gap", "Last report outage", "connection refused", "7 failed"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("deployment page missing %q", want)
 		}
@@ -552,12 +552,12 @@ func TestRelayOutageAlertClearsFleetAndDeployment(t *testing.T) {
 	}
 
 	fleet := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/", nil)).Body.String()
-	if !strings.Contains(fleet, "relay outage") {
-		t.Fatal("fleet does not show the relay outage")
+	if !strings.Contains(fleet, "report outage") {
+		t.Fatal("fleet does not show the report outage")
 	}
 	alertsPage := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/alerts", nil)).Body.String()
-	if !strings.Contains(alertsPage, "Relay outage") {
-		t.Fatal("alerts page does not list the relay outage")
+	if !strings.Contains(alertsPage, "Report outage") {
+		t.Fatal("alerts page does not list the report outage")
 	}
 	list := store.List()
 	if len(list) != 1 || store.CountActive() != 1 {
@@ -573,12 +573,12 @@ func TestRelayOutageAlertClearsFleetAndDeployment(t *testing.T) {
 		t.Fatalf("dismiss status = %d", rr.Code)
 	}
 	fleet = serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/", nil)).Body.String()
-	if strings.Contains(fleet, "relay outage") {
-		t.Error("dismissed relay outage still appears on the fleet")
+	if strings.Contains(fleet, "report outage") {
+		t.Error("dismissed report outage still appears on the fleet")
 	}
 	deployment := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil)).Body.String()
-	if strings.Contains(deployment, "Last relay outage") {
-		t.Error("dismissed relay outage still appears on the deployment page")
+	if strings.Contains(deployment, "Last report outage") {
+		t.Error("dismissed report outage still appears on the deployment page")
 	}
 }
 
@@ -1000,7 +1000,7 @@ func TestOldProjectRoutesRedirect(t *testing.T) {
 	}
 }
 
-func TestOtherDeploymentUsesCustomKind(t *testing.T) {
+func TestOtherDeploymentRejectsUnknownKind(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
 	h := srv.Handler()
@@ -1015,12 +1015,11 @@ func TestOtherDeploymentUsesCustomKind(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(csrf.Result().Cookies()[0])
 	rr := serve(h, req)
-	if rr.Code != http.StatusSeeOther {
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "not installed") {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
-	projects := st.Snapshot()
-	if len(projects) != 1 || projects[0].Kind != "diy-custom" {
-		t.Fatalf("projects = %+v", projects)
+	if projects := st.Snapshot(); len(projects) != 0 {
+		t.Fatalf("projects = %+v, want none", projects)
 	}
 }
 

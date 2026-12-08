@@ -149,7 +149,7 @@ func readActivity(path string, names map[string]string, limit int) ([]activityVi
 	if err != nil {
 		return nil, err
 	}
-	const tail = 8 << 20
+	const tail = 2 << 20
 	start := info.Size() - tail
 	if start < 0 {
 		start = 0
@@ -160,7 +160,12 @@ func readActivity(path string, names map[string]string, limit int) ([]activityVi
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)
 	out := make([]activityView, 0, limit)
+	scanned := 0
 	for scanner.Scan() {
+		scanned++
+		if scanned > 20000 {
+			break
+		}
 		var raw map[string]any
 		if err := json.Unmarshal(scanner.Bytes(), &raw); err != nil {
 			continue

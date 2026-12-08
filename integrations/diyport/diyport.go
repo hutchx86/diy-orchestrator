@@ -113,7 +113,7 @@ func (Integration) Actions() []control.Action {
 			Label:       "Apply device settings",
 			Description: "Validate and write settings to this instance's env file. Use the Device settings page for the rendered form.",
 			Fields: []control.Field{
-				{Name: "values", Label: "Settings JSON", Type: "text", Required: true, Help: "JSON object of setting key to value. Only changed keys need to be present."},
+				{Name: "values", Label: "Settings JSON", Type: "secret", Required: true, Help: "JSON object of setting key to value. Only changed keys need to be present."},
 				{Name: "restart", Label: "Restart after saving", Type: "bool", Help: "Restart the instance unit so the new values take effect."},
 			},
 		},

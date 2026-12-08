@@ -91,6 +91,11 @@ func (s *Server) handleDeleteDeployment(w http.ResponseWriter, r *http.Request) 
 			"Type Delete before deleting this deployment."))
 		return
 	}
+	if project.HostInstall != nil {
+		s.render(w, "deployment", s.deploymentPageData(w, r, project, "",
+			"Uninstall this deployment from its host before deleting it."))
+		return
+	}
 	if err := s.cfg.Store.DeleteProject(project.ID); err != nil {
 		s.renderDeploymentError(w, r, formError(err))
 		return
@@ -138,7 +143,16 @@ func (s *Server) handleRevealResult(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/deployments/results/"+token, http.StatusSeeOther)
 }
 
+func isPrefetch(r *http.Request) bool {
+	value := strings.ToLower(r.Header.Get("Sec-Purpose") + " " + r.Header.Get("Purpose"))
+	return strings.Contains(value, "prefetch") || strings.Contains(value, "prerender")
+}
+
 func (s *Server) handleResultPage(w http.ResponseWriter, r *http.Request) {
+	if isPrefetch(r) {
+		http.Error(w, "Open this one-time link directly to reveal the result.", http.StatusOK)
+		return
+	}
 	item, ok := s.oneTime.take(r.PathValue("token"), s.actorID(r))
 	if !ok || !s.tokenProjectVisible(r, item.ProjectID) {
 		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(),
@@ -181,6 +195,10 @@ func (s *Server) renderDeploymentError(w http.ResponseWriter, r *http.Request, m
 }
 
 func (s *Server) handleCreated(w http.ResponseWriter, r *http.Request) {
+	if isPrefetch(r) {
+		http.Error(w, "Open this one-time link directly to reveal the keys.", http.StatusOK)
+		return
+	}
 	item, ok := s.oneTime.take(r.PathValue("token"), s.actorID(r))
 	if !ok || !s.tokenProjectVisible(r, item.ProjectID) {
 		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(),

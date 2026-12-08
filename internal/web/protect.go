@@ -135,6 +135,9 @@ func (s *Server) fetchProtect(project store.ProjectView, settings store.ProtectS
 			entry.names = old.names
 		}
 	}
+	if _, ok := s.cfg.Store.Get(project.ID); !ok {
+		return names, entry.errMsg
+	}
 	s.protectCache[project.ID] = entry
 	return entry.names, entry.errMsg
 }
@@ -237,8 +240,11 @@ func validateProtectHost(value string) error {
 	} else if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
 		host = strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")
 	}
+	if strings.EqualFold(host, "localhost") {
+		return fmt.Errorf("Protect console must not be loopback.")
+	}
 	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+		if ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 			return fmt.Errorf("Protect console address is not routable.")
 		}
 	}
@@ -301,6 +307,10 @@ func (s *Server) handleProtectSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if host == "" {
 		s.renderDeploymentError(w, r, "Enter the Protect console host to pin this API key.")
+		return
+	}
+	if has && host != existing.Host && key == existing.APIKey {
+		s.renderDeploymentError(w, r, "Enter the API key again after changing the Protect console host.")
 		return
 	}
 	if err := validateProtectHost(host); err != nil {

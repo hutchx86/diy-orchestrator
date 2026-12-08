@@ -27,12 +27,15 @@ latest monitoring report pushed by each `diy-*` device.**
 
 ```
 go build ./...
+./scripts/build-integrations.sh ../build/dev-integrations
 cat > .env <<'EOF'
 DIY_ORCH_LISTEN=127.0.0.1:8095
 DIY_ORCH_PUBLIC_URL=http://127.0.0.1:8095
 DIY_ORCH_PROTOCOL=http
+DIY_ORCH_INTEGRATION_DIR=../build/dev-integrations
 DIY_ORCH_MOCK=1
 EOF
+chmod 0600 .env
 ./diyorchestrator
 ```
 
@@ -229,7 +232,6 @@ Build and install:
 ```
 go build -o diyorchestrator ./cmd/diyorchestrator
 install -m 0755 diyorchestrator /usr/local/bin/diyorchestrator
-install -d -m 0700 /var/lib/diy-orchestrator
 ```
 
 Run on loopback:

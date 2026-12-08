@@ -30,6 +30,9 @@ type Config struct {
 	Args      []string
 	Dir       string
 	Providers []string
+	// AllowExternal permits an absolute command outside Dir. Manifests leave
+	// this false; tests and special launchers can opt in.
+	AllowExternal bool
 	// Env adds explicit entries to the sidecar environment. It is for tests
 	// and special launchers; production integrations normally leave it empty.
 	Env []string
@@ -111,6 +114,9 @@ func NewClient(cfg Config) (*Client, error) {
 		seen[provider] = true
 	}
 	command := cfg.Command
+	if filepath.IsAbs(command) && !cfg.AllowExternal {
+		return nil, fmt.Errorf("plugin %s: absolute command %q is not allowed", cfg.Kind, cfg.Command)
+	}
 	if !filepath.IsAbs(command) {
 		resolved := filepath.Join(cfg.Dir, command)
 		rel, err := filepath.Rel(cfg.Dir, resolved)
@@ -217,9 +223,21 @@ func (c *Client) Stop() error {
 	}
 	select {
 	case <-done:
+		return nil
 	case <-time.After(2 * time.Second):
 	}
-	return nil
+	c.mu.Lock()
+	if c.cmd == cmd {
+		c.running = false
+		c.cmd = nil
+		c.stdin = nil
+		for id, ch := range c.pending {
+			delete(c.pending, id)
+			ch <- rpcResult{err: errors.New("process did not stop")}
+		}
+	}
+	c.mu.Unlock()
+	return errors.New("plugin process did not stop")
 }
 
 // Running reports whether the process is alive and past the handshake.
@@ -263,12 +281,26 @@ func (c *Client) Call(method string, params any, result any, timeout time.Durati
 		return fmt.Errorf("plugin %s: encode %s: %w", c.cfg.Kind, method, err)
 	}
 	body = append(body, '\n')
-	c.writeMu.Lock()
-	_, err = stdin.Write(body)
-	c.writeMu.Unlock()
-	if err != nil {
+	writeDone := make(chan error, 1)
+	go func() {
+		c.writeMu.Lock()
+		_, err := stdin.Write(body)
+		c.writeMu.Unlock()
+		writeDone <- err
+	}()
+	select {
+	case err := <-writeDone:
+		if err != nil {
+			c.dropPending(id)
+			return fmt.Errorf("plugin %s: write %s: %w", c.cfg.Kind, method, err)
+		}
+	case <-time.After(timeout):
 		c.dropPending(id)
-		return fmt.Errorf("plugin %s: write %s: %w", c.cfg.Kind, method, err)
+		go c.Stop()
+		return fmt.Errorf("plugin %s: write %s timed out after %s", c.cfg.Kind, method, timeout)
+	case <-done:
+		c.dropPending(id)
+		return fmt.Errorf("plugin %s: process exited during %s", c.cfg.Kind, method)
 	}
 
 	select {
@@ -316,6 +348,7 @@ func (c *Client) readLoop(stdout io.Reader) {
 	if err := scanner.Err(); err != nil {
 		c.logf("stdout: %v", err)
 	}
+	go c.Stop()
 }
 
 func (c *Client) deliver(resp response) {

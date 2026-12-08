@@ -32,7 +32,7 @@ import (
 const (
 	maxRememberedCommands = 128
 	maxResponseBytes      = 1 << 20
-	maxPendingSamples     = 1440
+	maxPendingSamples     = info.MaxReportSamples
 )
 
 var (
@@ -62,6 +62,7 @@ type Config struct {
 	Interval        time.Duration
 	ControlInterval time.Duration
 	StateDir        string
+	ConfigFile      string
 	CAFile          string
 	// AllowPlaintext lets host.update and host.deploy fetch code from an
 	// http:// orchestrator that is not on loopback. Anyone on the network path
@@ -85,6 +86,7 @@ type Agent struct {
 	version      string
 	address      string
 	stateDir     string
+	configFile   string
 	caFile       string
 	systemRoot   string
 	runSystemctl func(context.Context, ...string) error
@@ -205,7 +207,7 @@ func New(cfg Config) (*Agent, error) {
 		return nil, errors.New("hostname is required")
 	}
 	if u.Scheme == "http" && !netpolicy.PlaintextHostAllowed(u.Hostname()) && !cfg.AllowPlaintext {
-		return nil, errors.New("plaintext HTTP is only allowed on localhost or a literal private/loopback/CGNAT address; use https or -allow-plaintext")
+		return nil, errors.New("plaintext HTTP is only allowed on localhost or a literal private/loopback/CGNAT address; use https or DIY_HOST_ALLOW_PLAINTEXT=1")
 	}
 
 	interval := cfg.Interval
@@ -258,6 +260,7 @@ func New(cfg Config) (*Agent, error) {
 		version:      version,
 		address:      cfg.Address,
 		stateDir:     cfg.StateDir,
+		configFile:   cfg.ConfigFile,
 		caFile:       strings.TrimSpace(cfg.CAFile),
 		systemRoot:   "/",
 		runSystemctl: runSystemctl,
@@ -673,9 +676,20 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 		Metrics:      metrics,
 		States:       states,
 		Entities:     []info.Entity{},
-		Capabilities: []string{"host.update", "host.deploy", "host.undeploy", "orchestrator.retry"},
+		Capabilities: hostCapabilities(a.controlKey),
 		Outage:       a.outage.pending(now),
 	}
+}
+
+func hostCapabilities(controlKey string) []string {
+	caps := []string{"orchestrator.retry"}
+	if strings.TrimSpace(controlKey) != "" {
+		caps = append(caps, "host.update")
+		if runtime.GOOS == "linux" {
+			caps = append(caps, "host.deploy", "host.undeploy")
+		}
+	}
+	return caps
 }
 
 func (a *Agent) pollOnce(ctx context.Context) error {
@@ -761,7 +775,11 @@ func (a *Agent) postAndMaybeRestart(ctx context.Context, id string, result comma
 	a.updatedPath = ""
 	a.logf("diy-host: update installed; exec %s", path)
 	args := append([]string{path}, os.Args[1:]...)
-	if err := syscall.Exec(path, args, agentEnv()); err != nil {
+	env := agentEnv()
+	if a.configFile == "" {
+		env = os.Environ()
+	}
+	if err := syscall.Exec(path, args, env); err != nil {
 		return fmt.Errorf("exec updated binary: %w", err)
 	}
 	return nil
@@ -1279,13 +1297,21 @@ func sampleMetrics(metrics []info.Metric) map[string]float64 {
 }
 
 func deployEnv(token string) []string {
-	env := make([]string, 0, len(os.Environ())+1)
+	allow := map[string]bool{
+		"PATH": true, "HOME": true, "TMPDIR": true, "TMP": true, "TEMP": true,
+		"LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true,
+		"SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
+		"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
+		"http_proxy": true, "https_proxy": true, "no_proxy": true,
+		// Test harness destinations. They hold no credentials.
+		"DEPLOY_OUT": true, "DEPLOY_TOKEN_OUT": true,
+	}
+	env := make([]string, 0, len(allow)+1)
 	for _, item := range os.Environ() {
 		key, _, _ := strings.Cut(item, "=")
-		if strings.HasPrefix(key, "DIY_ORCHESTRATOR_") || key == "DIY_HOST_REPORT_KEY" || key == "DIY_HOST_CONTROL_KEY" {
-			continue
+		if allow[key] {
+			env = append(env, item)
 		}
-		env = append(env, item)
 	}
 	return append(env, "DIY_ORCHESTRATOR_TOKEN="+token)
 }

@@ -6,6 +6,7 @@ package spec
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -201,6 +202,9 @@ func LoadFile(path string) (Integration, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&m); err != nil {
 		return Integration{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return Integration{}, fmt.Errorf("%s: trailing data after manifest", path)
 	}
 	if err := m.normalizeAndValidate(); err != nil {
 		return Integration{}, fmt.Errorf("%s: %w", path, err)
@@ -477,6 +481,16 @@ func (i Integration) Dependencies() []string {
 
 // MinVersion is the oldest orchestrator build that can load the manifest.
 func (i Integration) MinVersion() string { return i.manifest.MinVersion }
+
+func (i Integration) Provides(capability string) bool {
+	switch capability {
+	case integrations.CapabilityEntityMeta:
+		return i.manifest.Entity != nil
+	case integrations.CapabilityPanels:
+		return len(i.manifest.Panels) > 0
+	}
+	return false
+}
 
 func (i Integration) EntityMeta(project store.ProjectView) (string, int) {
 	if i.manifest.Entity == nil {

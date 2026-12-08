@@ -681,12 +681,12 @@ func (s *Server) handleProjectAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	subjectType, subjectID, ok := strings.Cut(r.PostFormValue("subject"), ":")
 	if !ok || subjectID == "" || (subjectType != "group" && subjectType != "user") {
-		identityError(w, r, "/deployments/"+id, "Choose a group or user.")
+		identityError(w, r, s.projectPath(id), "Choose a group or user.")
 		return
 	}
 	level := r.PostFormValue("level")
 	if accessRank(level) == 0 {
-		identityError(w, r, "/deployments/"+id, "Choose an access level.")
+		identityError(w, r, s.projectPath(id), "Choose an access level.")
 		return
 	}
 	grant := store.AccessGrant{Level: level, CanDeploy: r.PostFormValue("can_deploy") != ""}
@@ -694,7 +694,7 @@ func (s *Server) handleProjectAccess(w http.ResponseWriter, r *http.Request) {
 		grant.GroupID = subjectID
 		if s.cfg.Auth != nil {
 			if _, ok := s.cfg.Auth.Group(subjectID); !ok {
-				identityError(w, r, "/deployments/"+id, "Group not found.")
+				identityError(w, r, s.projectPath(id), "Group not found.")
 				return
 			}
 		}
@@ -702,7 +702,7 @@ func (s *Server) handleProjectAccess(w http.ResponseWriter, r *http.Request) {
 		grant.UserID = subjectID
 		if s.cfg.Auth != nil {
 			if _, ok := s.cfg.Auth.User(subjectID); !ok {
-				identityError(w, r, "/deployments/"+id, "User not found.")
+				identityError(w, r, s.projectPath(id), "User not found.")
 				return
 			}
 		}
@@ -719,14 +719,14 @@ func (s *Server) handleProjectAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	grants = append(grants, grant)
 	if err := s.cfg.Store.SetProjectAccess(id, grants); err != nil {
-		identityError(w, r, "/deployments/"+id, err.Error())
+		identityError(w, r, s.projectPath(id), err.Error())
 		return
 	}
 	s.cfg.Store.Audit("project_access_changed", map[string]any{
 		"actor": requestActor(r), "project_id": id, "subject": r.PostFormValue("subject"),
 		"level": level, "can_deploy": grant.CanDeploy,
 	})
-	identityNotice(w, r, "/deployments/"+id, "Project access updated.")
+	identityNotice(w, r, s.projectPath(id), "Project access updated.")
 }
 
 func (s *Server) handleProjectAccessRemove(w http.ResponseWriter, r *http.Request) {
@@ -745,11 +745,11 @@ func (s *Server) handleProjectAccessRemove(w http.ResponseWriter, r *http.Reques
 		grants = append(grants, grant)
 	}
 	if err := s.cfg.Store.SetProjectAccess(id, grants); err != nil {
-		identityError(w, r, "/deployments/"+id, err.Error())
+		identityError(w, r, s.projectPath(id), err.Error())
 		return
 	}
 	s.cfg.Store.Audit("project_access_removed", map[string]any{
 		"actor": requestActor(r), "project_id": id, "subject": subject,
 	})
-	identityNotice(w, r, "/deployments/"+id, "Project access removed.")
+	identityNotice(w, r, s.projectPath(id), "Project access removed.")
 }

@@ -468,30 +468,6 @@ func (s *Server) deviceSettingsPageData(w http.ResponseWriter, r *http.Request, 
 	return data
 }
 
-// autoLoadDeviceSettings populates a page that has never loaded a snapshot.
-// A snapshot that is merely old is left alone: refreshing it automatically
-// could reload the page while the operator is editing. The Reload button is
-// the explicit refresh.
-func (s *Server) autoLoadDeviceSettings(r *http.Request, project store.ProjectView) {
-	snap, _ := s.latestDeviceSettings(project)
-	if snap != nil {
-		return
-	}
-	// Any existing settings command is a reason not to queue another: it is
-	// pending, failed, or returned no snapshot. Reload is the explicit retry.
-	if s.newestSettingsCommand(project.ID) != nil {
-		return
-	}
-	kind := projectKind(project)
-	if kind == "" {
-		return
-	}
-	if err := s.checkAction(project, "settings.get"); err != nil {
-		return
-	}
-	_, _ = s.cfg.Control.Submit(project.ID, kind, "settings.get", nil, false, requestActor(r))
-}
-
 func (s *Server) handleDeviceSettings(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok {

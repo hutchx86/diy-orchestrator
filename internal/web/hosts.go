@@ -11,6 +11,8 @@ import (
 
 	"github.com/hutchx86/diy-orchestrator/integrations"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/authn"
+	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -64,6 +66,9 @@ type hostPage struct {
 	CanDeploy         bool
 	CanUndeploy       bool
 	HiddenDeployments int
+	AccessRows        []accessRow
+	AccessGroups      []authn.Group
+	AccessUsers       []authn.UserView
 	Notice            string
 	Error             string
 }
@@ -290,6 +295,37 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "hosts", hostsData{baseData: base, Hosts: hosts})
 }
 
+func (s *Server) canDeployToHost(r *http.Request, host store.ProjectView) bool {
+	p, ok := s.principal(r)
+	if !ok {
+		return false
+	}
+	if p.Admin {
+		return true
+	}
+	_, canDeploy := projectGrant(host, p)
+	return canDeploy
+}
+
+func (s *Server) assignableHostOptions(r *http.Request, projects []store.ProjectView) []hostOption {
+	all := hostOptions(projects)
+	out := make([]hostOption, 0, len(all))
+	for _, option := range all {
+		host, ok := s.cfg.Store.Get(option.ID)
+		if ok && s.canDeployToHost(r, host) {
+			out = append(out, option)
+		}
+	}
+	return out
+}
+
+func (s *Server) projectPath(id string) string {
+	if project, ok := s.cfg.Store.Get(id); ok && isHostProject(project) {
+		return "/hosts/" + id
+	}
+	return "/deployments/" + id
+}
+
 func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok || !isHostProject(p) {
@@ -335,26 +371,36 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		}
 		views = append(views, v)
 	}
-	s.render(w, "host", hostPage{
+	data := hostPage{
 		baseData:          base,
 		Host:              hostViewFor(p, s.now(), len(deployments)),
 		Deployments:       views,
 		Commands:          s.commandViews(p.ID, 10),
 		Usage:             s.buildUsage(p),
-		CanUpdate:         hasCapability(p, "host.update"),
+		CanUpdate:         hasCapability(p, "host.update") && s.cfg.HostBinDir != "",
 		CanRetry:          hasCapability(p, "orchestrator.retry"),
 		CanDeploy:         hasCapability(p, "host.deploy"),
 		CanUndeploy:       hasCapability(p, "host.undeploy"),
 		HiddenDeployments: hidden,
+		AccessRows:        s.accessRows(p),
 		Notice:            notice,
 		Error:             r.URL.Query().Get("error"),
-	})
+	}
+	if s.cfg.Auth != nil {
+		data.AccessGroups = s.cfg.Auth.Groups()
+		data.AccessUsers = s.cfg.Auth.Users()
+	}
+	s.render(w, "host", data)
 }
 
 func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok || !isHostProject(p) {
 		http.NotFound(w, r)
+		return
+	}
+	if s.cfg.HostBinDir == "" {
+		http.Error(w, "host assets are not configured on this orchestrator", http.StatusServiceUnavailable)
 		return
 	}
 	if !hasCapability(p, "host.update") {
@@ -481,10 +527,6 @@ func (s *Server) handleRetryHostDeploy(w http.ResponseWriter, r *http.Request) {
 	}
 	install := *project.HostInstall
 	install.QueuedAt = s.now().UTC()
-	if err := s.cfg.Store.SetHostInstall(project.ID, &install); err != nil {
-		http.Error(w, "could not update the install settings", http.StatusInternalServerError)
-		return
-	}
 	// Issue new keys first. The replaced keys stay active until the host
 	// reports a successful install, so a failed or expired retry leaves the
 	// running deployment connected.
@@ -512,7 +554,12 @@ func (s *Server) handleRetryHostDeploy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.rememberRetryKeys(cmdID, project.ID, oldKeys, actor)
+	if err := s.cfg.Store.SetHostInstall(project.ID, &install); err != nil {
+		s.dropKeys(project.ID, reportID, controlID)
+		http.Error(w, "could not update the install settings", http.StatusInternalServerError)
+		return
+	}
+	s.rememberRetryKeys(cmdID, project.ID, oldKeys, []string{reportID, controlID}, actor)
 	s.cfg.Store.Audit("host_deploy_retried", map[string]any{
 		"project_id": project.ID, "host_id": host.ID, "actor": actor,
 	})
@@ -530,7 +577,7 @@ func (s *Server) handleUndeployHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deployment, ok := s.cfg.Store.Get(r.PathValue("projectID"))
-	if !ok || deployment.HostID != host.ID {
+	if !ok || deployment.HostID != host.ID || deployment.HostInstall == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -549,6 +596,25 @@ func (s *Server) handleUndeployHost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/hosts/"+host.ID+"?queued=host.undeploy", http.StatusSeeOther)
 }
 
+func hostUndeploySupported(kind string) bool {
+	switch kind {
+	case "diy-port", "diy-key", "diy-sdwan":
+		return true
+	}
+	return false
+}
+
+func (s *Server) hostDeployKinds() []string {
+	all := s.integrations.HostDeployKinds()
+	out := make([]string, 0, len(all))
+	for _, kind := range all {
+		if hostUndeploySupported(kind) {
+			out = append(out, kind)
+		}
+	}
+	return out
+}
+
 func (s *Server) handleHostDeployForm(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok || !isHostProject(p) {
@@ -559,7 +625,7 @@ func (s *Server) handleHostDeployForm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this host has not advertised host.deploy", http.StatusConflict)
 		return
 	}
-	kinds := s.integrations.HostDeployKinds()
+	kinds := s.hostDeployKinds()
 	kind := ""
 	if len(kinds) > 0 {
 		kind = kinds[0]
@@ -589,7 +655,7 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 	}
 	data := hostDeployData{
 		Host:     hostViewFor(p, s.now(), 0),
-		Kinds:    s.integrations.HostDeployKinds(),
+		Kinds:    s.hostDeployKinds(),
 		Kind:     strings.TrimSpace(r.PostFormValue("kind")),
 		Name:     strings.TrimSpace(r.PostFormValue("name")),
 		Console:  strings.TrimSpace(r.PostFormValue("console")),
@@ -634,6 +700,9 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 func (s *Server) queueHostDeploy(host store.ProjectView, data hostDeployData, actor string) (store.ProjectView, error) {
 	if problem := s.integrationProblem(data.Kind); problem != nil {
 		return store.ProjectView{}, fmt.Errorf("%s", problem.Message)
+	}
+	if !hostUndeploySupported(data.Kind) {
+		return store.ProjectView{}, fmt.Errorf("host deployment is not supported for %s yet", data.Kind)
 	}
 	s.hostDeployMu.Lock()
 	defer s.hostDeployMu.Unlock()
@@ -709,17 +778,19 @@ func (s *Server) dropKeys(projectID string, ids ...string) {
 
 // rememberRetryKeys keeps the keys that a retry will replace. They are revoked
 // only after the host reports a successful install.
-func (s *Server) rememberRetryKeys(commandID, projectID string, keyIDs []string, actor string) {
-	if len(keyIDs) == 0 {
-		return
-	}
+func (s *Server) rememberRetryKeys(commandID, projectID string, keyIDs, newKeyIDs []string, actor string) {
 	s.retryMu.Lock()
 	defer s.retryMu.Unlock()
-	s.retryRevocations[commandID] = retryRevocation{ProjectID: projectID, KeyIDs: append([]string(nil), keyIDs...), Actor: actor}
+	s.retryRevocations[commandID] = retryRevocation{
+		ProjectID: projectID, CommandID: commandID,
+		KeyIDs:    append([]string(nil), keyIDs...),
+		NewKeyIDs: append([]string(nil), newKeyIDs...),
+		Actor:     actor,
+	}
 }
 
-// finishRetryKeys revokes the replaced keys after a successful install. A
-// failed or expired retry leaves them active.
+// finishRetryKeys revokes the replaced keys after a successful install, or
+// the newly issued keys after a failed attempt.
 func (s *Server) finishRetryKeys(commandID string, success bool) {
 	s.retryMu.Lock()
 	pending, ok := s.retryRevocations[commandID]
@@ -727,17 +798,57 @@ func (s *Server) finishRetryKeys(commandID string, success bool) {
 		delete(s.retryRevocations, commandID)
 	}
 	s.retryMu.Unlock()
-	if !ok || !success {
+	if !ok {
 		return
 	}
-	for _, keyID := range pending.KeyIDs {
-		if err := s.cfg.Store.RevokeKey(pending.ProjectID, keyID); err != nil {
-			log.Printf("web: revoke replaced key %s: %v", keyID, err)
+	keys, event := pending.KeyIDs, "host_deploy_retry_key_revoked"
+	if !success {
+		keys, event = pending.NewKeyIDs, "host_deploy_retry_key_discarded"
+	}
+	s.revokeRetryKeys(pending.ProjectID, keys, pending.Actor, event, !success)
+}
+
+func (s *Server) revokeRetryKeys(projectID string, keyIDs []string, actor, event string, remove bool) {
+	for _, keyID := range keyIDs {
+		if err := s.cfg.Store.RevokeKey(projectID, keyID); err != nil {
+			log.Printf("web: revoke retry key %s: %v", keyID, err)
 			continue
 		}
-		s.cfg.Store.Audit("host_deploy_retry_key_revoked", map[string]any{
-			"project_id": pending.ProjectID, "key_id": keyID, "actor": pending.Actor,
+		if remove {
+			if err := s.cfg.Store.DeleteKey(projectID, keyID); err != nil {
+				log.Printf("web: delete retry key %s: %v", keyID, err)
+			}
+		}
+		s.cfg.Store.Audit(event, map[string]any{
+			"project_id": projectID, "key_id": keyID, "actor": actor,
 		})
+	}
+}
+
+// sweepRetries settles retries whose command expired without a result.
+func (s *Server) sweepRetries() {
+	s.retryMu.Lock()
+	pending := make([]retryRevocation, 0, len(s.retryRevocations))
+	for id, entry := range s.retryRevocations {
+		pending = append(pending, entry)
+		_ = id
+	}
+	s.retryMu.Unlock()
+	for _, entry := range pending {
+		cmd, ok := s.cfg.Control.Get(entry.ProjectID, entry.CommandID)
+		if ok {
+			switch cmd.Status {
+			case control.StatusSucceeded:
+				s.finishRetryKeys(entry.CommandID, true)
+				continue
+			case control.StatusFailed, control.StatusExpired, control.StatusCancelled:
+				s.finishRetryKeys(entry.CommandID, false)
+				continue
+			default:
+				continue
+			}
+		}
+		s.finishRetryKeys(entry.CommandID, false)
 	}
 }
 

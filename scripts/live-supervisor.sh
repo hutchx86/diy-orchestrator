@@ -4,6 +4,7 @@
 # relay: the app binds the address in the file and its plaintext guard limits
 # clients to loopback, private, link-local and CGNAT ranges.
 set -u
+umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${DIY_ORCH_BIN:-$ROOT/build/diyorchestrator-live}"
@@ -24,6 +25,9 @@ LOG="$STATE/supervisor.log"
 export DIY_ORCH_CONFIG="$CONFIG"
 
 mkdir -p "$STATE"
+chmod 0700 "$STATE"
+touch "$LOG"
+chmod 0600 "$LOG"
 echo "supervisor: binary=$BIN config=$CONFIG state=$STATE" >>"$LOG"
 
 app=""

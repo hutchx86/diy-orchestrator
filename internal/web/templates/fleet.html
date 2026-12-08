@@ -25,7 +25,7 @@
         {{range .Devices}}
         <article class="card{{if .Stale}} is-stale{{end}}">
           <div class="card-top"><span class="kind {{.KindClass}}">{{.KindLabel}}</span><span class="pill {{.HealthClass}}">{{.HealthLabel}}</span></div>
-          {{with .Outage}}<div class="relay-note" title="Last failed-report period: {{.Start}} to {{.End}}">relay outage {{.Duration}}{{if .Failures}} · {{.Failures}} failed{{end}}</div>{{end}}
+          {{with .Outage}}<div class="relay-note" title="Last failed-report period: {{.Start}} to {{.End}}">report outage {{.Duration}}{{if .Failures}} · {{.Failures}} failed{{end}}</div>{{end}}
           <h3>{{.Name}}</h3>
           <p class="addr" title="{{.Sub}}">{{.Sub}}</p>
           {{if .Metrics}}

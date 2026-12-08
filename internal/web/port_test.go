@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -75,12 +76,12 @@ func TestProtectHostPinAndValidation(t *testing.T) {
 	if gotHost != "192.0.2.20" {
 		t.Fatalf("fetch host = %q, want pinned host", gotHost)
 	}
-	for _, bad := range []string{"", "https://console", "169.254.169.254", "0.0.0.0", "[fe80::1]:443"} { // leak-allow: test addresses
+	for _, bad := range []string{"", "https://console", "169.254.169.254", "0.0.0.0", "[fe80::1]:443", "[::1]:443", "localhost"} { // leak-allow: test addresses
 		if err := validateProtectHost(bad); err == nil {
 			t.Errorf("validateProtectHost(%q) accepted", bad)
 		}
 	}
-	for _, good := range []string{"192.0.2.10", "console.lan:443", "console.lan", "[::1]:443"} { // leak-allow: test hostnames
+	for _, good := range []string{"192.0.2.10", "console.lan:443", "console.lan"} { // leak-allow: test hostnames
 		if err := validateProtectHost(good); err != nil {
 			t.Errorf("validateProtectHost(%q): %v", good, err)
 		}
@@ -222,5 +223,27 @@ func TestUnpinnedProtectSettingsIgnoreReportedConsole(t *testing.T) {
 	}
 	if names := srv.reportCameraNames(p); names != nil || called {
 		t.Fatalf("report path used the reported console: %v", names)
+	}
+}
+
+func TestProtectHostChangeRequiresFreshKey(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "garage-port", "diy-port")
+	if err := st.SetProtect(p.ID, store.ProtectSettings{APIKey: "old-key", Host: "192.0.2.10"}); err != nil { // leak-allow: test address
+		t.Fatal(err)
+	}
+	csrf, cookie := csrfPair(t, srv.Handler())
+	form := url.Values{"csrf": {csrf}, "console_host": {"192.0.2.20"}, "api_key": {""}} // leak-allow: test address
+	req := httptest.NewRequest(http.MethodPost, "/deployments/"+p.ID+"/protect", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "Enter the API key again") {
+		t.Fatalf("host change = %d %s", rr.Code, rr.Body.String())
+	}
+	settings, ok, err := st.Protect(p.ID)
+	if err != nil || !ok || settings.Host != "192.0.2.10" || settings.APIKey != "old-key" {
+		t.Fatalf("protect settings changed: %+v %v %v", settings, ok, err)
 	}
 }

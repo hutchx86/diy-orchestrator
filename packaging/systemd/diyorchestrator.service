@@ -10,7 +10,7 @@ Type=simple
 User=diyorchestrator
 Group=diyorchestrator
 UMask=0077
-StateDirectory=diyorchestrator
+StateDirectory=diy-orchestrator
 StateDirectoryMode=0700
 Environment=DIY_ORCH_CONFIG=/etc/diy-orchestrator/env
 ExecStart=/usr/local/bin/diyorchestrator

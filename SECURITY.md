@@ -30,7 +30,7 @@ CSRF bypass, OIDC token verification, session-cookie forgery, rate-limit
 bypass, request smuggling, path traversal, unsafe defaults, missing security
 headers, and audit-log gaps.
 
-Out of scope: exposure caused by `-allow-plaintext` or dev mode on a public
+Out of scope: exposure caused by `DIY_ORCH_ALLOW_PLAINTEXT=1` on a public
 interface, damage caused by a valid key posting bad data or running an
 advertised control action, multi-tenant isolation between projects (every admin
 sees every project in v1), findings that require control of the orchestrator
@@ -69,7 +69,7 @@ to the audit log with the old and new expiry dates.
 1. Revoke the key in `/projects` or `POST .../keys/{keyID}/revoke`.
 2. Issue a replacement key and install it in the project's secret store.
 3. Check `audit.jsonl` for `report_unauthorized` and unexpected
-   `report_accepted` events around the exposure window.
+   `report_unauthorized`, `command_unauthorized` and `report_rate_limited` events around the exposure window.
 4. If the pepper leaked as well, rotate it. That invalidates every key and
    requires re-enrolling every project.
 

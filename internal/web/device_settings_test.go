@@ -106,6 +106,15 @@ func findQueuedAction(t *testing.T, srv *Server, projectID, action string) map[s
 	return nil
 }
 
+func deliveredAction(t *testing.T, srv *Server, projectID, action string) map[string]any {
+	t.Helper()
+	cmd, ok := srv.cfg.Control.Next(projectID)
+	if !ok || cmd.Action != action {
+		t.Fatalf("next command = %+v, want %s", cmd, action)
+	}
+	return cmd.Params
+}
+
 func TestDeviceSettingsCatalog(t *testing.T) {
 	for _, kind := range []string{"diy-port", "diy-key"} {
 		get, ok := controlAction(kind, "settings.get")
@@ -121,7 +130,7 @@ func TestDeviceSettingsCatalog(t *testing.T) {
 		for _, f := range set.Fields {
 			names[f.Name] = f.Type
 		}
-		if names["values"] != "text" || names["restart"] != "bool" {
+		if names["values"] != "secret" || names["restart"] != "bool" {
 			t.Errorf("%s settings.set fields = %+v", kind, set.Fields)
 		}
 		if _, ok := controlAction(kind, "settings.restart"); !ok {
@@ -195,7 +204,7 @@ func TestDeviceSettingsApplyQueuesChangedOnly(t *testing.T) {
 	if rr.Code != http.StatusSeeOther {
 		t.Fatalf("apply status = %d, body = %s", rr.Code, rr.Body.String())
 	}
-	params := findQueuedAction(t, srv, p.ID, "settings.set")
+	params := deliveredAction(t, srv, p.ID, "settings.set")
 	if params == nil {
 		t.Fatal("settings.set not queued")
 	}
@@ -230,7 +239,7 @@ func TestDeviceSettingsApplyBooleanOff(t *testing.T) {
 	if rr := settingsForm(t, srv.Handler(), p.ID, form); rr.Code != http.StatusSeeOther {
 		t.Fatalf("apply status = %d", rr.Code)
 	}
-	params := findQueuedAction(t, srv, p.ID, "settings.set")
+	params := deliveredAction(t, srv, p.ID, "settings.set")
 	raw, _ := params["values"].(string)
 	var values map[string]string
 	if err := json.Unmarshal([]byte(raw), &values); err != nil {
@@ -403,5 +412,32 @@ func TestDeviceSettingsModelCameraWarningWins(t *testing.T) {
 	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
 	if !strings.Contains(body, "Unpair all cameras to switch model") {
 		t.Fatal("camera warning is not shown")
+	}
+}
+
+func TestDeviceSettingsSecretIsRedactedInHistory(t *testing.T) {
+	now := time.Unix(0, 0)
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-secret", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart")
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+	h := srv.Handler()
+	form := url.Values{
+		"op":                     {"apply"},
+		"set_AIPORT_FACE_SECRET": {"super-secret-value"},
+	}
+	rr := settingsForm(t, h, p.ID, form)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("apply status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	if body := get(t, srv, "/deployments/"+p.ID).Body.String(); strings.Contains(body, "super-secret-value") {
+		t.Fatal("deployment page exposes the secret settings value")
+	}
+	params := findQueuedAction(t, srv, p.ID, "settings.set")
+	if params == nil {
+		t.Fatal("settings.set not queued")
+	}
+	if params["values"] != "[redacted]" {
+		t.Fatalf("queued values = %#v, want redacted", params["values"])
 	}
 }

@@ -114,12 +114,6 @@ func (s *Server) handleIntegrationToggle(w http.ResponseWriter, r *http.Request,
 			settingsError(w, r, "Cannot enable "+kind+" yet: "+reason)
 			return
 		}
-	}
-	if enabled {
-		if reason := s.integrations.Blocked(kind); reason != "" {
-			settingsError(w, r, "Cannot enable "+kind+" yet: "+reason)
-			return
-		}
 		if managed, ok := s.integrations.Managed(kind); ok {
 			if err := managed.Start(); err != nil {
 				settingsError(w, r, "Could not start "+kind+": "+err.Error())

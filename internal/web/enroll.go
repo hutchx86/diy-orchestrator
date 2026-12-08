@@ -106,8 +106,19 @@ func (s *Server) handleHostAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !s.limiter.allow("asset:" + remoteHost(r)) {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "too many asset requests", http.StatusTooManyRequests)
+		return
+	}
 	path := filepath.Join(s.cfg.HostBinDir, name)
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -115,7 +126,7 @@ func (s *Server) handleHostAsset(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	_, _ = w.Write(data)
+	http.ServeContent(w, r, name, info.ModTime(), file)
 }
 
 // quickInstallCommand builds the one line an operator runs on the target host.

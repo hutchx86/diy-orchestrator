@@ -70,6 +70,7 @@ func run(cfg config) error {
 		Address:        detectAddress(cfg.Endpoint),
 		Interval:       cfg.Interval,
 		StateDir:       cfg.StateDir,
+		ConfigFile:     cfg.ConfigPath,
 		CAFile:         cfg.CAFile,
 		HTTPClient:     client,
 		AllowPlaintext: cfg.AllowPlaintext,

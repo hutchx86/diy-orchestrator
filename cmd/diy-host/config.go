@@ -1,13 +1,13 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hutchx86/diy-orchestrator/internal/envfile"
 )
 
 // ConfigPath names the diy-host env file. It is the only environment setting
@@ -24,6 +24,7 @@ type config struct {
 	Version        string
 	CAFile         string
 	AllowPlaintext bool
+	ConfigPath     string
 }
 
 var knownHostKeys = map[string]bool{
@@ -85,6 +86,7 @@ func loadConfig() (config, error) {
 		Version:        get("DIY_HOST_VERSION"),
 		CAFile:         get("DIY_HOST_CA", "DIY_ORCHESTRATOR_CA"),
 		AllowPlaintext: envTrue(get("DIY_HOST_ALLOW_PLAINTEXT")),
+		ConfigPath:     path,
 	}
 	if cfg.StateDir == "" {
 		cfg.StateDir = defaultStateDir()
@@ -137,6 +139,9 @@ func loadEnvFile() (map[string]string, string, error) {
 	if info.IsDir() {
 		return nil, "", fmt.Errorf("%s is a directory", path)
 	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return nil, "", fmt.Errorf("%s is readable by group or others; use mode 0600", path)
+	}
 	values, err := parseEnvFile(path)
 	if err != nil {
 		return nil, "", err
@@ -145,81 +150,16 @@ func loadEnvFile() (map[string]string, string, error) {
 }
 
 func parseEnvFile(path string) (map[string]string, error) {
-	f, err := os.Open(path)
+	values, err := envfile.Parse(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	values := make(map[string]string)
-	scanner := bufio.NewScanner(f)
-	lineNo := 0
-	for scanner.Scan() {
-		lineNo++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
-		key, raw, ok := strings.Cut(line, "=")
-		if !ok {
-			return nil, fmt.Errorf("%s:%d: expected KEY=VALUE", path, lineNo)
-		}
-		key = strings.TrimSpace(key)
-		if !validEnvKey(key) {
-			return nil, fmt.Errorf("%s:%d: invalid key %q", path, lineNo, key)
-		}
+	for key := range values {
 		if (strings.HasPrefix(key, "DIY_HOST_") || strings.HasPrefix(key, "DIY_ORCHESTRATOR_")) && !knownHostKeys[key] {
-			return nil, fmt.Errorf("%s:%d: unknown key %q", path, lineNo, key)
+			return nil, fmt.Errorf("%s: unknown key %q", path, key)
 		}
-		if _, duplicate := values[key]; duplicate {
-			return nil, fmt.Errorf("%s:%d: duplicate key %q", path, lineNo, key)
-		}
-		value, err := envValue(strings.TrimSpace(raw))
-		if err != nil {
-			return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
-		}
-		values[key] = value
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
 	}
 	return values, nil
-}
-
-func envValue(raw string) (string, error) {
-	if raw == "" {
-		return "", nil
-	}
-	if raw[0] == '"' {
-		if len(raw) < 2 || raw[len(raw)-1] != '"' {
-			return "", errors.New("unterminated double-quoted value")
-		}
-		value, err := strconv.Unquote(raw)
-		if err != nil {
-			return "", err
-		}
-		return value, nil
-	}
-	if raw[0] == '\'' {
-		if len(raw) < 2 || raw[len(raw)-1] != '\'' {
-			return "", errors.New("unterminated single-quoted value")
-		}
-		return raw[1 : len(raw)-1], nil
-	}
-	return raw, nil
-}
-
-func validEnvKey(key string) bool {
-	if key == "" || (key[0] >= '0' && key[0] <= '9') {
-		return false
-	}
-	for _, r := range key {
-		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
-			continue
-		}
-		return false
-	}
-	return true
 }
 
 func envTrue(value string) bool {

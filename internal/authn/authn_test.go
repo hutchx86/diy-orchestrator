@@ -219,8 +219,11 @@ func TestLogoutRevokesSession(t *testing.T) {
 	first := loginCookie(t, m, h)
 	second := loginCookie(t, m, h)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	csrf := getCSRFCookie(t, h, "/auth/login")
+	req := httptest.NewRequest(http.MethodPost, "/auth/logout", strings.NewReader(url.Values{"csrf": {csrf.Value}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(first)
+	req.AddCookie(csrf)
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	if sessionValid(m, first) {
 		t.Fatal("logged-out session cookie is still accepted")
@@ -319,5 +322,66 @@ func TestInitialSetupCannotOverwrite(t *testing.T) {
 	}
 	if err := m.setPassword("attacker", "another-long-password", true); err == nil {
 		t.Fatal("a second initial setup overwrote the administrator")
+	}
+}
+
+func TestProvisionOIDCDoesNotJoinLocalAdminGroup(t *testing.T) {
+	m := testManager(t)
+	if err := m.SetPassword("admin", "a-long-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateGroup("admins", true); err != nil {
+		t.Fatal(err)
+	}
+	uid, err := m.ProvisionOIDC("sub-collision", "collision@example.test", "Collision", []string{"admins"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := m.Principal(uid)
+	if !ok {
+		t.Fatal("OIDC user has no principal")
+	}
+	if p.Admin {
+		t.Fatal("OIDC group name collision granted local admin")
+	}
+	for _, gid := range p.User.Groups {
+		if g, ok := m.Group(gid); ok && g.Name == "admins" {
+			t.Fatal("OIDC user was added to the local admins group")
+		}
+	}
+}
+
+func TestPasswordChangeOnlyEndsThatUsersSessions(t *testing.T) {
+	m := testManager(t)
+	if err := m.SetPassword("admin", "a-long-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	alice, err := m.CreateUser("alice", "Alice", "alice@example.test", "alice-password-123", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := m.NewSessionValue(alice.ID, alice.Email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceCookie := &http.Cookie{Name: sessionCookie, Value: value}
+	if !sessionValid(m, aliceCookie) {
+		t.Fatal("alice session is not valid before the admin password change")
+	}
+	admin, ok := m.PrincipalForSubject("admin")
+	if !ok {
+		t.Fatal("admin principal missing")
+	}
+	if err := m.ChangeUserPassword(admin.User.ID, "a-long-test-password", "another-long-password"); err != nil {
+		t.Fatal(err)
+	}
+	if !sessionValid(m, aliceCookie) {
+		t.Fatal("admin password change ended alice's session")
+	}
+	if err := m.ResetUserPassword(alice.ID, "new-alice-password-123", true); err != nil {
+		t.Fatal(err)
+	}
+	if sessionValid(m, aliceCookie) {
+		t.Fatal("alice session survived her own password reset")
 	}
 }

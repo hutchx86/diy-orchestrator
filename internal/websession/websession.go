@@ -20,6 +20,7 @@ type Session struct {
 	// Generation must match the issuer's current generation; bumping it
 	// ends every session at once.
 	Generation uint64    `json:"gen,omitempty"`
+	UserEpoch  uint64    `json:"uepoch,omitempty"`
 	Subject    string    `json:"sub"`
 	Email      string    `json:"email"`
 	Expiry     time.Time `json:"exp"`

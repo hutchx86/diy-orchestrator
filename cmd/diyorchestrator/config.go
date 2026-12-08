@@ -1,17 +1,18 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/internal/envfile"
 	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 )
 
@@ -166,6 +167,9 @@ func loadConfig() (config, error) {
 		Pepper:              get("DIY_ORCHESTRATOR_PEPPER"),
 		SessionKey:          get("DIY_ORCHESTRATOR_SESSION_KEY"),
 	}
+	if cfg.IntegrationDir == "" {
+		cfg.IntegrationDir = defaultIntegrationDir()
+	}
 	_, cfg.StateDirSet = os.LookupEnv("DIY_ORCH_STATE_DIR")
 	if cfg.StateDir == "" {
 		cfg.StateDir = defaultStateDir()
@@ -269,6 +273,9 @@ func (c config) validate() error {
 			return errors.New("DIY_ORCH_ALLOW_PLAINTEXT is only valid with DIY_ORCH_PROTOCOL=http")
 		}
 	case "proxy":
+		if !isLoopbackListen(c.Listen) {
+			return errors.New("DIY_ORCH_PROTOCOL=proxy requires a loopback DIY_ORCH_LISTEN; keep the proxy on the same host")
+		}
 		if u.Scheme != "https" {
 			return fmt.Errorf("DIY_ORCH_PROTOCOL=proxy requires an https:// DIY_ORCH_PUBLIC_URL, got %s", u.Scheme)
 		}
@@ -350,7 +357,7 @@ func loadDotEnv() (map[string]string, string, error) {
 		return nil, "", fmt.Errorf("%s is a directory", path)
 	}
 	if info.Mode().Perm()&0o077 != 0 {
-		log.Printf("warning: %s is readable by group or others; use mode 0600", path)
+		return nil, "", fmt.Errorf("%s is readable by group or others; use mode 0600", path)
 	}
 	values, err := parseDotEnv(path)
 	if err != nil {
@@ -360,81 +367,29 @@ func loadDotEnv() (map[string]string, string, error) {
 }
 
 func parseDotEnv(path string) (map[string]string, error) {
-	f, err := os.Open(path)
+	values, err := envfile.Parse(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	values := make(map[string]string)
-	scanner := bufio.NewScanner(f)
-	lineNo := 0
-	for scanner.Scan() {
-		lineNo++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
-		key, raw, ok := strings.Cut(line, "=")
-		if !ok {
-			return nil, fmt.Errorf("%s:%d: expected KEY=VALUE", path, lineNo)
-		}
-		key = strings.TrimSpace(key)
-		if !validEnvKey(key) {
-			return nil, fmt.Errorf("%s:%d: invalid key %q", path, lineNo, key)
-		}
+	for key := range values {
 		if strings.HasPrefix(key, "DIY_") && !knownEnvKeys[key] {
-			return nil, fmt.Errorf("%s:%d: unknown key %q", path, lineNo, key)
+			return nil, fmt.Errorf("%s: unknown key %q", path, key)
 		}
-		if _, duplicate := values[key]; duplicate {
-			return nil, fmt.Errorf("%s:%d: duplicate key %q", path, lineNo, key)
-		}
-		value, err := dotEnvValue(strings.TrimSpace(raw))
-		if err != nil {
-			return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
-		}
-		values[key] = value
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
 	}
 	return values, nil
 }
 
-func dotEnvValue(raw string) (string, error) {
-	if raw == "" {
-		return "", nil
+func defaultIntegrationDir() string {
+	candidates := []string{"/etc/diy-orchestrator/integrations", "/usr/local/share/diy-orchestrator/integrations"}
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "integrations"))
 	}
-	if raw[0] == '"' {
-		if len(raw) < 2 || raw[len(raw)-1] != '"' {
-			return "", errors.New("unterminated double-quoted value")
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate
 		}
-		value, err := strconv.Unquote(raw)
-		if err != nil {
-			return "", err
-		}
-		return value, nil
 	}
-	if raw[0] == '\'' {
-		if len(raw) < 2 || raw[len(raw)-1] != '\'' {
-			return "", errors.New("unterminated single-quoted value")
-		}
-		return raw[1 : len(raw)-1], nil
-	}
-	return raw, nil
-}
-
-func validEnvKey(key string) bool {
-	if key == "" || (key[0] >= '0' && key[0] <= '9') {
-		return false
-	}
-	for _, r := range key {
-		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
-			continue
-		}
-		return false
-	}
-	return true
+	return ""
 }
 
 func isLoopbackListen(listen string) bool {

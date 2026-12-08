@@ -1,8 +1,8 @@
 # diy-orchestrator API v1
 
 The orchestrator is a push receiver. It issues a report key per project, the
-project posts a monitoring report to the orchestrator, and the orchestrator
-renders the last report. There is no device polling and no write path.
+project posts a monitoring report, and the orchestrator renders the last report.
+It also serves a control channel: a control key polls commands and posts results.
 
 Base URL: `https://orchestrator.example` (or the `DIY_ORCH_PUBLIC_URL` value). Every
 API path below is relative to it.
@@ -14,7 +14,7 @@ Two independent mechanisms:
 | Caller | Mechanism | Credential |
 | --- | --- | --- |
 | A project posting a report | Bearer token | A report key |
-| A human or admin tool | OIDC session, or dev mode on loopback | Authentik login or local dev |
+| A human or admin tool | Local administrator session or OIDC | Session cookie or Authentik login |
 | A JSON admin client | OIDC session plus CSRF token | Session cookie and `X-CSRF-Token` |
 
 The report key is bound to one project. It is not a user credential and it
@@ -370,7 +370,7 @@ the orchestrator ignore unknown fields.
 
 ## Admin API
 
-All admin endpoints require the OIDC session, or dev mode on loopback. All
+All admin endpoints require a local administrator session or OIDC. All
 state-changing requests also require a CSRF token.
 
 ### Get a CSRF token
@@ -475,7 +475,7 @@ Every JSON error has this shape:
 | `unknown_integration` | 422 | The integration kind is not installed |
 | `rate_limited` | 429 | Per-key report rate exceeded |
 | `integration_not_loaded` | 503 | The integration is installed but not loaded |
-| `auth_not_configured` | 503 | No OIDC and no dev mode |
+| `auth_not_configured` | 503 | No authentication manager is configured |
 | `internal` | 500 | Server-side failure |
 
 ## Rate limits
@@ -550,7 +550,7 @@ Agent endpoints:
 | GET | `/api/v1/commands` | control key | Fetch the next pending command, or `204` |
 | POST | `/api/v1/commands/{id}/result` | control key | Post `succeeded` or `failed` |
 
-Admin endpoints, behind OIDC or dev mode plus CSRF:
+Admin endpoints, behind a local administrator session or OIDC, plus CSRF:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -630,9 +630,9 @@ What the implementation does:
   command finishes, and each project keeps at most 100 finished commands.
 - **Protect pinning**: the API key is only sent to the console saved with it.
   Settings saved before pinning must be saved again.
-- **Audit log**: append-only JSON lines for project creation, key creation,
-  rotation, revocation, accepted reports, rejected auth and rate limits. No
-  tokens or hashes.
+- **Audit log**: append-only JSON lines for project and key lifecycle events,
+  rejected authentication and rate limits. Accepted high-volume reports are not
+  logged. No tokens or hashes.
 - **File permissions**: state directory `0700`, `projects.json`, report files,
   `orchestrator.db` (and its WAL sidecars), `protect/<project-id>.json`, pepper
   and session key `0600`. Atomic writes with `fsync`.
@@ -648,8 +648,6 @@ Out of scope for v1:
 - Querying or exporting the stored sample history through the API. The UI reads
   a bounded tail per project; the database keeps raw rows for the retention
   window.
-- A write or command channel. The API is monitoring-only.
-- Key scopes beyond `report:write`.
 - Hardware-backed key storage. The pepper and session key are files.
 
 ## Examples

@@ -17,6 +17,13 @@ import (
 
 const maxReportBytes = 256 << 10
 
+func (s *Server) auditAuthFailure(r *http.Request, event string, fields map[string]any) {
+	if s.authFailures != nil && !s.authFailures.allow("auth:"+remoteHost(r)) {
+		return
+	}
+	s.cfg.Store.Audit(event, fields)
+}
+
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	token, ok := bearerToken(r)
 	if !ok {
@@ -27,13 +34,12 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	project, key, err := s.cfg.Store.Authenticate(token, now, apikey.ScopeReport)
 	if err != nil {
 		id, _, _ := apikey.Parse(token)
-		s.cfg.Store.Audit("report_unauthorized", map[string]any{
+		s.auditAuthFailure(r, "report_unauthorized", map[string]any{
 			"remote": remoteHost(r), "key_id": id,
 		})
 		writeUnauthorized(w)
 		return
 	}
-	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
 	if !s.limiter.allow(key.ID) {
 		s.cfg.Store.Audit("report_rate_limited", map[string]any{
 			"remote": remoteHost(r), "project_id": project.ID, "key_id": key.ID,
@@ -84,6 +90,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
 	if d.CollectedAt.IsZero() {
 		d.CollectedAt = now
 	}
@@ -124,10 +131,14 @@ func (s *Server) handleFleetJSON(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (s *Server) handleListProjects(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	projects := s.cfg.Store.Snapshot()
+	if r.URL.Query().Get("include_masked") != "1" {
+		projects = s.loadedProjects(projects)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"schema":   "diy.orchestrator.projects/v1",
-		"projects": s.cfg.Store.Snapshot(),
+		"projects": projects,
 	})
 }
 

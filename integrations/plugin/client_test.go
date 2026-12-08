@@ -49,12 +49,13 @@ func TestPluginHelperProcess(t *testing.T) {
 func helperConfig(t *testing.T, providers ...string) Config {
 	t.Helper()
 	return Config{
-		Kind:      "diy-test",
-		Command:   os.Args[0],
-		Args:      []string{"-test.run=^TestPluginHelperProcess$"},
-		Dir:       ".",
-		Providers: providers,
-		Env:       []string{helperEnv + "=1"},
+		Kind:          "diy-test",
+		Command:       os.Args[0],
+		Args:          []string{"-test.run=^TestPluginHelperProcess$"},
+		Dir:           ".",
+		Providers:     providers,
+		AllowExternal: true,
+		Env:           []string{helperEnv + "=1"},
 	}
 }
 

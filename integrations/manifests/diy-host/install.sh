@@ -146,7 +146,8 @@ else
 fi
 
 say "redeeming enrollment token"
-# The token goes to curl on stdin, so it never appears in a process listing.
+# The token reaches curl on stdin. The outer installer invocation still carries it
+# in argv and shell history, so run this from a private shell and clear history after.
 RESP="$(printf '{"token":"%s"}' "$TOKEN" | curl_ca -fsS --max-time 20 -X POST "$ORCH/api/v1/enroll" \
     -H 'Content-Type: application/json' \
     --data-binary @-)" \

@@ -172,7 +172,7 @@ effect immediately: the nav, deployment catalog, routes and masking all follow
 the registry. The choice is written to `<state-dir>/integrations.json`, so it
 survives a restart.
 
-`DIY_ORCH_DISABLE_INTEGRATIONS` and `DIY_ORCH_DISABLE_INTEGRATIONS` only seed that file
+`DIY_ORCH_DISABLE_INTEGRATIONS` only seeds that file
 on the first run. Once the file exists it is authoritative and the flag is
 ignored with a log line. Delete the file to seed again.
 

@@ -62,7 +62,6 @@ type HostInstall struct {
 	QueuedAt time.Time `json:"queued_at"`
 }
 
-// Project is the persisted enrollment record.
 // Access levels, ordered from read-only to destructive.
 const (
 	AccessView         = "view"
@@ -79,6 +78,7 @@ type AccessGrant struct {
 	CanDeploy bool   `json:"can_deploy,omitempty"`
 }
 
+// Project is the persisted enrollment record.
 type Project struct {
 	ID           string       `json:"id"`
 	Name         string       `json:"name"`
@@ -374,6 +374,9 @@ func (s *Store) AddKey(projectID, name string, scopes []string, ttl time.Duratio
 	}
 	if len(scopes) == 0 {
 		scopes = []string{apikey.ScopeReport}
+	}
+	if len(scopes) > 1 {
+		return ProjectView{}, "", fmt.Errorf("%w: a key carries exactly one scope", ErrInvalid)
 	}
 	for _, scope := range scopes {
 		if !apikey.ValidScope(scope) {
@@ -672,22 +675,25 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 	at := now.UTC()
 	collected := d.CollectedAt.UTC()
 	prevReport, prevLast, prevUsed := proj.Report, proj.LastReportAt, key.LastUsedAt
-	prevOutage := proj.LastOutage
+	prevOutage, prevKind := proj.LastOutage, proj.Kind
 	prevHistory, prevTimes := proj.History, proj.HistoryTimes
+	if proj.Kind == "" {
+		proj.Kind = d.Kind
+	}
 	latest := proj.Report == nil || !collected.Before(proj.Report.CollectedAt)
 	if latest {
 		stored := d
 		stored.Samples = nil
 		proj.Report = &stored
+		proj.LastReportAt = &at
+		if d.Outage != nil {
+			proj.LastOutage = d.Outage
+		}
 	}
-	proj.LastReportAt = &at
 	key.LastUsedAt = &at
-	if d.Outage != nil {
-		proj.LastOutage = d.Outage
-	}
 	restore := func() {
 		proj.Report, proj.LastReportAt, key.LastUsedAt = prevReport, prevLast, prevUsed
-		proj.LastOutage = prevOutage
+		proj.LastOutage, proj.Kind = prevOutage, prevKind
 		proj.History, proj.HistoryTimes = prevHistory, prevTimes
 	}
 
@@ -697,12 +703,10 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 		restore()
 		return fmt.Errorf("store: begin sample write: %w", err)
 	}
-	for _, sample := range samples {
-		if err := s.insertSamples(tx, projectID, sample.at, at, sample.metrics); err != nil {
-			tx.Rollback()
-			restore()
-			return err
-		}
+	if err := s.insertSamples(tx, projectID, samples, at); err != nil {
+		tx.Rollback()
+		restore()
+		return err
 	}
 	if latest {
 		if err := s.saveReportLocked(proj); err != nil {
@@ -728,22 +732,21 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 	return nil
 }
 
-func (s *Store) insertSamples(tx *sql.Tx, projectID string, collected, received time.Time, metrics map[string]float64) error {
+func (s *Store) insertSamples(tx *sql.Tx, projectID string, samples []reportSample, received time.Time) error {
 	stmt, err := tx.Prepare(`INSERT INTO samples (project_id, collected_at, metric, value)
 VALUES (?, ?, ?, ?)
 ON CONFLICT(project_id, metric, collected_at) DO UPDATE SET value = excluded.value`)
 	if err != nil {
 		return fmt.Errorf("store: prepare sample insert: %w", err)
 	}
-	ts := collected.UnixNano()
-	for metric, value := range metrics {
-		if _, err := stmt.Exec(projectID, ts, metric, value); err != nil {
-			stmt.Close()
-			return fmt.Errorf("store: insert sample: %w", err)
+	defer stmt.Close()
+	for _, sample := range samples {
+		ts := sample.at.UnixNano()
+		for metric, value := range sample.metrics {
+			if _, err := stmt.Exec(projectID, ts, metric, value); err != nil {
+				return fmt.Errorf("store: insert sample: %w", err)
+			}
 		}
-	}
-	if err := stmt.Close(); err != nil {
-		return fmt.Errorf("store: close sample insert: %w", err)
 	}
 	cutoff := received.Add(-s.opts.SampleRetention).UnixNano()
 	if _, err := tx.Exec(`DELETE FROM samples WHERE collected_at < ?`, cutoff); err != nil {
@@ -858,7 +861,11 @@ func (s *Store) MaybeRenewExpiry(projectID, keyID string, now time.Time) (time.T
 	if now.After(*key.ExpiresAt) {
 		return *key.ExpiresAt, false
 	}
-	newExpiry := now.Add(s.opts.KeyTTL)
+	renewFor := s.opts.KeyTTL
+	if lifetime := key.ExpiresAt.Sub(key.CreatedAt); lifetime > 0 && lifetime < renewFor {
+		renewFor = lifetime
+	}
+	newExpiry := now.Add(renewFor)
 	if !newExpiry.After(*key.ExpiresAt) {
 		return *key.ExpiresAt, false
 	}

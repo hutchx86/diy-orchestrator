@@ -108,9 +108,25 @@ func TestConfigProxyRequiresTrustedProxies(t *testing.T) {
 	if err := base.validate(); err != nil {
 		t.Fatalf("proxy with trusted proxies: %v", err)
 	}
+	base.Listen = "0.0.0.0:8095"
+	if err := base.validate(); err == nil {
+		t.Fatal("proxy mode accepted a non-loopback listener")
+	}
+	base.Listen = "127.0.0.1:8095"
 	base.TLSCert, base.TLSKey = "cert.pem", "key.pem"
 	if err := base.validate(); err == nil {
 		t.Fatal("proxy with local TLS was accepted")
+	}
+}
+
+func TestConfigRejectsWorldReadableFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(path, []byte("DIY_ORCH_LISTEN=127.0.0.1:8095\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIY_ORCH_CONFIG", path)
+	if _, _, err := loadDotEnv(); err == nil {
+		t.Fatal("world-readable config was accepted")
 	}
 }
 

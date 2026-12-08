@@ -126,14 +126,14 @@ func TestRetryKeysRevokedOnlyAfterSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldKey := dep.Keys[0].ID
-	srv.rememberRetryKeys("cmd-fail", dep.ID, []string{oldKey}, "test")
+	srv.rememberRetryKeys("cmd-fail", dep.ID, []string{oldKey}, nil, "test")
 	srv.finishRetryKeys("cmd-fail", false)
 	still, _ := st.Get(dep.ID)
 	if still.Keys[0].RevokedAt != nil {
 		t.Fatal("failed retry revoked the running key")
 	}
 
-	srv.rememberRetryKeys("cmd-ok", dep.ID, []string{oldKey}, "test")
+	srv.rememberRetryKeys("cmd-ok", dep.ID, []string{oldKey}, nil, "test")
 	srv.finishRetryKeys("cmd-ok", true)
 	revoked, _ := st.Get(dep.ID)
 	if revoked.Keys[0].RevokedAt == nil {

@@ -5,7 +5,7 @@ Guidance for coding agents working in this repository. Read `README.md` and
 
 ## Build and verify
 
-`go.mod` selects Go 1.25 or newer. The host may have an older system compiler,
+`go.mod` selects Go 1.26 or newer. The host may have an older system compiler,
 so the first command can download a toolchain. An offline cache may require
 `GOTOOLCHAIN=go1.26.11`.
 
@@ -35,7 +35,7 @@ Live smoke test, no device required:
 - `integrations/`: the integration contract and one package per built-in
   integration (`diykey`, `diyport`, `diysdwan`, `diyswitch`, `diyphone`).
   Metadata, action catalogs, installers, site and camera views live there.
-  `integrations/builtin` assembles the set the binaries use.
+  `integrations/manifests` is the production catalog; `integrations/builtin` remains for tests and sidecars.
 - `integrations/spec/`: manifest loader for drop-in integrations. The contract
   is `docs/integrations.md`; a sample lives in `examples/integrations/`.
 - `internal/apikey/`: key format, generation, HMAC digest, constant-time verify.
@@ -101,7 +101,7 @@ Do not weaken these without an explicit maintainer decision:
   tags.
 - Handle errors at boundaries and fail loudly. Never swallow an error or add a
   silent fallback. Validate a report before storing it.
-- Prefer the standard library. `go-oidc` and `oauth2` are the only non-stdlib
+- Prefer the standard library. `go-oidc`, `oauth2` and `modernc.org/sqlite` are the non-stdlib
   runtime dependencies; justify anything new.
 - Add a regression test for every fix.
 

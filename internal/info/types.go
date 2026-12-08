@@ -15,7 +15,7 @@ const SchemaV1 = "diy.info/v1"
 // A report can carry a bounded history of buffered samples. The store prunes
 // by SampleRetention; these caps keep the payload below the 256 KiB body limit.
 const (
-	maxReportSamples   = 480
+	MaxReportSamples   = 480
 	maxSampleMetrics   = 64
 	maxReportSampleAge = 7 * 24 * time.Hour
 )
@@ -130,8 +130,8 @@ func (d *DeviceInfo) Validate() error {
 	if !validHealth[d.Instance.Health] {
 		return fmt.Errorf("instance.health: invalid %q", d.Instance.Health)
 	}
-	if len(d.Samples) > maxReportSamples {
-		return fmt.Errorf("samples: %d exceeds %d", len(d.Samples), maxReportSamples)
+	if len(d.Samples) > MaxReportSamples {
+		return fmt.Errorf("samples: %d exceeds %d", len(d.Samples), MaxReportSamples)
 	}
 	reference := d.CollectedAt.UTC()
 	if reference.IsZero() {

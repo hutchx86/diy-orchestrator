@@ -111,7 +111,7 @@ func TestValidateRejectsBadBufferedSamples(t *testing.T) {
 			d.Samples[0].CollectedAt = d.CollectedAt.Add(-8 * 24 * time.Hour)
 		},
 		"too many": func(d *DeviceInfo) {
-			d.Samples = make([]Sample, maxReportSamples+1)
+			d.Samples = make([]Sample, MaxReportSamples+1)
 			for i := range d.Samples {
 				d.Samples[i] = Sample{CollectedAt: d.CollectedAt.Add(-time.Duration(i+1) * time.Second),
 					Metrics: map[string]float64{"cpu.percent": 1}}

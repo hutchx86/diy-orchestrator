@@ -1,5 +1,5 @@
 // Package demo seeds a store with three synthetic projects for UI work. It is
-// only reachable through -mock.
+// only reachable through DIY_ORCH_MOCK=1.
 package demo
 
 import (

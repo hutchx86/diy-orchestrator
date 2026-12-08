@@ -70,6 +70,7 @@ type User struct {
 	Disabled           bool      `json:"disabled,omitempty"`
 	Source             string    `json:"source,omitempty"` // local | oidc
 	OIDCSubject        string    `json:"oidc_subject,omitempty"`
+	SessionEpoch       uint64    `json:"session_epoch,omitempty"`
 	Groups             []string  `json:"groups,omitempty"`
 	CreatedAt          time.Time `json:"created_at,omitempty"`
 }
@@ -305,6 +306,28 @@ func (m *Manager) load() error {
 		if u.Admin && !u.Disabled {
 			hasAdmin = true
 			break
+		}
+	}
+	if !hasAdmin {
+		adminGroups := make(map[string]bool)
+		for _, g := range cfg.Groups {
+			if g.Admin {
+				adminGroups[g.ID] = true
+			}
+		}
+		for _, u := range cfg.Users {
+			if u.Disabled {
+				continue
+			}
+			for _, gid := range u.Groups {
+				if adminGroups[gid] {
+					hasAdmin = true
+					break
+				}
+			}
+			if hasAdmin {
+				break
+			}
 		}
 	}
 	if !hasAdmin && len(cfg.Users) > 0 {
@@ -544,6 +567,9 @@ func (m *Manager) ResetUserPassword(id, password string, temporary bool) error {
 	}
 	m.cfg.Users[idx].PasswordHash = hash
 	m.cfg.Users[idx].MustChangePassword = temporary
+	// A reset invalidates this user's sessions. The source conversion is an
+	// explicit administrative choice; keep it, but do not end other users.
+	m.cfg.Users[idx].SessionEpoch++
 	if m.cfg.Users[idx].Source == "oidc" && m.cfg.Users[idx].PasswordHash != "" {
 		m.cfg.Users[idx].Source = "local"
 	}
@@ -805,8 +831,12 @@ func (m *Manager) ProvisionOIDC(subject, email, name string, oidcGroups []string
 		if name == "" {
 			continue
 		}
-		gidx := m.groupNameIndexLocked(name)
+		gidx := m.oidcGroupNameIndexLocked(name)
 		if gidx < 0 {
+			if local := m.groupNameIndexLocked(name); local >= 0 && m.cfg.Groups[local].Source != "oidc" {
+				m.log("oidc_group_collision", u.Username)
+				continue
+			}
 			m.cfg.Groups = append(m.cfg.Groups, Group{ID: newID("g_"), Name: name, Source: "oidc"})
 			gidx = len(m.cfg.Groups) - 1
 		}
@@ -856,6 +886,15 @@ func (m *Manager) groupNameIndexLocked(name string) int {
 	return -1
 }
 
+func (m *Manager) oidcGroupNameIndexLocked(name string) int {
+	for i, g := range m.cfg.Groups {
+		if g.Source == "oidc" && strings.EqualFold(g.Name, name) {
+			return i
+		}
+	}
+	return -1
+}
+
 func (m *Manager) usernameTakenLocked(username, exceptID string) bool {
 	for _, u := range m.cfg.Users {
 		if u.ID != exceptID && strings.EqualFold(u.Username, username) {
@@ -882,10 +921,6 @@ func (m *Manager) activeUserAdminsLocked() int {
 		}
 	}
 	return n
-}
-
-func (m *Manager) hasActiveAdminLocked() bool {
-	return m.activeUserAdminsLocked() > 0
 }
 
 // effectiveAdminExistsLocked counts user admins and members of admin groups.
@@ -1196,9 +1231,9 @@ func (m *Manager) ChangeUserPassword(userID, current, password string) error {
 	}
 	m.cfg.Users[idx].PasswordHash = newHash
 	m.cfg.Users[idx].MustChangePassword = false
-	// A credential change ends every session, matching the original single
-	// admin behaviour. The caller can mint a fresh session for the actor.
-	m.cfg.SessionGeneration++
+	// A credential change ends this user's sessions. The caller mints a fresh
+	// session for the actor; other users stay signed in.
+	m.cfg.Users[idx].SessionEpoch++
 	return m.saveLocked()
 }
 
@@ -1206,23 +1241,25 @@ func (m *Manager) ChangeUserPassword(userID, current, password string) error {
 // verified for unknown or OIDC-only accounts so timing does not reveal them.
 func (m *Manager) authenticate(username, password string) (User, bool) {
 	m.mu.RLock()
-	var found *User
+	var found User
+	okFound := false
 	for i := range m.cfg.Users {
 		if strings.EqualFold(m.cfg.Users[i].Username, username) {
-			found = &m.cfg.Users[i]
+			found = m.cfg.Users[i]
+			okFound = true
 			break
 		}
 	}
 	hash := m.dummyHash
-	if found != nil && found.PasswordHash != "" {
+	if okFound && found.PasswordHash != "" {
 		hash = found.PasswordHash
 	}
 	m.mu.RUnlock()
 	ok := m.verify(hash, password)
-	if !ok || found == nil || found.PasswordHash == "" || found.Disabled {
+	if !ok || !okFound || found.PasswordHash == "" || found.Disabled {
 		return User{}, false
 	}
-	return *found, true
+	return found, true
 }
 
 func (m *Manager) SetLocalDisabled(disabled bool, oidcActive bool) error {
@@ -1312,7 +1349,7 @@ func verifyPassword(encoded, password string) bool {
 
 // Register installs the local setup, login and logout routes on a mux.
 func (m *Manager) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /auth/login", m.loginPageHandler)
+	mux.HandleFunc("GET /auth/login", m.LoginPageHandler)
 	mux.HandleFunc("POST /auth/login", m.loginPostHandler)
 	mux.HandleFunc("GET /auth/setup", m.setupPageHandler)
 	mux.HandleFunc("POST /auth/setup", m.setupPostHandler)
@@ -1477,6 +1514,10 @@ func (m *Manager) passwordPostHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) logoutHandler(w http.ResponseWriter, r *http.Request) {
+	if !m.checkCSRF(r) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
 	if s, ok := m.session(r); ok {
 		if err := m.revoke(s); err != nil {
 			http.Error(w, "could not end the session", http.StatusInternalServerError)
@@ -1509,9 +1550,11 @@ func (m *Manager) NewSessionValue(subject, email string) (string, error) {
 	// Accept a username as well as a user ID so pre-upgrade cookies and
 	// tests that sign a username keep resolving to the account.
 	uid, uemail := subject, email
+	var epoch uint64
 	for _, u := range m.cfg.Users {
 		if u.ID == subject || strings.EqualFold(u.Username, subject) {
 			uid = u.ID
+			epoch = u.SessionEpoch
 			if uemail == "" {
 				uemail = u.Email
 			}
@@ -1520,7 +1563,7 @@ func (m *Manager) NewSessionValue(subject, email string) (string, error) {
 	}
 	m.mu.RUnlock()
 	return websession.Sign(m.sessionKey, websession.Session{
-		ID: id, Generation: gen, Subject: uid, Email: uemail,
+		ID: id, Generation: gen, UserEpoch: epoch, Subject: uid, Email: uemail,
 		Expiry: m.now().Add(sessionTTL),
 	})
 }
@@ -1560,6 +1603,10 @@ func (m *Manager) session(r *http.Request) (websession.Session, bool) {
 		return websession.Session{}, false
 	}
 	if _, revoked := m.cfg.RevokedSessions[s.ID]; revoked {
+		return websession.Session{}, false
+	}
+	idx := m.userIndexLocked(s.Subject)
+	if idx < 0 || m.cfg.Users[idx].Disabled || m.cfg.Users[idx].SessionEpoch != s.UserEpoch {
 		return websession.Session{}, false
 	}
 	return s, true
@@ -1674,7 +1721,7 @@ func (m *Manager) csrfToken(w http.ResponseWriter, r *http.Request) (string, err
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: csrfCookie, Value: token, Path: "/auth", HttpOnly: true,
-		Secure: m.secure, SameSite: http.SameSiteLaxMode, MaxAge: 600,
+		Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: 600,
 	})
 	return token, nil
 }
@@ -1751,7 +1798,7 @@ const passwordTemplate = `<!doctype html>
 <label>Confirm new password<input name="confirm" type="password" autocomplete="new-password" minlength="12" required></label>
 <button class="btn primary" type="submit">Update password</button>
 </form>
-<form method="post" action="/auth/logout"><button class="btn ghost" type="submit">Sign out</button></form>
+<form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn ghost" type="submit">Sign out</button></form>
 </section>
 </main>
 </body>
