@@ -91,13 +91,10 @@ func cameraEndpoint(value string) (string, error) {
 		}
 		value = u.Host
 	}
-	if host, port, err := net.SplitHostPort(value); err == nil {
-		if port == "7442" {
-			value = host
-		}
-	} else if strings.HasSuffix(value, ":7442") {
-		value = strings.TrimSuffix(value, ":7442")
+	if host, port, err := net.SplitHostPort(value); err == nil && port == "7442" {
+		value = host
 	}
+	value = strings.TrimSuffix(value, ":7442")
 	if value == "" {
 		return "", fmt.Errorf("protect: console host is empty")
 	}

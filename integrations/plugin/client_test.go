@@ -104,7 +104,7 @@ func TestClientRoundTripAndLifecycle(t *testing.T) {
 	}
 
 	var panels PanelsResult
-	if err := client.Call(MethodPanels, PanelsParams{Project: params.Project}, &panels, 2*time.Second); err != nil {
+	if err := client.Call(MethodPanels, PanelsParams(params), &panels, 2*time.Second); err != nil {
 		t.Fatalf("panels: %v", err)
 	}
 	if len(panels.Panels) != 1 || panels.Panels[0].Title != "Widgets" {
@@ -112,7 +112,7 @@ func TestClientRoundTripAndLifecycle(t *testing.T) {
 	}
 
 	var inference InferenceResult
-	if err := client.Call(MethodInference, InferenceParams{Project: params.Project}, &inference, 2*time.Second); err != nil {
+	if err := client.Call(MethodInference, InferenceParams(params), &inference, 2*time.Second); err != nil {
 		t.Fatalf("inference: %v", err)
 	}
 	if inference.Inference == nil || inference.Inference.Title != "Inference" {

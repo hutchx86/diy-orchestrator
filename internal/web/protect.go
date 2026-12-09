@@ -229,10 +229,10 @@ func (s *Server) invalidateProtect(projectID string) {
 func validateProtectHost(value string) error {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return fmt.Errorf("Protect console host is required.")
+		return fmt.Errorf("protect console host is required")
 	}
 	if strings.Contains(value, "://") || strings.ContainsAny(value, "/?#@") {
-		return fmt.Errorf("Protect console must be a host or host:port, not a URL.")
+		return fmt.Errorf("protect console must be a host or host:port, not a URL")
 	}
 	host := value
 	if h, _, err := net.SplitHostPort(value); err == nil {
@@ -241,31 +241,14 @@ func validateProtectHost(value string) error {
 		host = strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")
 	}
 	if strings.EqualFold(host, "localhost") {
-		return fmt.Errorf("Protect console must not be loopback.")
+		return fmt.Errorf("protect console must not be loopback")
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		if ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
-			return fmt.Errorf("Protect console address is not routable.")
+			return fmt.Errorf("protect console address is not routable")
 		}
 	}
 	return nil
-}
-
-func consoleHost(project store.ProjectView) string {
-	if project.Report == nil {
-		return ""
-	}
-	for _, st := range project.Report.States {
-		if st.Key != "console" {
-			continue
-		}
-		value := strings.TrimSpace(fmt.Sprint(st.Value))
-		if value == "" || strings.EqualFold(value, "unset") {
-			return ""
-		}
-		return value
-	}
-	return ""
 }
 
 func (s *Server) handleProtectSettings(w http.ResponseWriter, r *http.Request) {

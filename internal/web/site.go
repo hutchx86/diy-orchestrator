@@ -16,7 +16,6 @@ import (
 type siteView = integrations.Site
 type peerExposure = integrations.PeerExposure
 type exposurePolicy = integrations.ExposurePolicy
-type exposurePeerView = integrations.ExposurePeerView
 type exposureView = integrations.ExposureView
 type routeView = integrations.RouteView
 
