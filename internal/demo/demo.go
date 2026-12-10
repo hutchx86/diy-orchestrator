@@ -1,5 +1,5 @@
 // Package demo seeds a store with three synthetic projects for UI work. It is
-// only reachable through -mock.
+// only reachable through DIY_ORCH_MOCK=1.
 package demo
 
 import (
@@ -169,7 +169,7 @@ func port(tick float64) info.DeviceInfo {
 		Schema: info.SchemaV1,
 		Kind:   "diy-port",
 		Capabilities: []string{
-			"instance.create", "instance.restart", "instance.rename",
+			"instance.create", "instance.restart", "instance.model",
 			"instance.destroy", "instance.list",
 		},
 		Instance: info.Instance{

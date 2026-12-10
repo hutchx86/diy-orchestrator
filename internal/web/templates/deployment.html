@@ -9,7 +9,8 @@
     <div class="content">
       {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
       {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
-      {{with .Outage}}<div class="alert warn"><strong>Last relay outage:</strong> {{.Start}} to {{.End}} ({{.Duration}}, {{.Failures}} failed reports).{{if .LastError}} Last error: <code>{{.LastError}}</code>.{{end}}{{if .Restarted}} The agent restarted during the outage.{{end}}</div>{{end}}
+      {{with .Outage}}<div class="alert warn"><strong>Last report outage:</strong> {{.Start}} to {{.End}} ({{.Duration}}, {{.Failures}} failed reports).{{if .LastError}} Last error: <code>{{.LastError}}</code>.{{end}}{{if .Restarted}} The agent restarted during the outage.{{end}}</div>{{end}}
+      {{if not .CanEdit}}<div class="alert warn"><strong>View only.</strong> You can inspect this deployment but not change it.</div>{{end}}
 
       <section class="detail-card">
         <div class="detail-row">
@@ -26,7 +27,7 @@
         </div>
         <div class="meta-row">
           <span>Last report <b>{{.LastReport}}</b></span>
-          {{if .HostID}}<span>Host <b><a class="link" href="/hosts/{{.HostID}}" data-nav>{{if .HostName}}{{.HostName}}{{else}}{{.HostID}}{{end}}</a></b></span>{{end}}
+          {{if .HostID}}<span>Host <b>{{if $.Admin}}<a class="link" href="/hosts/{{.HostID}}" data-nav>{{if .HostName}}{{.HostName}}{{else}}{{.HostID}}{{end}}</a>{{else}}{{if .HostName}}{{.HostName}}{{else}}{{.HostID}}{{end}}{{end}}</b></span>{{end}}
           <span>Control keys <b>{{.ControlKeys}}</b></span>
           <span>{{.EntityLabel}} <b>{{.EntityCount}}</b></span>
           <span>Capabilities <b>{{len .Capabilities}}</b></span>
@@ -90,6 +91,17 @@
         {{if .AddInstance}}<div class="right"><a class="btn small" href="/deployments/{{.Project.ID}}/actions/instance.create" data-nav>Create another instance</a></div>{{end}}
       </div>
       {{if .Cameras}}
+      {{if .ShowProtectHint}}
+      <div class="alert warn protect-hint">
+        <span>Camera names are unavailable because no Protect API key is set. Add the console and key under Protect integration below.</span>
+        <form method="post" action="/deployments/{{.Project.ID}}/protect-hint" class="protect-hint-actions">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <button class="btn small ghost" type="submit" name="mode" value="later">Remind me next time</button>
+          <button class="btn small" type="submit" name="mode" value="never">Don't remind me again</button>
+        </form>
+      </div>
+      {{end}}
+      {{if .Protect.Error}}<div class="alert warn">{{.Protect.Error}}</div>{{end}}
       <div class="site-grid">
         {{range .Cameras}}
         <div class="site-card">
@@ -147,6 +159,22 @@
       {{end}}
       {{end}}
 
+      {{range .Panels}}
+      <div class="section-head"><h2>{{.Title}}</h2>{{if .Sub}}<span class="hint">{{.Sub}}</span>{{end}}</div>
+      {{if .Rows}}
+      <section class="panel flush">
+        <table class="projects-table">
+          <thead><tr>{{range .Columns}}<th>{{.Label}}</th>{{end}}</tr></thead>
+          <tbody>
+            {{range .Rows}}<tr{{if .Class}} class="{{.Class}}"{{end}}>{{range .Cells}}<td>{{.}}</td>{{end}}</tr>{{end}}
+          </tbody>
+        </table>
+      </section>
+      {{else}}
+      <div class="empty"><h3>{{.Empty}}</h3></div>
+      {{end}}
+      {{end}}
+
       {{if .SettingsParity}}
       <div class="section-head">
         <h2>Device settings</h2><span class="hint">The same catalog and values the local console edits.</span>
@@ -154,6 +182,7 @@
       </div>
       {{end}}
 
+      {{if .CanEdit}}
       {{if or .Groups (not .SiteFirst)}}
       <div class="section-head"><h2>{{.ManageTitle}}</h2><span class="hint">Actions run on the agent host when it next polls.</span></div>
       {{end}}
@@ -166,6 +195,7 @@
             <div class="manage-copy">
               <h4>{{.Label}}{{if .Destructive}} <span class="pill bad">destructive</span>{{else if .Interruptive}} <span class="pill warn">interruptive</span>{{end}}{{if .Blocked}} <span class="pill warn">blocked</span>{{end}}</h4>
               <p>{{.Description}}</p>
+              {{if .Blocked}}<p class="hint">{{.Blocked}}</p>{{end}}
             </div>
             <form method="post" action="/deployments/{{$.Project.ID}}/commands" class="manage-form">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -206,6 +236,50 @@
         <p>The agent has not advertised capabilities yet.</p>
       </div>
       {{end}}
+      {{else}}
+      <div class="section-head"><h2>{{.ManageTitle}}</h2><span class="hint">View only</span></div>
+      <div class="panel"><p class="hint">Ask an administrator for edit access to run actions.</p></div>
+      {{end}}
+
+      {{if .CanManageAccess}}
+      <div class="section-head" id="access"><h2>Project access</h2><span class="hint">Administrators always have access. The highest grant wins.</span></div>
+      <section class="panel">
+        {{if .AccessRows}}
+        <table class="projects-table">
+          <thead><tr><th>Subject</th><th>Type</th><th>Level</th><th>Deploy</th><th></th></tr></thead>
+          <tbody>
+          {{range .AccessRows}}
+            <tr>
+              <td>{{.Name}}</td>
+              <td>{{.Type}}</td>
+              <td><span class="pill {{if eq .Level "decommission"}}bad{{else if eq .Level "edit"}}warn{{else}}ok{{end}}">{{.Level}}</span></td>
+              <td>{{if .CanDeploy}}yes{{else}}no{{end}}</td>
+              <td><form method="post" action="/deployments/{{$.Project.ID}}/access/remove" data-confirm="Remove this project access grant?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="subject" value="{{.Subject}}"><button class="btn small danger" type="submit">Remove</button></form></td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+        {{else}}<p class="hint">No group or user grants. Only administrators can see this deployment.</p>{{end}}
+        <form method="post" action="/deployments/{{.Project.ID}}/access" class="grid-form four">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label>Group or user
+            <select name="subject" required>
+              <optgroup label="Groups">{{range .AccessGroups}}<option value="group:{{.ID}}">{{.Name}}</option>{{end}}</optgroup>
+              <optgroup label="Users">{{range .AccessUsers}}<option value="user:{{.ID}}">{{.Username}}</option>{{end}}</optgroup>
+            </select>
+          </label>
+          <label>Access
+            <select name="level">
+              <option value="view">View only</option>
+              <option value="edit">Edit</option>
+              <option value="decommission">Decommission</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" name="can_deploy"> Can deploy</label>
+          <button class="btn primary" type="submit">Add or update</button>
+        </form>
+      </section>
+      {{end}}
 
       <div class="section-head"><h2>Access keys</h2><span class="hint">The agent reports with a report key and polls commands with a control key.</span></div>
       <div class="panel" id="access-keys">
@@ -221,16 +295,18 @@
               <td><span class="status {{if eq .Status "active"}}ok{{else}}bad{{end}}">{{.Status}}</span></td>
               <td>{{.Expires}}{{if .Renewal}}<div class="sub">{{.Renewal}}</div>{{end}}</td>
               <td>
+                {{if $.CanEdit}}
                 {{if .Active}}
-                <form class="key-action-form" method="post" action="/deployments/{{$.Project.ID}}/keys/{{.ID}}/revoke">
+                <form class="key-action-form" method="post" action="/deployments/{{$.Project.ID}}/keys/{{.ID}}/revoke" data-confirm="Revoke key {{.Name}}?">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <button class="btn danger small" type="submit">Revoke</button>
                 </form>
                 {{else if eq .Status "revoked"}}
-                <form class="key-action-form" method="post" action="/deployments/{{$.Project.ID}}/keys/{{.ID}}/delete">
+                <form class="key-action-form" method="post" action="/deployments/{{$.Project.ID}}/keys/{{.ID}}/delete" data-confirm="Delete revoked key {{.Name}}?">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <button class="btn danger small" type="submit">Delete</button>
                 </form>
+                {{end}}
                 {{end}}
               </td>
             </tr>
@@ -240,6 +316,7 @@
         {{else}}
         <p class="hint">No keys have been issued for this deployment.</p>
         {{end}}
+        {{if .CanEdit}}
         <form method="post" action="/deployments/{{.Project.ID}}/keys" class="inline-form">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input name="name" placeholder="Key label" maxlength="64" autocomplete="off">
@@ -247,6 +324,7 @@
           <select name="scope"><option value="report">report</option><option value="control">control</option></select>
           <button class="btn small" type="submit">Add key</button>
         </form>
+        {{end}}
       </div>
 
       <div class="section-head"><h2>Command history</h2></div>
@@ -268,14 +346,16 @@
                   {{if .ResultRevealed}}
                   <div class="hint">Secret result revealed and discarded. Run the action again for a new one.</div>
                   {{else}}
+                  {{if $.CanEdit}}
                   <form method="post" action="/deployments/{{$.Project.ID}}/commands/{{.ID}}/reveal" class="inline-form">
                     <input type="hidden" name="csrf" value="{{$.CSRF}}">
                     <button class="btn small" type="submit">Reveal result once</button>
                   </form>
+                  {{end}}
                   <div class="hint">Contains a private key; it is shown once.</div>
                   {{end}}
                 {{end}}
-                {{if .CanCancel}}
+                {{if and $.CanEdit .CanCancel}}
                 <form method="post" action="/deployments/{{$.Project.ID}}/commands/{{.ID}}/cancel" class="inline-form">
                   <input type="hidden" name="csrf" value="{{$.CSRF}}">
                   <button class="btn danger small" type="submit">Cancel</button>
@@ -300,6 +380,7 @@
           <span>Console <b>{{if .Protect.Console}}{{.Protect.Console}}{{else}}not reported{{end}}</b></span>
           <span>API key <b>{{if .Protect.Configured}}set{{else}}not set{{end}}</b></span>
         </div>
+        {{if .CanEdit}}
         <form method="post" action="/deployments/{{.Project.ID}}/protect" class="inline-form">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input name="console_host" maxlength="253" value="{{.Protect.Console}}" placeholder="console IP or host" autocomplete="off">
@@ -308,9 +389,13 @@
           <button class="btn small" type="submit">Save</button>
           {{if .Protect.Configured}}<button class="btn danger small" type="submit" name="action" value="clear" formnovalidate>Clear</button>{{end}}
         </form>
+        {{else}}
+        <p class="hint">View only. Ask an administrator for edit access to change the Protect key.</p>
+        {{end}}
       </section>
       {{end}}
 
+      {{if .CanDecommission}}
       <div class="section-head"><h2>Danger zone</h2></div>
       <section class="panel">
         <p class="hint">Deleting the deployment revokes its keys and removes its report and command history. This works even when the agent never reported or finished setup.</p>
@@ -340,6 +425,7 @@
           </div>
         </form>
       </dialog>
+      {{end}}
     </div>
   </main>
 </div>

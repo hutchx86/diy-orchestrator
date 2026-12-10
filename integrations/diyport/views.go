@@ -1,50 +1,41 @@
-package web
+package diyport
 
 import (
 	"fmt"
 	"strings"
 
+	"github.com/hutchx86/diy-orchestrator/integrations"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
+	"github.com/hutchx86/diy-orchestrator/internal/protect"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
+	"github.com/hutchx86/diy-orchestrator/internal/uiview"
 )
 
-// cameraView is the per-camera row on a diy-port project page.
-type cameraView struct {
-	ID          string
-	Name        string
-	MAC         string
-	Health      string
-	HealthLabel string
-	HealthClass string
-	FPS         string
-	Inference   string
-	Detections  string
-	Plates      string
-	Faces       string
-	Stream      string
-	IP          string
-	Offline     string
+// EntityMeta names the camera count on the deployment page.
+func (Integration) EntityMeta(project store.ProjectView) (string, int) {
+	return "Paired cameras", len(Integration{}.Cameras(project))
 }
 
-func cameraViews(project store.ProjectView) []cameraView {
+// Cameras builds the camera grid from the last report.
+func (Integration) Cameras(project store.ProjectView) []integrations.Camera {
 	if project.Report == nil {
 		return nil
 	}
-	out := make([]cameraView, 0)
+	out := make([]integrations.Camera, 0)
 	for _, entity := range project.Report.Entities {
 		if entity.Kind != "camera" {
 			continue
 		}
-		v := cameraView{
+		v := integrations.Camera{
 			ID:          entity.ID,
 			Name:        entity.Name,
 			MAC:         formatMAC(entity.ID),
 			Health:      entity.Health,
-			HealthLabel: healthLabel(entity.Health),
-			HealthClass: healthClass(entity.Health),
+			HealthLabel: uiview.HealthLabel(entity.Health),
+			HealthClass: uiview.HealthClass(entity.Health),
 		}
-		// The reporter currently sends the MAC as both id and name. Do not print
-		// it twice: use a short label until the agent reports a real name.
+		// The reporter currently sends the MAC as both id and name. Do not
+		// print it twice: use a short label until the agent reports a real name.
 		if v.Name == "" || strings.EqualFold(v.Name, entity.ID) {
 			if v.MAC == "" {
 				v.Name = entity.ID
@@ -57,9 +48,9 @@ func cameraViews(project store.ProjectView) []cameraView {
 		for _, m := range entity.Metrics {
 			switch m.Key {
 			case "fps":
-				v.FPS = formatMetric(m)
+				v.FPS = uiview.Metric(m)
 			case "inference_ms":
-				v.Inference = formatMetric(m) + " ms"
+				v.Inference = uiview.Metric(m) + " ms"
 			case "detections.person", "detections.vehicle", "detections.animal",
 				"detections.face", "detections.license_plate":
 				if n, ok := info.Number(m.Value); ok {
@@ -67,9 +58,9 @@ func cameraViews(project store.ProjectView) []cameraView {
 					hasDetections = true
 				}
 			case "plates.read":
-				v.Plates = formatMetric(m)
+				v.Plates = uiview.Metric(m)
 			case "faces.matched":
-				v.Faces = formatMetric(m)
+				v.Faces = uiview.Metric(m)
 			}
 		}
 		if hasDetections {
@@ -88,6 +79,18 @@ func cameraViews(project store.ProjectView) []cameraView {
 		out = append(out, v)
 	}
 	return out
+}
+
+// ApplyCameraNames replaces the short MAC label with the Protect name.
+func (Integration) ApplyCameraNames(cameras []integrations.Camera, names map[string]string) {
+	if len(names) == 0 {
+		return
+	}
+	for i := range cameras {
+		if name, ok := names[protect.NormalizeMAC(cameras[i].ID)]; ok && name != "" {
+			cameras[i].Name = name
+		}
+	}
 }
 
 // formatMAC renders a 12-hex-digit device ID as AA:BB:CC:DD:EE:FF. Anything
@@ -109,16 +112,4 @@ func formatMAC(id string) string {
 		}
 	}
 	return strings.ToUpper(b.String())
-}
-
-// camerasConnected counts cameras that are neither failed nor reported
-// offline, so the page can say "1 of 2 connected" without a separate metric.
-func camerasConnected(cams []cameraView) int {
-	n := 0
-	for _, c := range cams {
-		if c.Health != "error" && c.Offline == "" {
-			n++
-		}
-	}
-	return n
 }

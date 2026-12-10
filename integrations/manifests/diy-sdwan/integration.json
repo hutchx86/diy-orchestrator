@@ -1,0 +1,589 @@
+{
+  "schema": "diy.orchestrator.integration/v1",
+  "id": "diy-sdwan",
+  "kind": "diy-sdwan",
+  "path": "diy-sdwan",
+  "name": "diy-sdwan",
+  "category": "network",
+  "mark": "SD",
+  "class": "k-sdwan",
+  "summary": "SD-WAN hub and site controller with WireGuard peers.",
+  "requirements": "A Linux hub with WireGuard, and one or more site hosts.",
+  "dependencies": null,
+  "min_version": "",
+  "guide_url": "https://github.com/hutchx86/diy-sdwan",
+  "order": 40,
+  "group_order": 10,
+  "hidden": false,
+  "quick": false,
+  "nav_nodes": [
+    "deployments"
+  ],
+  "group_summaries": {
+    "Settings": "Endpoint, certificate, FRITZ!Box."
+  },
+  "primary_metric": "rx.bytes_per_second",
+  "install": {
+    "script": "install.sh",
+    "script_name": "diy-sdwan.sh",
+    "console": "ignored",
+    "parent": false,
+    "accel": false,
+    "quick": false,
+    "host_installer": "/install/diy-sdwan.sh",
+    "unit_pattern": "sdwand.service",
+    "source_dir": "/opt/sdwan",
+    "interface": "wg0",
+    "single_instance": true,
+    "result": {
+      "hub_firewall": "off",
+      "password_file": "/etc/sdwand/web-password",
+      "web_ui": "http://127.0.0.1:8080",
+      "web_user": "admin"
+    }
+  },
+  "actions": [
+    {
+      "name": "site.create",
+      "group": "Sites",
+      "label": "Add site to this hub",
+      "description": "Add a UniFi console site to the enrolled diy-sdwan hub's inventory. FRITZ!Box sites are not yet implemented.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": [
+        "config"
+      ],
+      "fields": [
+        {
+          "name": "id",
+          "label": "Site ID",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Stable slug, for example site-a."
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "console_addr",
+          "label": "Console address",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "api_key",
+          "label": "Console API key",
+          "type": "secret",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Integration API key from the console. Held in memory only."
+        },
+        {
+          "name": "console_cert_url",
+          "label": "Console certificate URL",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "HTTPS URL of a PEM certificate for a self-signed console. Optional."
+        },
+        {
+          "name": "unifi_site_id",
+          "label": "UniFi site ID",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Defaults to default."
+        },
+        {
+          "name": "role",
+          "label": "Role",
+          "type": "select",
+          "required": true,
+          "options": [
+            "spoke",
+            "hub"
+          ],
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "lan_subnets",
+          "label": "LAN subnets",
+          "type": "list",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "One CIDR per line, for example 192.0.2.0/24."
+        },
+        {
+          "name": "endpoint",
+          "label": "WireGuard endpoint",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Required for the hub, optional for a spoke."
+        },
+        {
+          "name": "listen_port",
+          "label": "Listen port",
+          "type": "number",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "exposure",
+          "label": "Exposure",
+          "type": "select",
+          "required": false,
+          "options": [
+            "open",
+            "restricted"
+          ],
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Open reaches every site. Restricted uses the peer list below."
+        },
+        {
+          "name": "exposure_peers",
+          "label": "Exposure peers",
+          "type": "list",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Site IDs, one per line. Only for restricted exposure."
+        },
+        {
+          "name": "exposure_egress_limited",
+          "label": "Limit egress to listed subnets",
+          "type": "bool",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Unchecked exposes all subnets of the selected peers."
+        },
+        {
+          "name": "exposure_ingress_limited",
+          "label": "Limit ingress to listed subnets",
+          "type": "bool",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Unchecked exposes all of this site's subnets."
+        },
+        {
+          "name": "exposure_egress_subnets",
+          "label": "Egress subnets",
+          "type": "list",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Peer subnets, one CIDR per line, when egress is limited."
+        },
+        {
+          "name": "exposure_ingress_subnets",
+          "label": "Ingress subnets",
+          "type": "list",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "This site's subnets, one CIDR per line, when ingress is limited."
+        },
+        {
+          "name": "exposure_json",
+          "label": "Advanced exposure JSON",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Full Exposure JSON for per-peer or asymmetric rules. Overrides the exposure fields above."
+        }
+      ]
+    },
+    {
+      "name": "site.update",
+      "group": "Sites",
+      "label": "Update site",
+      "description": "Change an existing site. Only supplied fields change; role and kind are fixed at creation.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "site_id",
+          "label": "Site",
+          "type": "select",
+          "required": true,
+          "options": null,
+          "options_from": "site",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "console_addr",
+          "label": "Console address",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "api_key",
+          "label": "Console API key",
+          "type": "secret",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Leave blank to keep the current key."
+        },
+        {
+          "name": "console_cert_url",
+          "label": "Console certificate URL",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "HTTPS URL of a PEM certificate for a self-signed console. Blank clears it."
+        },
+        {
+          "name": "lan_subnets",
+          "label": "LAN subnets",
+          "type": "list",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "exposure",
+          "label": "Exposure",
+          "type": "select",
+          "required": false,
+          "options": [
+            "unchanged",
+            "open",
+            "restricted"
+          ],
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Unchanged leaves the current policy. Open reaches every site."
+        },
+        {
+          "name": "exposure_peers",
+          "label": "Exposure peers",
+          "type": "list",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Site IDs, one per line. Only for restricted exposure."
+        },
+        {
+          "name": "exposure_egress_limited",
+          "label": "Limit egress to listed subnets",
+          "type": "bool",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Unchecked exposes all subnets of the selected peers."
+        },
+        {
+          "name": "exposure_ingress_limited",
+          "label": "Limit ingress to listed subnets",
+          "type": "bool",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Unchecked exposes all of this site's subnets."
+        },
+        {
+          "name": "exposure_egress_subnets",
+          "label": "Egress subnets",
+          "type": "list",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Peer subnets, one CIDR per line, when egress is limited."
+        },
+        {
+          "name": "exposure_ingress_subnets",
+          "label": "Ingress subnets",
+          "type": "list",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "This site's subnets, one CIDR per line, when ingress is limited."
+        },
+        {
+          "name": "exposure_json",
+          "label": "Advanced exposure JSON",
+          "type": "text",
+          "required": false,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": "Full Exposure JSON for per-peer or asymmetric rules. Overrides the exposure fields above."
+        }
+      ]
+    },
+    {
+      "name": "site.delete",
+      "group": "Sites",
+      "label": "Delete site",
+      "description": "Remove a site and its generated config.",
+      "destructive": true,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "site_id",
+          "label": "Site",
+          "type": "select",
+          "required": true,
+          "options": null,
+          "options_from": "site",
+          "confirm_source": "",
+          "help": "Choose from the sites this hub last reported."
+        },
+        {
+          "name": "confirm_name",
+          "label": "Type the site name",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "site_id",
+          "help": "Must match the selected site name exactly."
+        }
+      ]
+    },
+    {
+      "name": "site.sync",
+      "group": "Sites",
+      "label": "Sync site",
+      "description": "Reconcile routes and firewall policy for one site.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "site_id",
+          "label": "Site",
+          "type": "select",
+          "required": true,
+          "options": null,
+          "options_from": "site",
+          "confirm_source": "",
+          "help": ""
+        }
+      ]
+    },
+    {
+      "name": "site.config",
+      "group": "Sites",
+      "label": "Show WireGuard config",
+      "description": "Return the generated client config for one site.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": [
+        "config"
+      ],
+      "fields": [
+        {
+          "name": "site_id",
+          "label": "Site",
+          "type": "select",
+          "required": true,
+          "options": null,
+          "options_from": "site",
+          "confirm_source": "",
+          "help": ""
+        }
+      ]
+    },
+    {
+      "name": "routes.set_enabled",
+      "group": "Routing",
+      "label": "Enable or disable routes",
+      "description": "Toggle the routes from one site to one peer.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "site_id",
+          "label": "Site",
+          "type": "select",
+          "required": true,
+          "options": null,
+          "options_from": "site",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "peer_id",
+          "label": "Peer",
+          "type": "select",
+          "required": true,
+          "options": null,
+          "options_from": "site",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "enabled",
+          "label": "Enabled",
+          "type": "bool",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        }
+      ]
+    },
+    {
+      "name": "endpoint.set",
+      "group": "Settings",
+      "label": "Set endpoint",
+      "description": "Set a site's advertised WireGuard endpoint.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "site_id",
+          "label": "Site",
+          "type": "select",
+          "required": true,
+          "options": null,
+          "options_from": "site",
+          "confirm_source": "",
+          "help": ""
+        },
+        {
+          "name": "endpoint",
+          "label": "Endpoint",
+          "type": "text",
+          "required": true,
+          "options": null,
+          "options_from": "",
+          "confirm_source": "",
+          "help": ""
+        }
+      ]
+    },
+    {
+      "name": "cert.pin",
+      "group": "Settings",
+      "label": "Pin console certificate",
+      "description": "Fetch the console's current certificate and pin its SHA-256 fingerprint.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": [
+        {
+          "name": "site_id",
+          "label": "Site",
+          "type": "select",
+          "required": true,
+          "options": null,
+          "options_from": "site",
+          "confirm_source": "",
+          "help": ""
+        }
+      ]
+    },
+    {
+      "name": "hub.apply",
+      "group": "Advanced",
+      "label": "Apply hub WireGuard config",
+      "description": "Regenerate and apply the hub's own wg0 interface.",
+      "destructive": true,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": null
+    },
+    {
+      "name": "orchestrator.retry",
+      "group": "Status",
+      "label": "Retry now",
+      "description": "Queue a wake-up for the agent's next control poll. It reports immediately after, instead of waiting out its backoff.",
+      "destructive": false,
+      "interruptive": false,
+      "long_running": false,
+      "secret_results": null,
+      "fields": null
+    }
+  ],
+  "entity": null,
+  "panels": null,
+  "plugin": {
+    "command": "diy-sdwan-plugin",
+    "args": null,
+    "providers": [
+      "entity_meta",
+      "sites"
+    ]
+  }
+}

@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -62,6 +63,13 @@ var (
 	ErrAlreadyRevealed = errors.New("control: secret result was already revealed")
 )
 
+// Catalog resolves a kind's action list. The integrations registry implements
+// it; the core catalogs stay available as the fallback.
+type Catalog interface {
+	Actions(kind string) []Action
+	FindAction(kind, name string) (Action, bool)
+}
+
 // Manager owns the in-memory command queue. Nothing is persisted, so pending
 // commands and history are lost on restart. Secrets never reach disk.
 type Manager struct {
@@ -74,6 +82,8 @@ type Manager struct {
 	pendingTTL    time.Duration
 	now           func() time.Time
 	audit         func(string, map[string]any)
+	catalog       Catalog
+	notify        chan struct{}
 }
 
 // New builds a manager. audit may be nil.
@@ -87,21 +97,67 @@ func New(audit func(string, map[string]any)) *Manager {
 		pendingTTL:    10 * time.Minute,
 		now:           time.Now,
 		audit:         audit,
+		notify:        make(chan struct{}),
 	}
 }
 
-// Submit validates and queues a command.
+// broadcastLocked wakes every long-poll waiter. The channel is replaced under
+// the manager lock, so a waiter that missed the close sees the new channel.
+func (m *Manager) broadcastLocked() {
+	close(m.notify)
+	m.notify = make(chan struct{})
+}
+
+// SetCatalog points the manager at the integration registry.
+func (m *Manager) SetCatalog(catalog Catalog) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.catalog = catalog
+}
+
+func (m *Manager) find(kind, action string) (Action, bool) {
+	m.mu.Lock()
+	catalog := m.catalog
+	m.mu.Unlock()
+	if catalog == nil {
+		return Action{}, false
+	}
+	return catalog.FindAction(kind, action)
+}
+
+// Submit validates and queues a command from operator input. Parameters are
+// checked against the action's form fields.
 func (m *Manager) Submit(projectID, kind, action string, raw map[string]any, confirm bool, requestedBy string) (Command, error) {
-	a, ok := Find(kind, action)
+	return m.submit(projectID, kind, action, raw, confirm, requestedBy, true)
+}
+
+// SubmitInternal queues a command whose parameters are assembled by the server.
+// It still checks the action and confirmation, but skips form normalization
+// because the payload carries descriptors that are not operator fields.
+func (m *Manager) SubmitInternal(projectID, kind, action string, raw map[string]any, confirm bool, requestedBy string) (Command, error) {
+	return m.submit(projectID, kind, action, raw, confirm, requestedBy, false)
+}
+
+func (m *Manager) submit(projectID, kind, action string, raw map[string]any, confirm bool, requestedBy string, normalize bool) (Command, error) {
+	a, ok := m.find(kind, action)
 	if !ok {
 		return Command{}, fmt.Errorf("%w: %q", ErrInvalidAction, action)
 	}
 	if (a.Destructive || a.Interruptive) && !confirm {
 		return Command{}, ErrConfirmation
 	}
-	params, err := Normalize(a, raw)
-	if err != nil {
-		return Command{}, err
+	var params map[string]any
+	if normalize {
+		var err error
+		params, err = Normalize(a, raw)
+		if err != nil {
+			return Command{}, err
+		}
+	} else {
+		params = make(map[string]any, len(raw))
+		for key, value := range raw {
+			params[key] = value
+		}
 	}
 
 	m.mu.Lock()
@@ -140,6 +196,7 @@ func (m *Manager) Submit(projectID, kind, action string, raw map[string]any, con
 	}
 	m.commands[id] = cmd
 	m.byProject[projectID] = append(m.byProject[projectID], id)
+	m.broadcastLocked()
 	m.log("command_created", map[string]any{
 		"project_id": projectID, "command_id": id, "action": action,
 		"destructive": a.Destructive, "interruptive": a.Interruptive,
@@ -153,6 +210,10 @@ func (m *Manager) Submit(projectID, kind, action string, raw map[string]any, con
 func (m *Manager) Next(projectID string) (Command, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.nextLocked(projectID)
+}
+
+func (m *Manager) nextLocked(projectID string) (Command, bool) {
 	now := m.now()
 	m.sweepLocked(now)
 
@@ -184,6 +245,40 @@ func (m *Manager) Next(projectID string) (Command, bool) {
 	return Command{}, false
 }
 
+// WaitNext returns a pending command immediately, or waits up to timeout for
+// one to be queued. The queue check and the notification channel are captured
+// under the same lock, so a submit cannot slip between them.
+func (m *Manager) WaitNext(ctx context.Context, projectID string, timeout time.Duration) (Command, bool) {
+	if timeout <= 0 {
+		return m.Next(projectID)
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		m.mu.Lock()
+		if cmd, ok := m.nextLocked(projectID); ok {
+			m.mu.Unlock()
+			return cmd, true
+		}
+		ch := m.notify
+		m.mu.Unlock()
+
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return Command{}, false
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-ch:
+			timer.Stop()
+		case <-timer.C:
+			return Command{}, false
+		case <-ctx.Done():
+			timer.Stop()
+			return Command{}, false
+		}
+	}
+}
+
 // Result completes a delivered command. A repeat result for a completed
 // command is idempotent.
 func (m *Manager) Result(projectID, commandID, status string, result map[string]any, errMsg string) (Command, error) {
@@ -205,7 +300,11 @@ func (m *Manager) Result(projectID, commandID, status string, result map[string]
 	}
 	now := m.now()
 	cmd.Status = Status(status)
-	cmd.Result = cloneMap(result)
+	stored := cloneMap(result)
+	if cmd.Action == "settings.get" {
+		redactSettingsSecrets(stored)
+	}
+	cmd.Result = stored
 	cmd.ResultRevealed = false
 	cmd.Error = errMsg
 	cmd.CompletedAt = &now
@@ -381,6 +480,29 @@ func isFinished(s Status) bool {
 // delivered, so enrollment tokens and API keys do not linger in memory.
 func scrubParams(cmd *Command) {
 	cmd.Params = redact(cmd.Params, cmd.secretFields)
+}
+
+// redactSettingsSecrets removes values that a settings snapshot marks as
+// secret. It is applied to settings.get results before they enter the command
+// history, so the device-settings page and every admin response stay safe.
+func redactSettingsSecrets(value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		kind, _ := v["kind"].(string)
+		secret, _ := v["secret"].(bool)
+		if secret || kind == "secret" {
+			if _, ok := v["value"]; ok {
+				v["value"] = "[redacted]"
+			}
+		}
+		for _, child := range v {
+			redactSettingsSecrets(child)
+		}
+	case []any:
+		for _, child := range v {
+			redactSettingsSecrets(child)
+		}
+	}
 }
 
 func (m *Manager) log(event string, fields map[string]any) {

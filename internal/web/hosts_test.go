@@ -17,7 +17,7 @@ import (
 
 func TestHostInstallCommand(t *testing.T) {
 	cmd := hostInstallCommand("https://orchestrator.example", "diyo_enroll_test", false)
-	for _, want := range []string{"/install/diy-host.sh", "--orchestrator", "--token", "sudo sh"} {
+	for _, want := range []string{"/install/diy-host.sh", "--orchestrator", "--token-file", "sudo sh"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("host install command missing %q: %s", want, cmd)
 		}
@@ -58,6 +58,7 @@ func TestHostAssetServedFromConfiguredDirectory(t *testing.T) {
 func TestHostUpdateButtonQueuesCommand(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
+	srv.cfg.HostBinDir = t.TempDir()
 	p, _, err := st.CreateProject("host-a", "diy-host", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -171,6 +172,17 @@ func TestHostDeployQueuesCommandAndAssignsHost(t *testing.T) {
 	}
 	if got := commands[0].Params["project_id"]; got != deployment.ID {
 		t.Fatalf("project_id param = %v, want %s", got, deployment.ID)
+	}
+	descriptor, ok := commands[0].Params["install"].(map[string]any)
+	if !ok {
+		t.Fatalf("install descriptor = %T, want object", commands[0].Params["install"])
+	}
+	if descriptor["console"] != "required" {
+		t.Fatalf("install console = %v, want required", descriptor["console"])
+	}
+	hostSpec, ok := descriptor["host"].(map[string]any)
+	if !ok || hostSpec["installer"] != "/install/diy-port.sh" {
+		t.Fatalf("install host = %+v", descriptor["host"])
 	}
 
 	hostPage := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/hosts/"+host.ID+"?queued=host.deploy", nil))
@@ -517,6 +529,9 @@ func TestHostUninstallQueuesCommand(t *testing.T) {
 	if err := st.SetHost(dep.ID, host.ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SetHostInstall(dep.ID, &store.HostInstall{Kind: "diy-port", Instance: "main"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.RecordReport(host.ID, host.Keys[0].ID, info.DeviceInfo{
 		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
 		Instance:     info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
@@ -585,5 +600,122 @@ func TestHostsPageAndCreate(t *testing.T) {
 	rr = serve(h, httptest.NewRequest(http.MethodGet, "/deployments/"+host.ID, nil))
 	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/hosts/"+host.ID {
 		t.Fatalf("host deployment page = %d location=%q", rr.Code, rr.Header().Get("Location"))
+	}
+}
+
+func TestHostRetryButtonQueuesCommand(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
+		Instance:     info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
+		Capabilities: []string{"host.update", "orchestrator.retry"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/hosts/"+p.ID, nil))
+	if !strings.Contains(page.Body.String(), "Retry now") {
+		t.Fatalf("host page has no retry button:\n%s", page.Body.String())
+	}
+	csrf, cookie := csrfPair(t, srv.Handler())
+	req := httptest.NewRequest(http.MethodPost, "/hosts/"+p.ID+"/retry", nil)
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.AddCookie(cookie)
+	rr := serve(srv.Handler(), req)
+	if rr.Code != http.StatusSeeOther || !strings.Contains(rr.Header().Get("Location"), "queued=orchestrator.retry") {
+		t.Fatalf("retry = %d %s", rr.Code, rr.Header().Get("Location"))
+	}
+	list := srv.cfg.Control.List(p.ID, 10)
+	if len(list) != 1 || list[0].Action != "orchestrator.retry" {
+		t.Fatalf("queued = %+v", list)
+	}
+}
+
+func TestHostRetryButtonHiddenWithoutCapability(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _, err := st.CreateProject("host-a", "diy-host", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
+		Instance:     info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
+		Capabilities: []string{"host.update"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	page := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/hosts/"+p.ID, nil))
+	if strings.Contains(page.Body.String(), "Retry now") {
+		t.Fatal("retry button is shown without the advertised capability")
+	}
+	req := httptest.NewRequest(http.MethodPost, "/hosts/"+p.ID+"/retry", nil)
+	csrf, cookie := csrfPair(t, srv.Handler())
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.AddCookie(cookie)
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusConflict {
+		t.Fatalf("retry without capability = %d, want 409", rr.Code)
+	}
+}
+
+func TestHostRoleLabels(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name       string
+		role       string
+		guest      string
+		hypervisor string
+		want       string
+		class      string
+	}{
+		{"vm", "vm", "kvm", "", "VM · KVM", "info"},
+		{"hypervisor", "hypervisor", "", "proxmox", "Hypervisor · Proxmox", "accent"},
+		{"nested", "nested", "kvm", "libvirt", "Nested hypervisor · libvirt", "warn"},
+		{"baremetal", "baremetal", "", "", "Bare metal", "muted"},
+		{"unknown", "", "", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := store.ProjectView{
+				Name: "host-a",
+				Report: &info.DeviceInfo{
+					Instance: info.Instance{Name: "host-a", Health: "ok"},
+					States: []info.State{
+						{Key: "host.role", Value: tc.role, Severity: "ok"},
+						{Key: "host.guest", Value: tc.guest, Severity: "ok"},
+						{Key: "host.hypervisor", Value: tc.hypervisor, Severity: "ok"},
+					},
+				},
+			}
+			v := hostViewFor(p, now, 0)
+			if v.Role != tc.want || v.RoleClass != tc.class {
+				t.Fatalf("role = %q class=%q, want %q/%q", v.Role, v.RoleClass, tc.want, tc.class)
+			}
+		})
+	}
+}
+
+func TestHostsPageShowsRole(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	host, _ := project(t, st, "host-a", "diy-host")
+	d := info.DeviceInfo{
+		Schema: info.SchemaV1, CollectedAt: now, Kind: "diy-host",
+		Instance: info.Instance{ID: "host-a", Name: "host-a", Health: "ok"},
+		States: []info.State{
+			{Key: "host.role", Value: "vm", Severity: "ok"},
+			{Key: "host.guest", Value: "kvm", Severity: "ok"},
+		},
+	}
+	if err := st.RecordReport(host.ID, host.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	body := get(t, srv, "/hosts").Body.String()
+	if !strings.Contains(body, "VM · KVM") {
+		t.Fatal("hosts page does not show the VM role")
 	}
 }

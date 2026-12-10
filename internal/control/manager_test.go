@@ -1,15 +1,80 @@
 package control
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
+
+// testCatalog keeps the queue tests independent of the integration packages,
+// which import this package and cannot be imported back here.
+type testCatalog struct{}
+
+func (testCatalog) Actions(kind string) []Action {
+	return testActions[kind]
+}
+
+func (testCatalog) FindAction(kind, name string) (Action, bool) {
+	for _, action := range testActions[kind] {
+		if action.Name == name {
+			return action, true
+		}
+	}
+	return Action{}, false
+}
+
+var testActions = map[string][]Action{
+	"diy-host": {
+		{Name: "host.update", Interruptive: true},
+		{
+			Name: "host.deploy", Interruptive: true, LongRunning: true,
+			Fields: []Field{
+				{Name: "project_id", Type: "text", Required: true},
+				{Name: "project_name", Type: "text", Required: true},
+				{Name: "kind", Type: "select", Required: true, OptionsFrom: "integration"},
+				{Name: "token", Type: "secret", Required: true},
+				{Name: "instance_name", Type: "text"},
+			},
+		},
+		{
+			Name: "host.undeploy", Interruptive: true,
+			Fields: []Field{{Name: "project_id", Type: "text", Required: true}},
+		},
+	},
+	"diy-key": {
+		{Name: "host.reboot", Interruptive: true},
+		{
+			Name:   "settings.set_interval",
+			Fields: []Field{{Name: "seconds", Type: "number", Required: true}},
+		},
+	},
+	"diy-sdwan": {
+		{
+			Name: "site.config", SecretResults: []string{"config"},
+			Fields: []Field{{Name: "site_id", Type: "select", Required: true, OptionsFrom: "site"}},
+		},
+		{
+			Name: "site.create", SecretResults: []string{"config"},
+			Fields: []Field{
+				{Name: "id", Type: "text", Required: true},
+				{Name: "name", Type: "text", Required: true},
+				{Name: "console_addr", Type: "text", Required: true},
+				{Name: "api_key", Type: "secret", Required: true},
+				{Name: "role", Type: "select", Required: true, Options: []string{"spoke", "hub"}},
+				{Name: "lan_subnets", Type: "list"},
+			},
+		},
+	},
+}
 
 func newTestManager() (*Manager, *time.Time) {
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	m := New(nil)
 	m.now = func() time.Time { return now }
+	m.SetCatalog(testCatalog{})
 	return m, &now
 }
 
@@ -55,53 +120,6 @@ func TestSecretResultRevealedOnce(t *testing.T) {
 	}
 }
 
-func TestDiySdwanFritzIsNotOffered(t *testing.T) {
-	if _, ok := Find("diy-sdwan", "fritzbox.add"); ok {
-		t.Fatal("fritzbox.add should not be in the catalog")
-	}
-	create, ok := Find("diy-sdwan", "site.create")
-	if !ok {
-		t.Fatal("site.create is missing")
-	}
-	fields := map[string]bool{}
-	for _, f := range create.Fields {
-		fields[f.Name] = true
-	}
-	if fields["kind"] {
-		t.Error("site.create should not offer a Fritz kind")
-	}
-	for _, want := range []string{"console_cert_url", "exposure", "exposure_peers"} {
-		if !fields[want] {
-			t.Errorf("site.create is missing %q", want)
-		}
-	}
-}
-
-func TestReportIntervalAction(t *testing.T) {
-	for _, kind := range []string{"diy-port", "diy-key"} {
-		action, ok := Find(kind, "settings.set_interval")
-		if !ok {
-			t.Errorf("%s has no settings.set_interval", kind)
-			continue
-		}
-		if len(action.Fields) != 1 || action.Fields[0].Name != "seconds" || action.Fields[0].Type != "number" {
-			t.Errorf("%s fields = %+v", kind, action.Fields)
-		}
-	}
-}
-
-func TestSiteUpdateOmitsRoleAndKind(t *testing.T) {
-	a, ok := Find("diy-sdwan", "site.update")
-	if !ok {
-		t.Fatal("site.update is missing")
-	}
-	for _, f := range a.Fields {
-		if f.Name == "role" || f.Name == "kind" {
-			t.Fatalf("site.update still offers %q", f.Name)
-		}
-	}
-}
-
 func TestHostDeployGetsLongLease(t *testing.T) {
 	m, now := newTestManager()
 	cmd, err := m.Submit("host", "diy-host", "host.deploy", map[string]any{
@@ -117,6 +135,30 @@ func TestHostDeployGetsLongLease(t *testing.T) {
 	}
 	if got := next.LeaseUntil.Sub(*now); got != longLease {
 		t.Fatalf("lease = %s, want %s", got, longLease)
+	}
+}
+
+func TestSubmitInternalAcceptsServerDescriptor(t *testing.T) {
+	m, _ := newTestManager()
+	params := map[string]any{
+		"project_id": "p", "project_name": "port-1", "kind": "diy-port",
+		"token": "diyoe_test", "instance_name": "main",
+		"install": map[string]any{"console": "required"},
+	}
+	cmd, err := m.Submit("host", "diy-host", "host.deploy", params, true, "admin")
+	if err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("Submit with a server descriptor = %v, want unknown field", err)
+	}
+	cmd, err = m.SubmitInternal("host", "diy-host", "host.deploy", params, true, "server")
+	if err != nil {
+		t.Fatalf("SubmitInternal: %v", err)
+	}
+	next, ok := m.Next("host")
+	if !ok || next.ID != cmd.ID {
+		t.Fatalf("next = %+v ok=%v", next, ok)
+	}
+	if _, ok := next.Params["install"].(map[string]any); !ok {
+		t.Fatalf("install descriptor missing from %+v", next.Params)
 	}
 }
 
@@ -254,6 +296,7 @@ func TestSecretRedaction(t *testing.T) {
 
 func TestFinishedCommandsDropSecretsAndAreCapped(t *testing.T) {
 	m := New(nil)
+	m.SetCatalog(testCatalog{})
 	cmd, err := m.Submit("host", "diy-host", "host.deploy", map[string]any{
 		"project_id": "p1", "project_name": "one", "kind": "diy-port", "token": "diyoe_secret",
 	}, true, "admin")
@@ -292,5 +335,58 @@ func TestFinishedCommandsDropSecretsAndAreCapped(t *testing.T) {
 	}
 	if _, ok := m.Get("busy", pending.ID); !ok {
 		t.Fatal("pruning dropped a pending command")
+	}
+}
+
+func TestWaitWakesOnSubmit(t *testing.T) {
+	m, _ := newTestManager()
+	woken := make(chan bool, 1)
+	go func() {
+		_, ok := m.WaitNext(context.Background(), "p", time.Second)
+		woken <- ok
+	}()
+	time.Sleep(10 * time.Millisecond)
+	if _, err := m.Submit("p", "diy-key", "host.reboot", nil, true, "test"); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	select {
+	case ok := <-woken:
+		if !ok {
+			t.Fatal("Wait returned false after a submit")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Wait did not wake on submit")
+	}
+}
+
+func TestWaitTimesOut(t *testing.T) {
+	m, _ := newTestManager()
+	start := time.Now()
+	if _, ok := m.WaitNext(context.Background(), "p", 20*time.Millisecond); ok {
+		t.Fatal("WaitNext returned a command without a submit")
+	}
+	if elapsed := time.Since(start); elapsed < 15*time.Millisecond {
+		t.Fatalf("Wait returned after %s, want about 20ms", elapsed)
+	}
+}
+
+func TestRedactSettingsSecrets(t *testing.T) {
+	value := map[string]any{
+		"modules": []any{map[string]any{
+			"settings": []any{
+				map[string]any{"key": "PUBLIC", "kind": "text", "value": "visible"},
+				map[string]any{"key": "SECRET", "kind": "secret", "value": "hide-me"},
+				map[string]any{"key": "FLAG_SECRET", "secret": true, "value": "hide-too"},
+			},
+		}},
+	}
+	redactSettingsSecrets(value)
+	raw, _ := json.Marshal(value)
+	text := string(raw)
+	if strings.Contains(text, "hide-me") || strings.Contains(text, "hide-too") {
+		t.Fatalf("secret settings survived redaction: %s", text)
+	}
+	if !strings.Contains(text, "visible") {
+		t.Fatalf("non-secret setting was redacted: %s", text)
 	}
 }

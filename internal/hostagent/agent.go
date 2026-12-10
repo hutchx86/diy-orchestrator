@@ -19,13 +19,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
-	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 )
@@ -33,6 +33,7 @@ import (
 const (
 	maxRememberedCommands = 128
 	maxResponseBytes      = 1 << 20
+	maxPendingSamples     = info.MaxReportSamples
 )
 
 var (
@@ -62,7 +63,7 @@ type Config struct {
 	Interval        time.Duration
 	ControlInterval time.Duration
 	StateDir        string
-	MaxBackoff      time.Duration
+	ConfigFile      string
 	CAFile          string
 	// AllowPlaintext lets host.update and host.deploy fetch code from an
 	// http:// orchestrator that is not on loopback. Anyone on the network path
@@ -86,13 +87,13 @@ type Agent struct {
 	version      string
 	address      string
 	stateDir     string
+	configFile   string
 	caFile       string
 	systemRoot   string
 	runSystemctl func(context.Context, ...string) error
 	runWGQuick   func(context.Context, ...string) error
 	interval     time.Duration
 	control      time.Duration
-	maxBackoff   time.Duration
 	plaintext    bool
 	allowPlain   bool
 
@@ -101,12 +102,26 @@ type Agent struct {
 	logger    *log.Logger
 	now       func() time.Time
 	outage    *outageTracker
+	// wakeReport and wakeControl are separate so one retry request wakes both
+	// loops deterministically.
+	wakeReport  chan struct{}
+	wakeControl chan struct{}
+	// waitFn is a test seam; nil uses waitOrWake.
+	waitFn func(context.Context, time.Duration, <-chan struct{}) bool
 
 	done        map[string]commandResult
 	order       []string
 	updatedPath string
 	history     map[string]string
 	historyErr  string
+	// pendingSamples holds readings taken while reports could not be delivered.
+	// The sampler fills it independently of the report POST; the first accepted
+	// report sends them so the orchestrator can backfill.
+	sampleMu       sync.Mutex
+	pendingSamples []info.Sample
+	// collectMu serializes the metrics collector between the report loop and
+	// the independent sampler.
+	collectMu sync.Mutex
 }
 
 type command struct {
@@ -119,6 +134,57 @@ type commandResult struct {
 	Status string         `json:"status"`
 	Result map[string]any `json:"result,omitempty"`
 	Error  string         `json:"error,omitempty"`
+}
+
+// hostDeployInstall is the install descriptor sent with host.deploy. It comes
+// from the integration manifest through the orchestrator, so the agent does not
+// need a compiled catalog.
+type hostDeployInstall struct {
+	Console string         `json:"console"`
+	Parent  bool           `json:"parent"`
+	Accel   bool           `json:"accel"`
+	Host    hostDeployHost `json:"host"`
+}
+
+type hostDeployHost struct {
+	Installer      string            `json:"installer"`
+	UnitPattern    string            `json:"unit_pattern"`
+	SourceDir      string            `json:"source_dir"`
+	Interface      string            `json:"interface"`
+	SingleInstance bool              `json:"single_instance"`
+	Result         map[string]string `json:"result"`
+}
+
+func (h hostDeployHost) Unit(instance string) string {
+	if strings.Contains(h.UnitPattern, "%s") {
+		return fmt.Sprintf(h.UnitPattern, instance)
+	}
+	return h.UnitPattern
+}
+
+func (h hostDeployInstall) validate() error {
+	switch h.Console {
+	case "ignored", "optional", "required":
+	default:
+		return fmt.Errorf("install.console is invalid")
+	}
+	parsed, err := url.Parse(h.Host.Installer)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" ||
+		!strings.HasPrefix(parsed.Path, "/install/") ||
+		parsed.RawQuery != "" || parsed.Fragment != "" || strings.Contains(parsed.Path, "..") {
+		return fmt.Errorf("install.host.installer is invalid")
+	}
+	if h.Host.SourceDir != "" &&
+		(!filepath.IsAbs(h.Host.SourceDir) || filepath.Clean(h.Host.SourceDir) != h.Host.SourceDir) {
+		return fmt.Errorf("install.host.source_dir is invalid")
+	}
+	if strings.ContainsAny(h.Host.Interface, " \t\r\n/") {
+		return fmt.Errorf("install.host.interface is invalid")
+	}
+	if strings.ContainsAny(h.Host.UnitPattern, " \t\r\n") {
+		return fmt.Errorf("install.host.unit_pattern is invalid")
+	}
+	return nil
 }
 
 // New validates the configuration and builds an agent.
@@ -147,20 +213,16 @@ func New(cfg Config) (*Agent, error) {
 		return nil, errors.New("hostname is required")
 	}
 	if u.Scheme == "http" && !netpolicy.PlaintextHostAllowed(u.Hostname()) && !cfg.AllowPlaintext {
-		return nil, errors.New("plaintext HTTP is only allowed on localhost or a literal private/loopback/CGNAT address; use https or -allow-plaintext")
+		return nil, errors.New("plaintext HTTP is only allowed on localhost or a literal private/loopback/CGNAT address; use https or DIY_HOST_ALLOW_PLAINTEXT=1")
 	}
 
 	interval := cfg.Interval
 	if interval <= 0 {
-		interval = 30 * time.Second
+		interval = 5 * time.Second
 	}
 	controlInterval := cfg.ControlInterval
 	if controlInterval <= 0 {
 		controlInterval = 5 * time.Second
-	}
-	maxBackoff := cfg.MaxBackoff
-	if maxBackoff <= 0 {
-		maxBackoff = 5 * time.Minute
 	}
 	version := cfg.Version
 	if version == "" {
@@ -204,13 +266,13 @@ func New(cfg Config) (*Agent, error) {
 		version:      version,
 		address:      cfg.Address,
 		stateDir:     cfg.StateDir,
+		configFile:   cfg.ConfigFile,
 		caFile:       strings.TrimSpace(cfg.CAFile),
 		systemRoot:   "/",
 		runSystemctl: runSystemctl,
 		runWGQuick:   runWGQuick,
 		interval:     interval,
 		control:      controlInterval,
-		maxBackoff:   maxBackoff,
 		plaintext:    u.Scheme == "http" && !netpolicy.PlaintextHostAllowed(u.Hostname()),
 		allowPlain:   cfg.AllowPlaintext,
 		client:       client,
@@ -220,6 +282,8 @@ func New(cfg Config) (*Agent, error) {
 		outage:       outage,
 		done:         make(map[string]commandResult),
 		history:      make(map[string]string),
+		wakeReport:   make(chan struct{}, 1),
+		wakeControl:  make(chan struct{}, 1),
 	}
 	agent.loadCommandHistory()
 	return agent, nil
@@ -324,7 +388,17 @@ func (a *Agent) Run(ctx context.Context) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		a.watchRetryFlag(ctx)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		a.reportLoop(ctx)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		a.sampleLoop(ctx)
 	}()
 	if a.controlKey != "" {
 		wg.Add(1)
@@ -338,65 +412,144 @@ func (a *Agent) Run(ctx context.Context) error {
 	return nil
 }
 
+// watchRetryFlag turns the shell command's flag file into a wake for both
+// loops. Polling at half a second keeps the command responsive without an
+// inotify dependency.
+func (a *Agent) watchRetryFlag(ctx context.Context) {
+	if a.stateDir == "" {
+		return
+	}
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if a.consumeRetryFlag() {
+			a.signalRetry()
+		}
+	}
+}
+
+// signalRetry wakes both loops without blocking.
+func (a *Agent) signalRetry() {
+	select {
+	case a.wakeReport <- struct{}{}:
+	default:
+	}
+	select {
+	case a.wakeControl <- struct{}{}:
+	default:
+	}
+}
+
+const retryFlagName = "orchestrator-retry"
+
+// RequestRetry writes the retry flag for a running agent. The agent consumes
+// it within a second and reports and polls immediately. The file holds no
+// secret and is safe to leave when the agent is stopped.
+func RequestRetry(stateDir string) error {
+	stateDir = strings.TrimSpace(stateDir)
+	if stateDir == "" {
+		return errors.New("state directory is required")
+	}
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(stateDir, retryFlagName), nil, 0o600)
+}
+
+func (a *Agent) consumeRetryFlag() bool {
+	err := os.Remove(filepath.Join(a.stateDir, retryFlagName))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		a.logf("diy-host: cannot consume the retry flag: %v", err)
+		return true
+	}
+	return true
+}
+
 func (a *Agent) reportLoop(ctx context.Context) {
-	failures := 0
 	for {
 		err := a.reportOnce(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		var delay time.Duration
-		if err == nil {
-			failures = 0
-			delay = a.interval
-		} else {
-			failures++
-			delay = backoff(a.interval, failures, a.maxBackoff)
-			if retry := retryAfter(err); retry > 0 {
-				delay = retry
-			}
-			a.logf("report failed: %v; retrying in %s", err, delay)
+		if err != nil {
+			// This agent is the management path for every deployment on the
+			// host, so a failed attempt never increases the wait. A recovered
+			// orchestrator is noticed within one interval.
+			a.logf("report failed: %v; retrying in %s", err, a.interval)
 		}
-		if !sleep(ctx, delay) {
+		if !a.wait(ctx, a.interval, a.wakeReport) {
 			return
 		}
 	}
 }
 
 func (a *Agent) controlLoop(ctx context.Context) {
-	failures := 0
 	for {
 		err := a.pollOnce(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		var delay time.Duration
-		if err == nil {
-			failures = 0
-			delay = a.control
-		} else {
-			failures++
-			delay = backoff(a.control, failures, a.maxBackoff)
-			if retry := retryAfter(err); retry > 0 {
-				delay = retry
-			}
-			a.logf("control poll failed: %v; retrying in %s", err, delay)
+		// The server holds an empty long-poll for 25 seconds. A one second
+		// idle pause bounds the next poll without making a queued command wait.
+		wait := time.Second
+		if err != nil {
+			a.logf("control poll failed: %v; retrying in %s", err, a.control)
+			wait = a.control
 		}
-		if !sleep(ctx, delay) {
+		if !a.wait(ctx, wait, a.wakeControl) {
 			return
 		}
 	}
 }
 
+func (a *Agent) wait(ctx context.Context, d time.Duration, wake <-chan struct{}) bool {
+	if a.waitFn != nil {
+		return a.waitFn(ctx, d, wake)
+	}
+	return a.waitOrWake(ctx, d, wake)
+}
+
+// waitOrWake sleeps for d, but returns early when a retry request signals this
+// loop to run immediately.
+func (a *Agent) waitOrWake(ctx context.Context, d time.Duration, wake <-chan struct{}) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-wake:
+		return true
+	case <-timer.C:
+		return true
+	}
+}
+
 func (a *Agent) reportOnce(ctx context.Context) error {
 	now := a.now().UTC()
-	stats, collectErr := a.collector.Collect()
+	stats, collectErr := a.collectStats()
 	report := a.buildReport(now, stats, collectErr)
 	if err := report.Validate(); err != nil {
 		err = fmt.Errorf("report: validate: %w", err)
 		a.outage.fail(now, err)
 		return err
 	}
+	if len(report.Metrics) > 0 {
+		if sample := sampleMetrics(report.Metrics); len(sample) > 0 {
+			a.addPendingSample(info.Sample{CollectedAt: report.CollectedAt, Metrics: sample})
+		}
+	}
+	report.Samples = a.samplesBefore(report.CollectedAt)
 	body, err := json.Marshal(report)
 	if err != nil {
 		err = fmt.Errorf("report: encode: %w", err)
@@ -421,21 +574,93 @@ func (a *Agent) reportOnce(ctx context.Context) error {
 		return err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 
 	if resp.StatusCode != http.StatusAccepted {
-		err := &statusError{Op: "report", Code: resp.StatusCode, RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), a.now())}
+		err := &statusError{
+			Op: "report", Code: resp.StatusCode,
+			RetryAfter:      parseRetryAfter(resp.Header.Get("Retry-After"), a.now()),
+			IntegrationCode: integrationErrorCode(respBody),
+		}
 		a.outage.fail(now, err)
 		return err
 	}
 	a.outage.succeed()
+	a.dropPendingThrough(report.CollectedAt)
 	return nil
+}
+
+// sampleLoop takes readings on a fixed cadence, independent of the report POST.
+// A blocked or timed-out POST therefore cannot leave a hole in the backfill.
+func (a *Agent) sampleLoop(ctx context.Context) {
+	interval := a.interval
+	if interval <= 0 || interval > 5*time.Second {
+		interval = 5 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			now := a.now().UTC()
+			stats, err := a.collectStats()
+			report := a.buildReport(now, stats, err)
+			if metrics := sampleMetrics(report.Metrics); len(metrics) > 0 {
+				a.addPendingSample(info.Sample{CollectedAt: report.CollectedAt, Metrics: metrics})
+			}
+		}
+	}
+}
+
+func (a *Agent) collectStats() (Stats, error) {
+	a.collectMu.Lock()
+	defer a.collectMu.Unlock()
+	return a.collector.Collect()
+}
+
+func (a *Agent) addPendingSample(sample info.Sample) {
+	a.sampleMu.Lock()
+	defer a.sampleMu.Unlock()
+	a.pendingSamples = append(a.pendingSamples, sample)
+	if len(a.pendingSamples) > maxPendingSamples {
+		a.pendingSamples = a.pendingSamples[len(a.pendingSamples)-maxPendingSamples:]
+	}
+}
+
+func (a *Agent) samplesBefore(at time.Time) []info.Sample {
+	a.sampleMu.Lock()
+	defer a.sampleMu.Unlock()
+	out := make([]info.Sample, 0, len(a.pendingSamples))
+	for _, sample := range a.pendingSamples {
+		if sample.CollectedAt.Before(at) && len(sample.Metrics) > 0 {
+			out = append(out, sample)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CollectedAt.Before(out[j].CollectedAt) })
+	if len(out) > maxPendingSamples {
+		out = out[len(out)-maxPendingSamples:]
+	}
+	return out
+}
+
+func (a *Agent) dropPendingThrough(at time.Time) {
+	a.sampleMu.Lock()
+	defer a.sampleMu.Unlock()
+	kept := a.pendingSamples[:0]
+	for _, sample := range a.pendingSamples {
+		if sample.CollectedAt.After(at) {
+			kept = append(kept, sample)
+		}
+	}
+	a.pendingSamples = kept
 }
 
 func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.DeviceInfo {
 	health := "ok"
 	metrics := make([]info.Metric, 0, 6)
-	states := make([]info.State, 0, 6)
+	states := make([]info.State, 0, 10)
 
 	if stats.CPUPercent != nil {
 		metrics = append(metrics, info.Metric{
@@ -444,14 +669,14 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 	}
 	if stats.MemTotal > 0 {
 		metrics = append(metrics,
-			info.Metric{Key: "mem.used.bytes", Label: "Memory used", Unit: "bytes", Value: stats.MemUsed},
-			info.Metric{Key: "mem.total.bytes", Label: "Memory total", Unit: "bytes", Value: stats.MemTotal},
+			info.Metric{Key: "mem.used_bytes", Label: "Memory used", Unit: "bytes", Value: stats.MemUsed},
+			info.Metric{Key: "mem.total_bytes", Label: "Memory total", Unit: "bytes", Value: stats.MemTotal},
 		)
 	}
 	if stats.DiskTotal > 0 {
 		metrics = append(metrics,
-			info.Metric{Key: "disk.used.bytes", Label: "Disk used", Unit: "bytes", Value: stats.DiskUsed},
-			info.Metric{Key: "disk.total.bytes", Label: "Disk total", Unit: "bytes", Value: stats.DiskTotal},
+			info.Metric{Key: "disk.used_bytes", Label: "Disk used", Unit: "bytes", Value: stats.DiskUsed},
+			info.Metric{Key: "disk.total_bytes", Label: "Disk total", Unit: "bytes", Value: stats.DiskTotal},
 		)
 	}
 	if stats.TempCelsius != nil {
@@ -475,6 +700,24 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 	}
 	if stats.Arch != "" {
 		states = append(states, info.State{Key: "arch", Label: "Architecture", Value: stats.Arch, Severity: "ok"})
+	}
+	if stats.VirtKnown {
+		role := "baremetal"
+		switch {
+		case stats.Guest != "" && stats.Hypervisor != "":
+			role = "nested"
+		case stats.Hypervisor != "":
+			role = "hypervisor"
+		case stats.Guest != "":
+			role = "vm"
+		}
+		states = append(states, info.State{Key: "host.role", Label: "Host role", Value: role, Severity: "ok"})
+		if stats.Guest != "" {
+			states = append(states, info.State{Key: "host.guest", Label: "Guest virtualization", Value: stats.Guest, Severity: "ok"})
+		}
+		if stats.Hypervisor != "" {
+			states = append(states, info.State{Key: "host.hypervisor", Label: "Hypervisor", Value: stats.Hypervisor, Severity: "ok"})
+		}
 	}
 	states = append(states,
 		info.State{Key: "agent.version", Label: "Agent version", Value: a.version, Severity: "ok"},
@@ -503,13 +746,24 @@ func (a *Agent) buildReport(now time.Time, stats Stats, collectErr error) info.D
 		Metrics:      metrics,
 		States:       states,
 		Entities:     []info.Entity{},
-		Capabilities: []string{"host.update", "host.deploy", "host.undeploy"},
+		Capabilities: hostCapabilities(a.controlKey),
 		Outage:       a.outage.pending(now),
 	}
 }
 
+func hostCapabilities(controlKey string) []string {
+	caps := []string{"orchestrator.retry"}
+	if strings.TrimSpace(controlKey) != "" {
+		caps = append(caps, "host.update")
+		if runtime.GOOS == "linux" {
+			caps = append(caps, "host.deploy", "host.undeploy")
+		}
+	}
+	return caps
+}
+
 func (a *Agent) pollOnce(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.commandsURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.commandsURL+"?wait=25s", nil)
 	if err != nil {
 		return fmt.Errorf("commands: request: %w", err)
 	}
@@ -528,8 +782,12 @@ func (a *Agent) pollOnce(ctx context.Context) error {
 		return nil
 	case http.StatusOK:
 	default:
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return &statusError{Op: "commands", Code: resp.StatusCode, RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), a.now())}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return &statusError{
+			Op: "commands", Code: resp.StatusCode,
+			RetryAfter:      parseRetryAfter(resp.Header.Get("Retry-After"), a.now()),
+			IntegrationCode: integrationErrorCode(body),
+		}
 	}
 
 	var payload struct {
@@ -587,7 +845,11 @@ func (a *Agent) postAndMaybeRestart(ctx context.Context, id string, result comma
 	a.updatedPath = ""
 	a.logf("diy-host: update installed; exec %s", path)
 	args := append([]string{path}, os.Args[1:]...)
-	if err := syscall.Exec(path, args, os.Environ()); err != nil {
+	env := agentEnv()
+	if a.configFile == "" {
+		env = os.Environ()
+	}
+	if err := syscall.Exec(path, args, env); err != nil {
 		return fmt.Errorf("exec updated binary: %w", err)
 	}
 	return nil
@@ -602,6 +864,9 @@ func (a *Agent) execute(ctx context.Context, cmd command) commandResult {
 		return a.deploy(ctx, cmd.Params)
 	case "host.undeploy":
 		return a.undeploy(ctx, cmd.Params)
+	case "orchestrator.retry":
+		a.signalRetry()
+		return commandResult{Status: "succeeded", Result: map[string]any{"retry": true}}
 	default:
 		return commandResult{
 			Status: "failed",
@@ -697,10 +962,17 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	if token == "" {
 		return commandResult{Status: "failed", Error: "enrollment token is required"}
 	}
-	if !deployKindSupported(kind) {
-		return commandResult{Status: "failed", Error: fmt.Sprintf("unsupported integration %q", kind)}
+	var install hostDeployInstall
+	if err := paramInto(raw, "install", &install); err != nil {
+		return commandResult{Status: "failed", Error: err.Error()}
 	}
-	if kind == "diy-port" && console == "" {
+	if err := install.validate(); err != nil {
+		return commandResult{Status: "failed", Error: err.Error()}
+	}
+	if install.Console == "ignored" {
+		console = ""
+	}
+	if install.Console == "required" && console == "" {
 		return commandResult{Status: "failed", Error: "console is required"}
 	}
 	if instance == "" {
@@ -722,24 +994,13 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		}
 	}
 
-	if kind == "diy-sdwan" {
-		if other := a.otherDeployment("diy-sdwan", projectID); other != "" {
-			return commandResult{Status: "failed", Error: "this host already runs the diy-sdwan hub for deployment " + other}
+	if install.Host.SingleInstance {
+		if other := a.otherDeployment(kind, projectID); other != "" {
+			return commandResult{Status: "failed", Error: "this host already runs the " + kind + " hub for deployment " + other}
 		}
 	}
 
-	installer := ""
-	switch kind {
-	case "diy-port":
-		installer = "/install/diy-port.sh"
-	case "diy-key":
-		installer = "/install/diy-key.sh"
-	case "diy-sdwan":
-		installer = "/install/diy-sdwan.sh"
-	default:
-		return commandResult{Status: "failed", Error: fmt.Sprintf("no installer for integration %q", kind)}
-	}
-	body, err := a.download(a.endpoint+installer, 1<<20)
+	body, err := a.download(a.endpoint+install.Host.Installer, 1<<20)
 	if err != nil {
 		return commandResult{Status: "failed", Error: "download installer: " + err.Error()}
 	}
@@ -757,17 +1018,13 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 	if a.plaintext {
 		args = append(args, "--allow-plaintext")
 	}
-	switch kind {
-	case "diy-port":
-		args = append(args, "--console", console, "--accel", accel)
-	case "diy-key":
-		if console != "" {
-			args = append(args, "--console", console)
-		}
-	case "diy-sdwan":
-		// The hub is named by the deployment; no per-site console is needed here.
+	if install.Console != "ignored" && console != "" {
+		args = append(args, "--console", console)
 	}
-	if parent != "" && kind != "diy-sdwan" {
+	if install.Accel && accel != "" {
+		args = append(args, "--accel", accel)
+	}
+	if install.Parent && parent != "" {
 		args = append(args, "--parent-iface", parent)
 	}
 	if a.caFile != "" {
@@ -786,21 +1043,9 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		return commandResult{Status: "failed", Error: "installer failed" + detail}
 	}
 
-	unit := ""
-	sourceDir := ""
-	iface := ""
-	switch kind {
-	case "diy-port":
-		unit = "aiport-instance-" + instance + ".service"
-		sourceDir = "/opt/diy-port"
-	case "diy-key":
-		unit = "diy-key-instance-" + instance + ".service"
-		sourceDir = "/opt/diy-key"
-	case "diy-sdwan":
-		unit = "sdwand.service"
-		sourceDir = "/opt/sdwan"
-		iface = "wg0"
-	}
+	unit := install.Host.Unit(instance)
+	sourceDir := install.Host.SourceDir
+	iface := install.Host.Interface
 	marker := deploymentMarker{
 		ProjectID:   projectID,
 		ProjectName: projectName,
@@ -822,11 +1067,8 @@ func (a *Agent) deploy(ctx context.Context, raw map[string]any) commandResult {
 		"instance":     instance,
 		"unit":         unit,
 	}
-	if kind == "diy-sdwan" {
-		result["web_ui"] = "http://127.0.0.1:8080"
-		result["web_user"] = "admin"
-		result["password_file"] = "/etc/sdwand/web-password"
-		result["hub_firewall"] = "off"
+	for key, value := range install.Host.Result {
+		result[key] = value
 	}
 	return commandResult{Status: "succeeded", Result: result}
 }
@@ -1068,15 +1310,6 @@ func undeployResult(projectID, kind, instance, unit string) commandResult {
 	}
 }
 
-func deployKindSupported(kind string) bool {
-	for _, k := range control.HostDeployKinds {
-		if k == kind {
-			return true
-		}
-	}
-	return false
-}
-
 func paramText(raw map[string]any, key string) string {
 	if raw == nil {
 		return ""
@@ -1103,15 +1336,74 @@ func paramBool(raw map[string]any, key string) bool {
 	return false
 }
 
+// paramInto decodes one nested command parameter into a typed struct.
+func paramInto(raw map[string]any, key string, target any) error {
+	if raw == nil {
+		return fmt.Errorf("%s is required", key)
+	}
+	value, ok := raw[key]
+	if !ok || value == nil {
+		return fmt.Errorf("%s is required", key)
+	}
+	body, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("%s: %w", key, err)
+	}
+	if err := json.Unmarshal(body, target); err != nil {
+		return fmt.Errorf("%s: %w", key, err)
+	}
+	return nil
+}
+
+// sampleMetrics keeps only numeric readings for the historical buffer.
+func sampleMetrics(metrics []info.Metric) map[string]float64 {
+	out := make(map[string]float64, len(metrics))
+	for _, metric := range metrics {
+		if value, ok := info.Number(metric.Value); ok {
+			out[metric.Key] = value
+		}
+	}
+	return out
+}
+
 func deployEnv(token string) []string {
-	env := make([]string, 0, len(os.Environ())+1)
+	allow := map[string]bool{
+		"PATH": true, "HOME": true, "TMPDIR": true, "TMP": true, "TEMP": true,
+		"LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true,
+		"SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
+		"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
+		"http_proxy": true, "https_proxy": true, "no_proxy": true,
+		// Test harness destinations. They hold no credentials.
+		"DEPLOY_OUT": true, "DEPLOY_TOKEN_OUT": true,
+	}
+	env := make([]string, 0, len(allow)+1)
 	for _, item := range os.Environ() {
-		if strings.HasPrefix(item, "DIY_ORCHESTRATOR_") {
+		key, _, _ := strings.Cut(item, "=")
+		if allow[key] {
+			env = append(env, item)
+		}
+	}
+	return append(env, "DIY_ORCHESTRATOR_TOKEN="+token)
+}
+
+// agentEnv removes report and control secrets before the agent execs a new
+// binary. The replacement reads its configuration from the env file.
+func agentEnv() []string {
+	secret := map[string]bool{
+		"DIY_ORCHESTRATOR_KEY":         true,
+		"DIY_ORCHESTRATOR_CONTROL_KEY": true,
+		"DIY_HOST_REPORT_KEY":          true,
+		"DIY_HOST_CONTROL_KEY":         true,
+	}
+	env := make([]string, 0, len(os.Environ()))
+	for _, item := range os.Environ() {
+		key, _, _ := strings.Cut(item, "=")
+		if secret[key] {
 			continue
 		}
 		env = append(env, item)
 	}
-	return append(env, "DIY_ORCHESTRATOR_TOKEN="+token)
+	return env
 }
 
 type deploymentMarker struct {
@@ -1339,21 +1631,37 @@ func (a *Agent) logf(format string, args ...any) {
 }
 
 type statusError struct {
-	Op         string
-	Code       int
-	RetryAfter time.Duration
+	Op              string
+	Code            int
+	RetryAfter      time.Duration
+	IntegrationCode string
 }
 
 func (e *statusError) Error() string {
+	if e.IntegrationCode != "" {
+		return fmt.Sprintf("%s: HTTP %d (%s)", e.Op, e.Code, e.IntegrationCode)
+	}
 	return fmt.Sprintf("%s: HTTP %d", e.Op, e.Code)
 }
 
-func retryAfter(err error) time.Duration {
+func integrationCode(err error) string {
 	var se *statusError
 	if errors.As(err, &se) {
-		return se.RetryAfter
+		return se.IntegrationCode
 	}
-	return 0
+	return ""
+}
+
+func integrationErrorCode(body []byte) string {
+	var payload struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &payload) == nil {
+		return payload.Error.Code
+	}
+	return ""
 }
 
 func parseRetryAfter(value string, now time.Time) time.Duration {
@@ -1373,46 +1681,4 @@ func parseRetryAfter(value string, now time.Time) time.Duration {
 		}
 	}
 	return 0
-}
-
-func backoff(base time.Duration, failures int, max time.Duration) time.Duration {
-	if base <= 0 {
-		base = time.Second
-	}
-	if max <= 0 {
-		max = 5 * time.Minute
-	}
-	if failures < 1 {
-		failures = 1
-	}
-	d := base
-	for i := 1; i < failures; i++ {
-		if d >= max/2 {
-			return max
-		}
-		d *= 2
-	}
-	if d > max {
-		return max
-	}
-	return d
-}
-
-func sleep(ctx context.Context, d time.Duration) bool {
-	if d <= 0 {
-		select {
-		case <-ctx.Done():
-			return false
-		default:
-			return true
-		}
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
 }

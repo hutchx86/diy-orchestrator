@@ -14,6 +14,50 @@ import (
 
 const protectCacheTTL = 5 * time.Minute
 
+const protectHintCookiePrefix = "diy_protect_hint_"
+
+func protectHintCookieName(projectID string) string {
+	return protectHintCookiePrefix + projectID
+}
+
+// protectHintMuted is the session-scoped "remind me next time" choice. The
+// cookie has no Max-Age, so it disappears with the browser session.
+func protectHintMuted(r *http.Request, projectID string) bool {
+	_, err := r.Cookie(protectHintCookieName(projectID))
+	return err == nil
+}
+
+// handleProtectHint hides the missing-key prompt either for this browser
+// session or persistly for the deployment.
+func (s *Server) handleProtectHint(w http.ResponseWriter, r *http.Request) {
+	project, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	name := protectHintCookieName(project.ID)
+	switch r.PostFormValue("mode") {
+	case "later":
+		http.SetCookie(w, &http.Cookie{
+			Name: name, Value: "1", Path: "/", HttpOnly: true,
+			SameSite: http.SameSiteLaxMode, Secure: s.cfg.CookieSecure,
+		})
+	case "never":
+		if err := s.cfg.Store.SetProtectHintDismissed(project.ID, true); err != nil {
+			http.Error(w, "could not save the preference", http.StatusInternalServerError)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: name, Path: "/", MaxAge: -1})
+	default:
+		http.Error(w, "unknown reminder choice", http.StatusBadRequest)
+		return
+	}
+	s.cfg.Store.Audit("protect_hint_dismissed", map[string]any{
+		"project_id": project.ID, "mode": r.PostFormValue("mode"), "actor": requestActor(r),
+	})
+	http.Redirect(w, r, "/deployments/"+project.ID, http.StatusSeeOther)
+}
+
 type protectView struct {
 	Configured bool
 	Insecure   bool
@@ -91,6 +135,9 @@ func (s *Server) fetchProtect(project store.ProjectView, settings store.ProtectS
 			entry.names = old.names
 		}
 	}
+	if _, ok := s.cfg.Store.Get(project.ID); !ok {
+		return names, entry.errMsg
+	}
 	s.protectCache[project.ID] = entry
 	return entry.names, entry.errMsg
 }
@@ -151,6 +198,10 @@ func (s *Server) refreshProtectAsync(project store.ProjectView, settings store.P
 // restart does not blank the names shown by the daemons.
 func (s *Server) warmProtect() {
 	for _, project := range s.cfg.Store.Snapshot() {
+		// A masked deployment must not be contacted either.
+		if s.integrationDisabled(projectKind(project)) {
+			continue
+		}
 		settings, ok, err := s.cfg.Store.Protect(project.ID)
 		if err != nil || !ok {
 			continue
@@ -168,17 +219,6 @@ func nonEmptyNames(names map[string]string) map[string]string {
 	return names
 }
 
-func applyCameraNames(cameras []cameraView, names map[string]string) {
-	if len(names) == 0 {
-		return
-	}
-	for i := range cameras {
-		if name, ok := names[protect.NormalizeMAC(cameras[i].ID)]; ok && name != "" {
-			cameras[i].Name = name
-		}
-	}
-}
-
 func (s *Server) invalidateProtect(projectID string) {
 	s.protectMu.Lock()
 	defer s.protectMu.Unlock()
@@ -189,10 +229,10 @@ func (s *Server) invalidateProtect(projectID string) {
 func validateProtectHost(value string) error {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return fmt.Errorf("Protect console host is required.")
+		return fmt.Errorf("protect console host is required")
 	}
 	if strings.Contains(value, "://") || strings.ContainsAny(value, "/?#@") {
-		return fmt.Errorf("Protect console must be a host or host:port, not a URL.")
+		return fmt.Errorf("protect console must be a host or host:port, not a URL")
 	}
 	host := value
 	if h, _, err := net.SplitHostPort(value); err == nil {
@@ -200,29 +240,15 @@ func validateProtectHost(value string) error {
 	} else if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
 		host = strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")
 	}
+	if strings.EqualFold(host, "localhost") {
+		return fmt.Errorf("protect console must not be loopback")
+	}
 	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
-			return fmt.Errorf("Protect console address is not routable.")
+		if ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+			return fmt.Errorf("protect console address is not routable")
 		}
 	}
 	return nil
-}
-
-func consoleHost(project store.ProjectView) string {
-	if project.Report == nil {
-		return ""
-	}
-	for _, st := range project.Report.States {
-		if st.Key != "console" {
-			continue
-		}
-		value := strings.TrimSpace(fmt.Sprint(st.Value))
-		if value == "" || strings.EqualFold(value, "unset") {
-			return ""
-		}
-		return value
-	}
-	return ""
 }
 
 func (s *Server) handleProtectSettings(w http.ResponseWriter, r *http.Request) {
@@ -264,6 +290,10 @@ func (s *Server) handleProtectSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if host == "" {
 		s.renderDeploymentError(w, r, "Enter the Protect console host to pin this API key.")
+		return
+	}
+	if has && host != existing.Host && key == existing.APIKey {
+		s.renderDeploymentError(w, r, "Enter the API key again after changing the Protect console host.")
 		return
 	}
 	if err := validateProtectHost(host); err != nil {

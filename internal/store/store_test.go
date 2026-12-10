@@ -660,3 +660,143 @@ func TestScopeSeparation(t *testing.T) {
 		t.Fatal("control key authenticated with the report scope")
 	}
 }
+
+func TestRecordReportBackfillsBufferedSamples(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	project, _, err := s.CreateProject("key-1", "diy-key", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	received := time.Now().UTC()
+	report := doc("diy-key")
+	report.CollectedAt = received
+	report.Samples = []info.Sample{
+		{
+			CollectedAt: received.Add(-3 * time.Minute),
+			Metrics:     map[string]float64{"cpu.percent": 10},
+		},
+		{
+			CollectedAt: received.Add(-2 * time.Minute),
+			Metrics:     map[string]float64{"cpu.percent": 20},
+		},
+	}
+	if err := s.RecordReport(project.ID, project.Keys[0].ID, report, received); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := s.Get(project.ID)
+	if len(view.HistoryTimes) != 3 {
+		t.Fatalf("history = %d samples, want 3", len(view.HistoryTimes))
+	}
+	wantTimes := []time.Time{received.Add(-3 * time.Minute), received.Add(-2 * time.Minute), received}
+	wantValues := []float64{10, 20, 12}
+	for i := range wantTimes {
+		if !view.HistoryTimes[i].Equal(wantTimes[i]) {
+			t.Errorf("time[%d] = %s, want %s", i, view.HistoryTimes[i], wantTimes[i])
+		}
+		if got := view.History[i]["cpu.percent"]; got != wantValues[i] {
+			t.Errorf("value[%d] = %v, want %v", i, got, wantValues[i])
+		}
+	}
+	if view.Report == nil || len(view.Report.Samples) != 0 {
+		t.Fatal("stored report kept the buffered samples")
+	}
+}
+
+func TestProtectHintDismissal(t *testing.T) {
+	s, dir := openTest(t, time.Hour)
+	p, _, err := s.CreateProject("port-1", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetProtectHintDismissed(p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if !s.ProtectHintDismissed(p.ID) {
+		t.Fatal("dismissal was not set")
+	}
+	reopened, err := Open(dir, testPepper, Options{KeyTTL: time.Hour, KeyRenewWindow: time.Hour / 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reopened.ProtectHintDismissed(p.ID) {
+		t.Fatal("dismissal did not survive reopen")
+	}
+	if err := reopened.SetProtect(p.ID, ProtectSettings{APIKey: "key", Host: "https://console"}); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.ProtectHintDismissed(p.ID) {
+		t.Fatal("setting a key did not clear the dismissal")
+	}
+	if err := reopened.SetProtectHintDismissed(p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.ClearProtect(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.ProtectHintDismissed(p.ID) {
+		t.Fatal("clearing the key did not clear the dismissal")
+	}
+}
+
+func TestRenewKeepsShortKeyLifetime(t *testing.T) {
+	s, _ := openTest(t, 90*24*time.Hour)
+	project, _, err := s.CreateProject("short", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, token, err := s.AddKey(project.ID, "short", []string{apikey.ScopeReport}, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyID, _, _ := apikey.Parse(token)
+	var key *apikey.PublicKey
+	for i := range project.Keys {
+		if project.Keys[i].ID == keyID {
+			key = &project.Keys[i]
+			break
+		}
+	}
+	if key == nil {
+		t.Fatal("short key not found")
+	}
+	due := key.ExpiresAt.Add(-time.Hour)
+	expiry, renewed := s.MaybeRenewExpiry(project.ID, keyID, due)
+	if !renewed {
+		t.Fatal("short key did not renew")
+	}
+	if expiry.After(due.Add(24*time.Hour + time.Minute)) {
+		t.Fatalf("short key renewed to %v, want at most one original lifetime", expiry)
+	}
+}
+
+func TestOlderReportDoesNotRefreshLiveness(t *testing.T) {
+	s, _ := openTest(t, time.Hour)
+	project, token, err := s.CreateProject("replay", "diy-port", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := s.Authenticate(token, time.Now(), apikey.ScopeReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	newer := info.DeviceInfo{Schema: info.SchemaV1, Kind: "diy-port", CollectedAt: now,
+		Instance: info.Instance{ID: "p", Name: "p", Health: "ok"}}
+	if err := s.RecordReport(project.ID, key.ID, newer, now); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := s.Get(project.ID)
+	stamp := after.LastReportAt
+	older := newer
+	older.CollectedAt = now.Add(-time.Hour)
+	if err := s.RecordReport(project.ID, key.ID, older, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := s.Get(project.ID)
+	if again.LastReportAt == nil || stamp == nil || !again.LastReportAt.Equal(*stamp) {
+		t.Fatalf("older report refreshed liveness: before=%v after=%v", stamp, again.LastReportAt)
+	}
+	if again.Report == nil || !again.Report.CollectedAt.Equal(now) {
+		t.Fatalf("older report replaced the stored report: %+v", again.Report)
+	}
+}

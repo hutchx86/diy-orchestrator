@@ -1,10 +1,10 @@
 # diy-orchestrator API v1
 
 The orchestrator is a push receiver. It issues a report key per project, the
-project posts a monitoring report to the orchestrator, and the orchestrator
-renders the last report. There is no device polling and no write path.
+project posts a monitoring report, and the orchestrator renders the last report.
+It also serves a control channel: a control key polls commands and posts results.
 
-Base URL: `https://orchestrator.example` (or the `-public-url` value). Every
+Base URL: `https://orchestrator.example` (or the `DIY_ORCH_PUBLIC_URL` value). Every
 API path below is relative to it.
 
 ## Authentication
@@ -14,7 +14,7 @@ Two independent mechanisms:
 | Caller | Mechanism | Credential |
 | --- | --- | --- |
 | A project posting a report | Bearer token | A report key |
-| A human or admin tool | OIDC session, or dev mode on loopback | Authentik login or local dev |
+| A human or admin tool | Local administrator session or OIDC | Session cookie or Authentik login |
 | A JSON admin client | OIDC session plus CSRF token | Session cookie and `X-CSRF-Token` |
 
 The report key is bound to one project. It is not a user credential and it
@@ -27,11 +27,10 @@ Send the key on every report:
 The scheme is case-insensitive. The token must not be placed in a query string,
 a URL, a log line or a referrer.
 
-Deployment values can come from flags or, when the flag is empty, from the
-environment: `DIY_ORCHESTRATOR_PUBLIC_URL`, `DIY_ORCHESTRATOR_OIDC_ISSUER`,
-`DIY_ORCHESTRATOR_OIDC_CLIENT_ID`, `DIY_ORCHESTRATOR_OIDC_REDIRECT_URL`,
-`DIY_ORCHESTRATOR_OIDC_CLIENT_SECRET`, `DIY_ORCHESTRATOR_PEPPER`, and
-`DIY_ORCHESTRATOR_SESSION_KEY`.
+Configuration comes from the `.env` file named by `DIY_ORCH_CONFIG`. A loaded
+file is authoritative. The public URL, OIDC settings, pepper and session key
+can all be set there; inherited `DIY_*` values not named in the file are
+ignored.
 
 ## Report key format
 
@@ -47,7 +46,7 @@ from the orchestrator. Compare is constant time.
 
 Keys carry one scope, `report:write` for reports or `control:execute` for the
 command channel, and have an expiry. The default lifetime is 90 days
-(`-key-ttl`); a creation request can shorten or lengthen it with `ttl_seconds`.
+(`DIY_ORCH_KEY_TTL`); a creation request can shorten or lengthen it with `ttl_seconds`.
 A project may have at most five active keys.
 
 ## Enrolling a deployment
@@ -74,8 +73,9 @@ record a project; the UI calls it a deployment.
      the endpoint and both keys; add them to its environment and restart it.
 4. Confirm the first report appears on the deployment page.
 
-The key page is a one-time reference. Refreshing it, or opening the link again,
-shows an expired message instead of the keys.
+The key page is a one-time reference. The link opens a confirmation page; the
+keys appear only after the POST reveal. Opening or posting the link again shows
+an expired message instead of the keys.
 
 **Manual install creates the deployment and issues the keys. It does not run
 anything on the orchestrator host.** Quick is the exception: the command you
@@ -93,9 +93,10 @@ Quick mode does not put the keys in the command. It mints a token:
 
 The token is 256 bits, single-use, valid for 30 minutes, and kept only as a
 SHA-256 digest in the orchestrator's memory. An orchestrator restart before the
-command runs invalidates it; create another deployment. The token is low-value but
-still appears in shell history and briefly in `ps`; that is why it is one-time
-and short-lived.
+command runs invalidates it; create another deployment. The generated command
+writes the token to a 0600 temporary file and passes `--token-file`, so it is not
+in the installer's argv. It can still appear in shell history while the command
+is entered; that is why it is one-time and short-lived.
 
 The target exchanges it for the keys:
 
@@ -133,9 +134,9 @@ with `DIY_ORCHESTRATOR_ENDPOINT`, `DIY_ORCHESTRATOR_COMMANDS_ENDPOINT`,
 systemd drop-in that loads the file and restarts the instance. It never prints a
 key. The script is public and contains no secret.
 
-The token exchange is only safe over TLS. The server blocks a non-loopback
-plaintext listen unless the operator passes `-allow-plaintext`; do not do that
-for a real enrollment.
+The token exchange is only safe over TLS. Over plaintext the server answers
+only loopback, private, link-local and CGNAT clients unless the operator passes
+`DIY_ORCH_ALLOW_PLAINTEXT`; do not do that for a real enrollment.
 
 ### Over the admin API
 
@@ -212,6 +213,17 @@ A report replaces the previous report for the project. There is no history
 endpoint in v1; the orchestrator keeps the newest 120 numeric samples per
 project in memory and restores them from `orchestrator.db` on restart.
 
+A report may also carry `samples`, a bounded buffer the agent collected while it
+could not deliver a report. The orchestrator inserts each one at its own
+`collected_at` before the current reading, so reconnecting fills the gap with
+real points. The outage marker stays on the chart: the data gap is a transport
+event, not missing readings.
+
+Each sample is `{"collected_at": "...", "metrics": {"cpu.percent": 31.2}}`.
+Limits: at most 480 samples, at most 64 numeric keys per sample, each sample no
+older than 7 days and not more than 5 minutes after the report's `collected_at`.
+Keep the buffer compact; the whole report body is limited to 256 KiB.
+
 Status codes:
 
 | Code | Meaning |
@@ -222,11 +234,42 @@ Status codes:
 | 409 | Report kind does not match the project kind |
 | 413 | Body over 256 KiB |
 | 415 | Wrong `Content-Type` |
+| 422 | Integration kind is not installed |
 | 429 | Per-key rate limit exceeded |
 | 500 | Server-side storage failure |
+| 503 | Integration is installed but not loaded |
 
 The 401 response is deliberately generic. It does not say whether the key ID
 exists, is revoked, or is expired.
+
+### Integration loading boundary
+
+Every project has a kind. The kind must be installed and loaded on the
+orchestrator before reports, commands, enrollment or project management are
+accepted.
+
+- `422 unknown_integration`: the kind is not installed. The project is not
+  managed here. Do not retry until the integration is installed.
+- `503 integration_not_loaded`: the kind is installed but not loaded. The
+  response has `Retry-After: 60`; retry with backoff and keep the keys.
+- `409 kind_mismatch`: the report kind differs from the stored project kind.
+
+The error carries the kind and whether a retry can help:
+
+    {
+      "error": {
+        "code": "integration_not_loaded",
+        "message": "the diy-port integration is installed but not loaded on this orchestrator",
+        "kind": "diy-port",
+        "retryable": true
+      }
+    }
+
+The same check applies to `GET /api/v1/commands`,
+`POST /api/v1/commands/{id}/result`, `POST /api/v1/enroll`, project creation and
+project-scoped admin mutations. Deleting a project stays available for cleanup.
+Agents should treat `unknown_integration` as permanent until reconfigured and
+`integration_not_loaded` as retryable with backoff.
 
 ## The diy.info/v1 payload
 
@@ -286,6 +329,9 @@ exists, is revoked, or is expired.
 | `states[]` | array | no | Named facts with a severity |
 | `entities[]` | array | no | Sub-devices or work units |
 | `links` | object | no | Relative links for the UI |
+| `samples[]` | array | no | Buffered history for backfill; see above |
+| `samples[].collected_at` | RFC 3339 | yes | When the agent took the reading |
+| `samples[].metrics` | object | yes | Up to 64 `key: number` pairs |
 
 A metric:
 
@@ -326,7 +372,7 @@ the orchestrator ignore unknown fields.
 
 ## Admin API
 
-All admin endpoints require the OIDC session, or dev mode on loopback. All
+All admin endpoints require a local administrator session or OIDC. All
 state-changing requests also require a CSRF token.
 
 ### Get a CSRF token
@@ -424,17 +470,20 @@ Every JSON error has this shape:
 | `invalid_json` | 400 | Body is not one JSON object |
 | `invalid_report` | 400 | Payload failed `diy.info/v1` validation |
 | `kind_mismatch` | 409 | Report kind differs from the project kind |
+| `no_kind` | 409 | The project has not reported a kind yet |
 | `too_many_keys` | 409 | Five active keys already exist |
 | `payload_too_large` | 413 | Report over 256 KiB |
 | `unsupported_media_type` | 415 | Content-Type is not JSON |
+| `unknown_integration` | 422 | The integration kind is not installed |
 | `rate_limited` | 429 | Per-key report rate exceeded |
-| `auth_not_configured` | 503 | No OIDC and no dev mode |
+| `integration_not_loaded` | 503 | The integration is installed but not loaded |
+| `auth_not_configured` | 503 | No authentication manager is configured |
 | `internal` | 500 | Server-side failure |
 
 ## Rate limits
 
 The report endpoint allows 60 requests per minute per key by default
-(`-report-rate`), with a burst of `max(5, perMinute/6)`. The bucket refills
+(`DIY_ORCH_REPORT_RATE`), with a burst of `max(5, perMinute/6)`. The bucket refills
 continuously. A `429` includes `Retry-After: 1`.
 
 The rate limit is per key, not per IP. A client that rotates keys to evade the
@@ -450,7 +499,7 @@ limit is a provisioning problem and should be handled by revoking the keys.
 3. **Renew.** While a key is in use, the orchestrator extends its expiry
    automatically. On any authenticated request, if the key is within
    `-key-renew-window` (default 30 days) of expiry, its expiry moves to now +
-   `-key-ttl` (default 90 days). The key value does not change and the agent
+   `DIY_ORCH_KEY_TTL` (default 90 days). The key value does not change and the agent
    does nothing. A key that is unused for the full TTL expires.
 4. **Rotate.** Optional. `rotate` revokes the old key and returns a replacement.
    Use it when you want a new secret, or on suspicion. Deploy the new key,
@@ -503,13 +552,19 @@ Agent endpoints:
 | GET | `/api/v1/commands` | control key | Fetch the next pending command, or `204` |
 | POST | `/api/v1/commands/{id}/result` | control key | Post `succeeded` or `failed` |
 
-Admin endpoints, behind OIDC or dev mode plus CSRF:
+Admin endpoints, behind a local administrator session or OIDC, plus CSRF:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/v1/admin/projects/{id}/commands` | List command history |
 | POST | `/api/v1/admin/projects/{id}/commands` | Queue a command |
 | POST | `/api/v1/admin/projects/{id}/commands/{cmdID}/cancel` | Cancel a pending command |
+
+Both agent endpoints and the project-scoped admin endpoints refuse an unknown
+or unloaded integration with `unknown_integration` or `integration_not_loaded`.
+`GET /api/v1/commands` returns 503 with `Retry-After` while the kind is
+unloaded; the agent should back off and keep its key. Deleting the project
+remains available for cleanup.
 
 Capabilities are advertised in the report (`capabilities`), and the
 orchestrator only accepts advertised actions. Commands are held in memory only;
@@ -549,39 +604,43 @@ What the implementation does:
 - **Per-key rate limiting** and a 256 KiB body cap.
 - **Strict payload validation** before storage.
 - **Project-kind binding**: a key for one kind cannot post another kind.
-- **TLS enforcement**: a non-loopback listen needs `-tls-cert`/`-tls-key`, a
-  trusted `-behind-tls-proxy`, or an explicit `-allow-plaintext`. Production
-  also needs `-public-url`.
+- **TLS enforcement**: with `DIY_ORCH_PROTOCOL=http`, plaintext requests are
+  refused unless the TCP peer is loopback, private, link-local or CGNAT.
+  `DIY_ORCH_ALLOW_PLAINTEXT=1` lifts that. `protocol=https` serves TLS directly
+  and `protocol=proxy` trusts a TLS terminator. A non-loopback listen also needs
+  `DIY_ORCH_PUBLIC_URL`.
 - **OIDC for humans**, with a signed session cookie (`HttpOnly`,
   `SameSite=Lax`, `Secure` under TLS) and an ID-token verifier from
   `go-oidc`. Authentik must have an explicit signing key selected.
 - **CSRF**: a double-submit token for every state-changing admin request.
 - **Security headers**: CSP without inline script, `nosniff`, `DENY` framing,
   `no-referrer`, HSTS under TLS.
-- **Local administrator always on**: `-dev-insecure-no-auth` is ignored. First
+- **Local administrator always on**: there is no no-auth mode. First
   setup needs the one-time code from the log. Five failed sign-ins per address
   lock it out for 15 minutes, and at most two password hashes run at once.
 - **Revocable sessions**: each session carries an ID and a generation. Logout
   revokes the ID; a password change, credential reset or local-login toggle
   bumps the generation and ends every session, OIDC sessions included.
 - **OIDC email verification**: with an allowlist, the ID token must carry
-  `email_verified: true` unless `-oidc-allow-unverified-email` is set.
-- **Plaintext opt-in**: an `http://` `-public-url` on a non-loopback host needs
-  `-allow-plaintext`; installers and the host agent refuse plaintext code
-  downloads unless given `--allow-plaintext` / `DIY_HOST_ALLOW_PLAINTEXT=1`.
+  `email_verified: true` unless `DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL` is set.
+- **Plaintext opt-in**: an `http://` `DIY_ORCH_PUBLIC_URL` on a public address or a
+  hostname needs `DIY_ORCH_ALLOW_PLAINTEXT=1`; installers and the host agent refuse such
+  plaintext code downloads unless given `--allow-plaintext` /
+  `DIY_HOST_ALLOW_PLAINTEXT=1`. Loopback, private and CGNAT addresses need no
+  opt-in.
 - **Command secrets**: secret parameters are replaced with `[redacted]` once a
   command finishes, and each project keeps at most 100 finished commands.
 - **Protect pinning**: the API key is only sent to the console saved with it.
   Settings saved before pinning must be saved again.
-- **Audit log**: append-only JSON lines for project creation, key creation,
-  rotation, revocation, accepted reports, rejected auth and rate limits. No
-  tokens or hashes.
+- **Audit log**: append-only JSON lines for project and key lifecycle events,
+  rejected authentication and rate limits. Accepted high-volume reports are not
+  logged. No tokens or hashes.
 - **File permissions**: state directory `0700`, `projects.json`, report files,
   `orchestrator.db` (and its WAL sidecars), `protect/<project-id>.json`, pepper
   and session key `0600`. Atomic writes with `fsync`.
 - **Sample history**: the last 120 report samples per project are kept in
   memory and restored from SQLite on startup, so the CPU/RAM/DISK curves
-  survive a restart. Raw rows are pruned after `-sample-retention` (7 days by
+  survive a restart. Raw rows are pruned after `DIY_ORCH_SAMPLE_RETENTION` (7 days by
   default).
 
 Out of scope for v1:
@@ -591,8 +650,6 @@ Out of scope for v1:
 - Querying or exporting the stored sample history through the API. The UI reads
   a bounded tail per project; the database keeps raw rows for the retention
   window.
-- A write or command channel. The API is monitoring-only.
-- Key scopes beyond `report:write`.
 - Hardware-backed key storage. The pepper and session key are files.
 
 ## Examples

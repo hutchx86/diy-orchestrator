@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,6 +23,7 @@ type activityView struct {
 	Summary       string
 	Detail        string
 	Actor         string
+	ProjectExists bool
 }
 
 type activityFilter struct {
@@ -39,19 +41,66 @@ type activityData struct {
 
 func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	selected := r.URL.Query().Get("category")
-	if selected == "" {
+	switch selected {
+	case "all", "control", "access", "connectivity", "security":
+	default:
+		// Alert events are not part of Activity any more; an old bookmark to
+		// ?category=alerts falls back to the full operator log.
 		selected = "all"
 	}
 	projects := s.cfg.Store.Snapshot()
 	s.syncAlerts(projects)
 	names := make(map[string]string, len(projects))
+	hidden := make(map[string]bool)
 	for _, p := range projects {
+		if s.integrationDisabled(projectKind(p)) {
+			// Activity for a masked deployment would reveal it again.
+			hidden[p.ID] = true
+			continue
+		}
 		names[p.ID] = p.Name
 	}
 	items, err := readActivity(s.cfg.AuditPath, names, activityLimit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if len(hidden) > 0 {
+		visible := items[:0]
+		for _, a := range items {
+			if !hidden[a.ProjectID] {
+				visible = append(visible, a)
+			}
+		}
+		items = visible
+	}
+	if !s.isAdmin(r) {
+		allowed := make(map[string]bool)
+		for _, p := range s.accessibleProjects(r, projects) {
+			allowed[p.ID] = true
+		}
+		visible := items[:0]
+		for _, a := range items {
+			if a.ProjectID != "" && allowed[a.ProjectID] {
+				visible = append(visible, a)
+			}
+		}
+		items = visible
+	}
+	// Alerts own their lifecycle entries. Keep them in the audit file, but do
+	// not repeat them here beside the Alerts page and nav count.
+	visible := items[:0]
+	for _, a := range items {
+		if a.Category == "alerts" {
+			continue
+		}
+		visible = append(visible, a)
+	}
+	items = visible
+	for i := range items {
+		if items[i].ProjectID != "" {
+			_, items[i].ProjectExists = s.cfg.Store.Get(items[i].ProjectID)
+		}
 	}
 	counts := map[string]int{"all": len(items)}
 	for _, a := range items {
@@ -62,7 +111,6 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		{Name: "control", Label: "Control", Count: counts["control"]},
 		{Name: "access", Label: "Access", Count: counts["access"]},
 		{Name: "connectivity", Label: "Connectivity", Count: counts["connectivity"]},
-		{Name: "alerts", Label: "Alerts", Count: counts["alerts"]},
 		{Name: "security", Label: "Security", Count: counts["security"]},
 	}
 	if selected != "all" {
@@ -86,6 +134,26 @@ func readActivity(path string, names map[string]string, limit int) ([]activityVi
 	if path == "" {
 		return nil, nil
 	}
+	paths := []string{path}
+	for i := 1; i <= 5; i++ {
+		paths = append(paths, path+"."+strconv.Itoa(i))
+	}
+	var out []activityView
+	for _, candidate := range paths {
+		items, err := readActivityFile(candidate, names, limit)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, items...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Time > out[j].Time })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func readActivityFile(path string, names map[string]string, limit int) ([]activityView, error) {
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -102,7 +170,7 @@ func readActivity(path string, names map[string]string, limit int) ([]activityVi
 	if err != nil {
 		return nil, err
 	}
-	const tail = 8 << 20
+	const tail = 2 << 20
 	start := info.Size() - tail
 	if start < 0 {
 		start = 0
@@ -113,7 +181,12 @@ func readActivity(path string, names map[string]string, limit int) ([]activityVi
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)
 	out := make([]activityView, 0, limit)
+	scanned := 0
 	for scanner.Scan() {
+		scanned++
+		if scanned > 20000 {
+			break
+		}
 		var raw map[string]any
 		if err := json.Unmarshal(scanner.Bytes(), &raw); err != nil {
 			continue
@@ -124,10 +197,6 @@ func readActivity(path string, names map[string]string, limit int) ([]activityVi
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Time > out[j].Time })
-	if len(out) > limit {
-		out = out[:limit]
 	}
 	return out, nil
 }

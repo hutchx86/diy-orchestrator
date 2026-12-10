@@ -1,7 +1,6 @@
 package web
 
 import (
-	_ "embed"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,21 +10,10 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/hutchx86/diy-orchestrator/integrations"
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 )
-
-//go:embed install/diy-port.sh
-var diyPortInstall []byte
-
-//go:embed install/diy-host.sh
-var diyHostInstall []byte
-
-//go:embed install/diy-key.sh
-var diyKeyInstall []byte
-
-//go:embed install/diy-sdwan.sh
-var diySDWANInstall []byte
 
 const defaultReportInterval = 30
 
@@ -55,7 +43,19 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		s.enrollDenied(w, r)
 		return
 	}
-	rec, ok := s.cfg.Enroll.Redeem(token)
+	rec, ok := s.cfg.Enroll.Peek(token)
+	if !ok {
+		s.enrollDenied(w, r)
+		return
+	}
+	if problem := s.integrationProblem(rec.Kind); problem != nil {
+		s.cfg.Store.Audit("enroll_integration_rejected", map[string]any{
+			"kind": rec.Kind, "code": problem.Code, "remote": remoteHost(r),
+		})
+		problem.write(w)
+		return
+	}
+	rec, ok = s.cfg.Enroll.Redeem(token)
 	if !ok {
 		s.enrollDenied(w, r)
 		return
@@ -86,36 +86,6 @@ func (s *Server) enrollDenied(w http.ResponseWriter, r *http.Request) {
 	writeJSONError(w, http.StatusUnauthorized, "unauthorized", "invalid or expired enrollment token")
 }
 
-// handleQuickInstall serves the shell script referenced by the quick command.
-// The script contains no secret; the token is passed as an argument.
-func (s *Server) handleQuickInstall(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Disposition", `inline; filename="diy-port-quick-install.sh"`)
-	_, _ = w.Write(diyPortInstall)
-}
-
-func (s *Server) handleKeyInstall(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Disposition", `inline; filename="diy-key-host-install.sh"`)
-	_, _ = w.Write(diyKeyInstall)
-}
-
-func (s *Server) handleSDWANInstall(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Disposition", `inline; filename="diy-sdwan-host-install.sh"`)
-	_, _ = w.Write(diySDWANInstall)
-}
-
-func (s *Server) handleHostInstall(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Disposition", `inline; filename="diy-host-install.sh"`)
-	_, _ = w.Write(diyHostInstall)
-}
-
 var hostAssets = map[string]string{
 	"diy-host-linux-amd64":         "application/octet-stream",
 	"diy-host-linux-amd64.sha256":  "text/plain; charset=utf-8",
@@ -136,8 +106,19 @@ func (s *Server) handleHostAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !s.limiter.allow("asset:" + remoteHost(r)) {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "too many asset requests", http.StatusTooManyRequests)
+		return
+	}
 	path := filepath.Join(s.cfg.HostBinDir, name)
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -145,20 +126,20 @@ func (s *Server) handleHostAsset(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	_, _ = w.Write(data)
+	http.ServeContent(w, r, name, info.ModTime(), file)
 }
 
 // quickInstallCommand builds the one line an operator runs on the target host.
-func quickInstallCommand(base, token, console, name, parent, accel string, allowPlain bool) string {
-	args := []string{
-		"--orchestrator", base,
-		"--token", token,
-		"--console", console,
-		"--name", name,
-		"--accel", accel,
+func quickInstallCommand(install integrations.Install, base, token, console, name, parent, accel string, allowPlain bool) string {
+	args := []string{"--orchestrator", base, "--name", name}
+	if install.Console != integrations.ConsoleIgnored && console != "" {
+		args = append(args, "--console", console)
 	}
-	if parent != "" {
+	if install.Parent && parent != "" {
 		args = append(args, "--parent-iface", parent)
+	}
+	if install.Accel && accel != "" {
+		args = append(args, "--accel", accel)
 	}
 	if allowPlain && plaintextURL(base) {
 		args = append(args, "--allow-plaintext")
@@ -167,8 +148,10 @@ func quickInstallCommand(base, token, console, name, parent, accel string, allow
 	for _, a := range args {
 		quoted = append(quoted, shellQuote(a))
 	}
-	return "curl -fsSL " + shellQuote(base+"/install/diy-port.sh") +
-		" | sudo sh -s -- " + strings.Join(quoted, " ")
+	return "umask 077; TOKEN_FILE=$(mktemp); printf '%s' " + shellQuote(token) + " > \"$TOKEN_FILE\"; " +
+		"curl -fsSL " + shellQuote(base+"/install/"+install.ScriptName) +
+		" | sudo sh -s -- " + strings.Join(quoted, " ") + " --token-file \"$TOKEN_FILE\"" +
+		"; rc=$?; rm -f \"$TOKEN_FILE\"; exit $rc"
 }
 
 // plaintextURL reports whether base needs an explicit plaintext opt-in.
@@ -184,37 +167,30 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// setupGuideURL returns the upstream setup instructions for a kind.
-func setupGuideURL(kind string) string {
-	switch kind {
-	case "diy-port":
-		return "https://github.com/hutchx86/diy-port#quick-start"
-	case "diy-key", "diy-sdwan", "diy-switch", "diy-phone":
-		return "https://github.com/hutchx86/" + kind
+// validateQuickForm checks the install settings against the integration's
+// installer support. Unsupported fields are ignored.
+func validateQuickForm(install integrations.Install, console, name, parent, accel string) error {
+	if install.Console == integrations.ConsoleIgnored {
+		console = ""
 	}
-	return ""
-}
-
-// validateQuickForm checks the install settings. The console is required
-// only for diy-port; diy-key accepts one optionally and the caller clears it
-// for diy-sdwan, which has none.
-func validateQuickForm(kind, console, name, parent, accel string) error {
 	switch {
-	case console == "" && kind == "diy-port":
-		return errors.New("console host is required for diy-port")
+	case console == "" && install.Console == integrations.ConsoleRequired:
+		return errors.New("console host is required")
 	case console != "" && !consoleHostPattern.MatchString(console):
 		return errors.New("console host must be an IP address or hostname, optionally with a port")
 	}
 	if !instanceNamePattern.MatchString(name) {
 		return errors.New("instance name must be 1 to 12 letters, digits, '-' or '_'")
 	}
-	if parent != "" && !consoleHostPattern.MatchString(parent) {
+	if install.Parent && parent != "" && !consoleHostPattern.MatchString(parent) {
 		return errors.New("parent interface contains unsupported characters")
 	}
-	switch accel {
-	case "", "auto", "rknn", "edgetpu", "openvino", "cpu", "none":
-	default:
-		return fmt.Errorf("unknown accelerator %q", accel)
+	if install.Accel {
+		switch accel {
+		case "", "auto", "rknn", "edgetpu", "openvino", "cpu", "none":
+		default:
+			return fmt.Errorf("unknown accelerator %q", accel)
+		}
 	}
 	return nil
 }

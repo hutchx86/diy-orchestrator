@@ -38,9 +38,9 @@ type Config struct {
 	CookieSecure   bool
 	AllowedEmails  []string
 	AllowedDomains []string
-	// AllowUnverifiedEmail accepts an allowlisted address whose provider
-	// does not assert email_verified=true. Off by default: an IdP that lets
-	// users edit their own email would otherwise let them claim any address.
+	// AllowUnverifiedEmail accepts a provider identity whose email is not
+	// asserted as verified. Off by default: an IdP that lets users set an
+	// arbitrary email would otherwise let them claim another address.
 	AllowUnverifiedEmail bool
 	// Sessions mints the session cookie after a successful callback. When
 	// set (the normal case), OIDC sessions share the local manager's
@@ -51,6 +51,13 @@ type Config struct {
 // SessionIssuer creates the orchestrator session for an authenticated user.
 type SessionIssuer interface {
 	IssueSession(w http.ResponseWriter, subject, email string) error
+}
+
+// OIDCProvisioner maps a provider identity to a local user ID. When the
+// session issuer implements it, the callback provisions or updates the account
+// and signs the session with that local ID instead of the provider subject.
+type OIDCProvisioner interface {
+	ProvisionOIDC(subject, email, name string, groups []string, emailVerified bool) (string, error)
 }
 
 const stateCookieName = "diyo_oauth_state"
@@ -96,7 +103,7 @@ func New(ctx context.Context, cfg Config) (*Authenticator, error) {
 			ClientSecret: cfg.ClientSecret,
 			RedirectURL:  cfg.RedirectURL,
 			Endpoint:     provider.Endpoint(),
-			Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
+			Scopes:       []string{oidc.ScopeOpenID, "profile", "email", "groups"},
 		},
 	}, nil
 }
@@ -180,8 +187,11 @@ func (a *Authenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var claims struct {
-		Email         string `json:"email"`
-		EmailVerified *bool  `json:"email_verified"`
+		Email             string   `json:"email"`
+		EmailVerified     *bool    `json:"email_verified"`
+		Name              string   `json:"name"`
+		PreferredUsername string   `json:"preferred_username"`
+		Groups            []string `json:"groups"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		log.Printf("oidcauth: id_token claims: %v", err)
@@ -193,13 +203,23 @@ func (a *Authenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "account is not allowed", http.StatusForbidden)
 		return
 	}
-	if a.restricted() && !a.cfg.AllowUnverifiedEmail && (claims.EmailVerified == nil || !*claims.EmailVerified) {
+	if !a.cfg.AllowUnverifiedEmail && (claims.EmailVerified == nil || !*claims.EmailVerified) {
 		log.Printf("oidcauth: account %q has no verified email", claims.Email)
 		http.Error(w, "the provider did not verify this email address", http.StatusForbidden)
 		return
 	}
 	if a.cfg.Sessions != nil {
-		if err := a.cfg.Sessions.IssueSession(w, idToken.Subject, claims.Email); err != nil {
+		subject := idToken.Subject
+		if provisioner, ok := a.cfg.Sessions.(OIDCProvisioner); ok {
+			userID, err := provisioner.ProvisionOIDC(idToken.Subject, claims.Email, claims.Name, claims.Groups, claims.EmailVerified != nil && *claims.EmailVerified)
+			if err != nil {
+				log.Printf("oidcauth: provision %q: %v", claims.Email, err)
+				http.Error(w, "this account could not be provisioned", http.StatusForbidden)
+				return
+			}
+			subject = userID
+		}
+		if err := a.cfg.Sessions.IssueSession(w, subject, claims.Email); err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}

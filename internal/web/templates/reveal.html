@@ -1,0 +1,23 @@
+{{define "reveal"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      <div class="page-head"><h1>{{.Heading}}</h1></div>
+      <section class="panel">
+        <p>{{.Message}}</p>
+        <form method="post" action="{{.ActionURL}}" class="inline-form">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <button class="btn primary" type="submit">Reveal once</button>
+        </form>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

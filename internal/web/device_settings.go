@@ -65,6 +65,7 @@ type settingsModule struct {
 
 type settingsTarget struct {
 	Kind        string   `json:"kind"`
+	Instance    string   `json:"instance"`
 	EnvFile     string   `json:"env_file"`
 	EnvWritable bool     `json:"env_writable"`
 	Restart     string   `json:"restart"`
@@ -95,6 +96,7 @@ type settingsFieldView struct {
 	Checked     bool
 	Placeholder string
 	Unit        string
+	ReadOnly    bool
 }
 
 type settingsModuleView struct {
@@ -127,6 +129,24 @@ type deviceSettingsPage struct {
 	LastError     string
 	Notice        string
 	Error         string
+
+	CanEdit       bool
+	Model         string
+	ModelOptions  []string
+	ModelBlocked  string
+	ModelInstance string
+	ModelCanApply bool
+}
+
+// currentModel turns the reported platform into the catalog choice.
+func currentModel(project store.ProjectView) string {
+	if project.Report == nil || project.Report.Instance.Model == "" {
+		return ""
+	}
+	if strings.Contains(strings.ToUpper(project.Report.Instance.Model), "X") {
+		return "AI Port X"
+	}
+	return "AI Port"
 }
 
 func isDeviceSettingsAction(name string) bool {
@@ -369,22 +389,24 @@ func (s *Server) newestSettingsCommand(projectID string) *control.Command {
 
 func (s *Server) deviceSettingsPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, notice, errMsg string) deviceSettingsPage {
 	snapshot := s.cfg.Store.Snapshot()
-	_, _, _, alerts := s.buildDevices(snapshot)
+	s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Device settings", project.Name, "deployments")
 	base.BackURL = "/deployments/" + project.ID
-	base.DevicesCount = len(snapshot)
-	base.AlertCount = alerts
+	base.DevicesCount = s.visibleDeploymentCount(r)
 
 	kind := projectKind(project)
 	snap, cmd := s.latestDeviceSettings(project)
+	principal, _ := s.principal(r)
+	level, _ := projectGrant(project, principal)
 	data := deviceSettingsPage{
 		baseData:    base,
 		Project:     project,
 		Kind:        kind,
-		KindClass:   kindClass(kind),
+		KindClass:   s.integrations.Class(kind),
 		Notice:      notice,
 		Error:       errMsg,
 		HasSnapshot: snap != nil,
+		CanEdit:     accessRank(level) >= accessRank(store.AccessEdit),
 	}
 	if snap != nil {
 		data.Target = snap.Target
@@ -392,6 +414,42 @@ func (s *Server) deviceSettingsPageData(w http.ResponseWriter, r *http.Request, 
 		data.System = settingsSystemViews(snap)
 		if cmd != nil && cmd.CompletedAt != nil {
 			data.LastRefreshed = cmd.CompletedAt.Format("2006-01-02 15:04:05")
+		}
+	}
+	if !data.CanEdit {
+		for i := range data.System {
+			data.System[i].ReadOnly = true
+		}
+		for i := range data.Modules {
+			if data.Modules[i].Enable != nil {
+				data.Modules[i].Enable.ReadOnly = true
+			}
+			for j := range data.Modules[i].Fields {
+				data.Modules[i].Fields[j].ReadOnly = true
+			}
+			for j := range data.Modules[i].Advanced {
+				data.Modules[i].Advanced[j].ReadOnly = true
+			}
+		}
+	}
+	if kind == "diy-port" {
+		if action, ok := s.integrations.FindAction(kind, "instance.model"); ok {
+			for _, field := range action.Fields {
+				if field.Name == "model" {
+					data.ModelOptions = field.Options
+					break
+				}
+			}
+			data.ModelInstance = data.Target.Instance
+			data.Model = currentModel(project)
+			cameras := countEntities(project, "camera")
+			switch {
+			case cameras > 0:
+				data.ModelBlocked = "Unpair all cameras to switch model"
+			case data.ModelInstance == "":
+				data.ModelBlocked = "The agent did not report its instance name. Reload the settings."
+			}
+			data.ModelCanApply = data.ModelBlocked == ""
 		}
 	}
 	if newest := s.newestSettingsCommand(project.ID); newest != nil {

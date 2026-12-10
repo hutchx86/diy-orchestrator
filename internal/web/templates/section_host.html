@@ -1,0 +1,30 @@
+{{define "section_host"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      {{if .Empty}}
+      <p class="hint">No module has contributed a section to this page yet.</p>
+      {{else}}
+      <div class="tabs">
+        {{range .Tabs}}<a class="tab{{if .On}} on{{end}}" href="{{.Href}}">{{.Label}}</a>{{end}}
+      </div>
+      <section class="panel">
+        <div class="section-head"><h2>{{.Panel.Label}}</h2></div>
+        {{if .Panel.Error}}
+        <p class="section-error">{{.Panel.Error}}</p>
+        {{else}}
+        {{.Panel.Body}}
+        {{end}}
+      </section>
+      {{end}}
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

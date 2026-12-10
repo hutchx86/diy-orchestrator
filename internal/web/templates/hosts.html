@@ -18,12 +18,17 @@
         <a class="site-card" href="/hosts/{{.ID}}" data-nav>
           <div class="site-top">
             <div><h3>{{.Name}}</h3><div class="sub">{{.Hostname}}{{if .Arch}} · {{.Arch}}{{end}}</div></div>
-            <span class="pill {{.HealthClass}}">{{.Health}}</span>
+            <div class="host-pills">
+              {{if .Role}}<span class="pill {{.RoleClass}}">{{.Role}}</span>{{end}}
+              <span class="pill {{.HealthClass}}">{{.Health}}</span>
+            </div>
           </div>
           <div class="site-meta">
             <span>OS <b>{{if .OS}}{{.OS}}{{else}}—{{end}}</b></span>
             <span>CPU <b>{{if .CPU}}{{.CPU}}{{else}}—{{end}}</b></span>
             <span>Memory <b>{{if .Memory}}{{.Memory}}{{else}}—{{end}}</b></span>
+            <span>Disk <b>{{if .Disk}}{{.Disk}}{{else}}—{{end}}</b></span>
+            <span>Load <b>{{if .Load1}}{{.Load1}} / {{.Load5}} / {{.Load15}}{{else}}—{{end}}</b></span>
             <span>Deployments <b>{{.Deployments}}</b></span>
           </div>
           <div class="site-foot"><span>{{if .LastReport}}last report {{.LastReport}}{{else}}never reported{{end}}</span><span class="link">Open</span></div>

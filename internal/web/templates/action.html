@@ -16,6 +16,7 @@
       {{if .Action.Destructive}}<div class="alert warn"><strong>Destructive action.</strong> This changes the device. The command is queued, then the agent executes it on its next poll.</div>{{else if .Action.Interruptive}}<div class="alert warn"><strong>Interruptive action.</strong> Service is interrupted while this runs. The command is queued, then the agent executes it on its next poll.</div>{{end}}
       {{if .Action.Blocked}}<div class="alert warn">{{.Action.Blocked}}</div>{{end}}
 
+      {{if .CanEdit}}
       <section class="panel narrow">
         <form method="post" action="/deployments/{{.Project.ID}}/commands{{if .Action.SiteID}}?site_id={{.Action.SiteID}}{{end}}">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -28,19 +29,19 @@
           <div class="field">
             <label for="param_{{.Name}}">{{.Label}}{{if .Required}} <span class="req">required</span>{{end}}</label>
             {{if eq .Type "select"}}
-              <select id="param_{{.Name}}" name="param_{{.Name}}">
+              <select id="param_{{.Name}}" name="param_{{.Name}}"{{if .Required}} required{{end}}>
                 {{range .Options}}<option value="{{.Value}}" data-name="{{.Label}}">{{.Label}}</option>{{end}}
               </select>
             {{else if eq .Type "bool"}}
-              <label class="check"><input type="checkbox" id="param_{{.Name}}" name="param_{{.Name}}" value="true"> Enabled</label>
+              <label class="check"><input type="checkbox" id="param_{{.Name}}" name="param_{{.Name}}" value="true"{{if .Required}} required{{end}}> Enabled</label>
             {{else if eq .Type "list"}}
-              <textarea id="param_{{.Name}}" name="param_{{.Name}}" rows="3" placeholder="one per line"></textarea>
+              <textarea id="param_{{.Name}}" name="param_{{.Name}}" rows="3" placeholder="one per line"{{if .Required}} required{{end}}></textarea>
             {{else if eq .Type "secret"}}
-              <input id="param_{{.Name}}" type="password" name="param_{{.Name}}" autocomplete="new-password">
+              <input id="param_{{.Name}}" type="password" name="param_{{.Name}}" autocomplete="new-password"{{if .Required}} required{{end}}>
             {{else if eq .Type "number"}}
-              <input id="param_{{.Name}}" type="number" step="any" name="param_{{.Name}}">
+              <input id="param_{{.Name}}" type="number" step="any" name="param_{{.Name}}"{{if .Required}} required{{end}}>
             {{else}}
-              <input id="param_{{.Name}}" type="text" name="param_{{.Name}}"{{if .ConfirmSource}}{{if not $.Action.SiteID}} data-confirm-source="param_{{.ConfirmSource}}"{{end}}{{end}}{{if $.Action.SiteID}} data-confirm-name="{{$.Action.SiteName}}"{{end}}>
+              <input id="param_{{.Name}}" type="text" name="param_{{.Name}}"{{if .Required}} required{{end}}{{if .ConfirmSource}}{{if not $.Action.SiteID}} data-confirm-source="param_{{.ConfirmSource}}"{{end}}{{end}}{{if and $.Action.SiteID (eq .Name "confirm_name")}} data-confirm-name="{{$.Action.SiteName}}"{{end}}>
             {{end}}
             {{if .Help}}<p class="hint">{{.Help}}</p>{{end}}
           </div>
@@ -51,11 +52,14 @@
           </div>
           {{end}}
           <div class="actions">
-            <button type="submit" class="btn"{{if eq .Action.Name "site.delete"}} disabled{{end}}{{if .Action.Blocked}} disabled{{end}}>{{.Action.SubmitLabel}}</button>
+            <button type="submit" class="btn"{{if .Action.Blocked}} disabled{{end}}>{{.Action.SubmitLabel}}</button>
             <a class="btn ghost" href="{{.BackURL}}" data-nav>Cancel</a>
           </div>
         </form>
       </section>
+      {{else}}
+      <section class="panel narrow"><p class="hint">View only. Ask an administrator for edit access to run this action.</p></section>
+      {{end}}
     </div>
   </main>
 </div>

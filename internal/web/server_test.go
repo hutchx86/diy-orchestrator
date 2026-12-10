@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
@@ -27,6 +28,7 @@ func testServer(t *testing.T, perMinute int, now time.Time) (*Server, *store.Sto
 	srv, err := New(Config{
 		Store:            st,
 		DevNoAuth:        true,
+		Integrations:     builtin.MustNew(),
 		StaleAfter:       time.Minute,
 		ReportsPerMinute: perMinute,
 		Now:              func() time.Time { return now },
@@ -117,6 +119,17 @@ func TestSettingsRendersSecurityForms(t *testing.T) {
 			t.Errorf("settings page missing %q", want)
 		}
 	}
+}
+
+func postReveal(t *testing.T, h http.Handler, location, csrf string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	form := url.Values{"csrf": {csrf}}.Encode()
+	req := httptest.NewRequest(http.MethodPost, location+"/reveal", strings.NewReader(form))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	return serve(h, req)
 }
 
 func serve(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
@@ -449,7 +462,7 @@ func TestDeploymentShowsGapAndOutage(t *testing.T) {
 
 	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil))
 	body := rr.Body.String()
-	for _, want := range []string{"spark-gap", "Last relay outage", "connection refused", "7 failed"} {
+	for _, want := range []string{"spark-gap", "Last report outage", "connection refused", "7 failed"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("deployment page missing %q", want)
 		}
@@ -550,12 +563,12 @@ func TestRelayOutageAlertClearsFleetAndDeployment(t *testing.T) {
 	}
 
 	fleet := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/", nil)).Body.String()
-	if !strings.Contains(fleet, "relay outage") {
-		t.Fatal("fleet does not show the relay outage")
+	if !strings.Contains(fleet, "report outage") {
+		t.Fatal("fleet does not show the report outage")
 	}
 	alertsPage := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/alerts", nil)).Body.String()
-	if !strings.Contains(alertsPage, "Relay outage") {
-		t.Fatal("alerts page does not list the relay outage")
+	if !strings.Contains(alertsPage, "Report outage") {
+		t.Fatal("alerts page does not list the report outage")
 	}
 	list := store.List()
 	if len(list) != 1 || store.CountActive() != 1 {
@@ -571,12 +584,12 @@ func TestRelayOutageAlertClearsFleetAndDeployment(t *testing.T) {
 		t.Fatalf("dismiss status = %d", rr.Code)
 	}
 	fleet = serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/", nil)).Body.String()
-	if strings.Contains(fleet, "relay outage") {
-		t.Error("dismissed relay outage still appears on the fleet")
+	if strings.Contains(fleet, "report outage") {
+		t.Error("dismissed report outage still appears on the fleet")
 	}
 	deployment := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil)).Body.String()
-	if strings.Contains(deployment, "Last relay outage") {
-		t.Error("dismissed relay outage still appears on the deployment page")
+	if strings.Contains(deployment, "Last report outage") {
+		t.Error("dismissed report outage still appears on the deployment page")
 	}
 }
 
@@ -624,11 +637,11 @@ func TestSecretResultOneTimeReveal(t *testing.T) {
 	if !strings.HasPrefix(loc, "/deployments/results/") {
 		t.Fatalf("location = %q", loc)
 	}
-	revealed := serve(h, httptest.NewRequest(http.MethodGet, loc, nil))
+	revealed := postReveal(t, h, loc, csrf, cookie)
 	if !strings.Contains(revealed.Body.String(), "SECRET-CONFIG") {
 		t.Fatal("reveal page is missing the result")
 	}
-	again := serve(h, httptest.NewRequest(http.MethodGet, loc, nil))
+	again := postReveal(t, h, loc, csrf, cookie)
 	if strings.Contains(again.Body.String(), "SECRET-CONFIG") {
 		t.Fatal("result was served twice")
 	}
@@ -832,7 +845,7 @@ func TestQuickSiteIssuesCommandAndRedeemsToken(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
 
-	created := serve(h, httptest.NewRequest(http.MethodGet, rr.Header().Get("Location"), nil))
+	created := postReveal(t, h, rr.Header().Get("Location"), tokenResp.Token, csrf.Result().Cookies()[0])
 	if created.Code != http.StatusOK {
 		t.Fatalf("created page status = %d", created.Code)
 	}
@@ -957,7 +970,7 @@ func TestOneTimeKeyPage(t *testing.T) {
 		t.Fatalf("Location = %q", location)
 	}
 
-	created := serve(h, httptest.NewRequest(http.MethodGet, location, nil))
+	created := postReveal(t, h, location, tokenResp.Token, cookies[0])
 	if created.Code != http.StatusOK || !strings.Contains(created.Body.String(), "diyo_") {
 		t.Fatalf("created page status = %d", created.Code)
 	}
@@ -970,7 +983,7 @@ func TestOneTimeKeyPage(t *testing.T) {
 	if strings.Count(createdBody, "diyo_") < 2 {
 		t.Fatal("created page did not show both keys")
 	}
-	again := serve(h, httptest.NewRequest(http.MethodGet, location, nil))
+	again := postReveal(t, h, location, tokenResp.Token, cookies[0])
 	if !strings.Contains(again.Body.String(), "expired") {
 		t.Fatal("one-time key page was reusable")
 	}
@@ -998,7 +1011,7 @@ func TestOldProjectRoutesRedirect(t *testing.T) {
 	}
 }
 
-func TestOtherDeploymentUsesCustomKind(t *testing.T) {
+func TestOtherDeploymentRejectsUnknownKind(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
 	h := srv.Handler()
@@ -1013,12 +1026,11 @@ func TestOtherDeploymentUsesCustomKind(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(csrf.Result().Cookies()[0])
 	rr := serve(h, req)
-	if rr.Code != http.StatusSeeOther {
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "not installed") {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
 	}
-	projects := st.Snapshot()
-	if len(projects) != 1 || projects[0].Kind != "diy-custom" {
-		t.Fatalf("projects = %+v", projects)
+	if projects := st.Snapshot(); len(projects) != 0 {
+		t.Fatalf("projects = %+v, want none", projects)
 	}
 }
 
@@ -1085,4 +1097,13 @@ func infoFrom(b []byte) info.DeviceInfo {
 	var d info.DeviceInfo
 	_ = json.Unmarshal(b, &d)
 	return d
+}
+
+func TestUnknownPathReturnsNotFound(t *testing.T) {
+	now := time.Now().UTC()
+	srv, _ := testServer(t, 60, now)
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/no-such-page", nil))
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("unknown path = %d, want 404", rr.Code)
+	}
 }

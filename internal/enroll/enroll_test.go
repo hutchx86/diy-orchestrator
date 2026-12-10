@@ -52,3 +52,21 @@ func TestRedeemUnknown(t *testing.T) {
 		t.Fatal("unknown token was accepted")
 	}
 }
+
+func TestPeekDoesNotConsume(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	m := New(time.Minute, func() time.Time { return now })
+	token, err := m.Issue(Record{ProjectID: "p1", Kind: "diy-key"})
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if rec, ok := m.Peek(token); !ok || rec.ProjectID != "p1" {
+		t.Fatalf("peek = %+v %v", rec, ok)
+	}
+	if rec, ok := m.Redeem(token); !ok || rec.ProjectID != "p1" {
+		t.Fatalf("redeem after peek = %+v %v", rec, ok)
+	}
+	if _, ok := m.Redeem(token); ok {
+		t.Fatal("token was redeemed twice")
+	}
+}

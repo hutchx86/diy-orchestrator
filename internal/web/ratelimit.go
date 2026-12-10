@@ -39,8 +39,11 @@ func (l *limiter) allow(id string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if len(l.buckets) > 10000 {
+	if len(l.buckets) >= 20000 {
 		l.sweepLocked(now)
+		if len(l.buckets) >= 20000 {
+			l.evictOldestLocked()
+		}
 	}
 	b := l.buckets[id]
 	if b == nil {
@@ -57,6 +60,19 @@ func (l *limiter) allow(id string) bool {
 	}
 	b.tokens--
 	return true
+}
+
+func (l *limiter) evictOldestLocked() {
+	var oldest string
+	var at time.Time
+	for id, b := range l.buckets {
+		if oldest == "" || b.last.Before(at) {
+			oldest, at = id, b.last
+		}
+	}
+	if oldest != "" {
+		delete(l.buckets, oldest)
+	}
 }
 
 func (l *limiter) sweepLocked(now time.Time) {

@@ -27,7 +27,7 @@
             {{if .ProjectName}}<div class="hint">{{.ProjectName}}{{if .Actor}} · {{.Actor}}{{end}}</div>{{end}}
             {{if .Detail}}<div class="activity-detail">{{.Detail}}</div>{{end}}
           </div>
-          {{if .ProjectID}}<a class="btn small" href="/deployments/{{.ProjectID}}" data-nav>Open</a>{{end}}
+          {{if .ProjectExists}}<a class="btn small" href="/deployments/{{.ProjectID}}" data-nav>Open</a>{{end}}
         </article>
         {{end}}
       </section>

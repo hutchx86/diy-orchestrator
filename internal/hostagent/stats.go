@@ -32,6 +32,13 @@ type Stats struct {
 	Kernel      string
 	Arch        string
 	Uptime      int64
+	// Guest is the hypervisor this host runs under, such as kvm or vmware.
+	// Hypervisor is evidence that this host runs virtual machines, such as
+	// proxmox or libvirt. VirtKnown separates "detected bare metal" from an
+	// older agent that did not look at all.
+	Guest      string
+	Hypervisor string
+	VirtKnown  bool
 }
 
 // Collector reads host statistics from procfs and sysfs. Fields are exported so
@@ -46,6 +53,9 @@ type Collector struct {
 	DiskPath      string
 	ThermalGlobs  []string
 	Statfs        func(string, *syscall.Statfs_t) error
+	// Virt is injected so tests do not read the real machine. Production sets
+	// detectVirtualization.
+	Virt func() (guest, hypervisor string)
 
 	mu      sync.Mutex
 	prevCPU *cpuSample
@@ -71,6 +81,7 @@ func NewCollector() *Collector {
 			"/sys/class/hwmon/hwmon*/temp*_input",
 		},
 		Statfs: syscall.Statfs,
+		Virt:   detectVirtualization,
 	}
 }
 
@@ -85,7 +96,12 @@ func (c *Collector) Collect() (Stats, error) {
 	defer c.mu.Unlock()
 
 	if runtime.GOOS == "darwin" {
-		return c.collectDarwin()
+		st, err := c.collectDarwin()
+		if c.Virt != nil {
+			st.Guest, st.Hypervisor = c.Virt()
+			st.VirtKnown = true
+		}
+		return st, err
 	}
 
 	var errs []error
@@ -125,6 +141,10 @@ func (c *Collector) Collect() (Stats, error) {
 	st.OS = c.osDistribution()
 	st.Kernel = c.kernel()
 	st.Uptime = c.uptime()
+	if c.Virt != nil {
+		st.Guest, st.Hypervisor = c.Virt()
+		st.VirtKnown = true
+	}
 
 	return st, errors.Join(errs...)
 }

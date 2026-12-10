@@ -17,6 +17,13 @@ import (
 
 const maxReportBytes = 256 << 10
 
+func (s *Server) auditAuthFailure(r *http.Request, event string, fields map[string]any) {
+	if s.authFailures != nil && !s.authFailures.allow("auth:"+remoteHost(r)) {
+		return
+	}
+	s.cfg.Store.Audit(event, fields)
+}
+
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	token, ok := bearerToken(r)
 	if !ok {
@@ -27,13 +34,12 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	project, key, err := s.cfg.Store.Authenticate(token, now, apikey.ScopeReport)
 	if err != nil {
 		id, _, _ := apikey.Parse(token)
-		s.cfg.Store.Audit("report_unauthorized", map[string]any{
+		s.auditAuthFailure(r, "report_unauthorized", map[string]any{
 			"remote": remoteHost(r), "key_id": id,
 		})
 		writeUnauthorized(w)
 		return
 	}
-	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
 	if !s.limiter.allow(key.ID) {
 		s.cfg.Store.Audit("report_rate_limited", map[string]any{
 			"remote": remoteHost(r), "project_id": project.ID, "key_id": key.ID,
@@ -41,6 +47,15 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "1")
 		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "too many reports for this key")
 		return
+	}
+	if kind := projectKind(project); kind != "" {
+		if problem := s.integrationProblem(kind); problem != nil {
+			s.cfg.Store.Audit("report_integration_rejected", map[string]any{
+				"project_id": project.ID, "kind": kind, "code": problem.Code, "remote": remoteHost(r),
+			})
+			problem.write(w)
+			return
+		}
 	}
 	if ct := strings.ToLower(r.Header.Get("Content-Type")); !strings.HasPrefix(ct, "application/json") {
 		writeJSONError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
@@ -67,7 +82,15 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_report", err.Error())
 		return
 	}
+	if problem := s.integrationProblem(d.Kind); problem != nil {
+		s.cfg.Store.Audit("report_integration_rejected", map[string]any{
+			"project_id": project.ID, "kind": problem.Kind, "code": problem.Code, "remote": remoteHost(r),
+		})
+		problem.write(w)
+		return
+	}
 
+	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
 	if d.CollectedAt.IsZero() {
 		d.CollectedAt = now
 	}
@@ -104,14 +127,18 @@ func (s *Server) handleFleetJSON(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"schema":       "diy.orchestrator.fleet/v1",
 		"generated_at": s.now().UTC(),
-		"projects":     s.cfg.Store.Snapshot(),
+		"projects":     s.visibleDeploymentProjects(s.cfg.Store.Snapshot()),
 	})
 }
 
-func (s *Server) handleListProjects(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	projects := s.cfg.Store.Snapshot()
+	if r.URL.Query().Get("include_masked") != "1" {
+		projects = s.loadedProjects(projects)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"schema":   "diy.orchestrator.projects/v1",
-		"projects": s.cfg.Store.Snapshot(),
+		"projects": projects,
 	})
 }
 
@@ -125,6 +152,14 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var req createProjectRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if problem := s.integrationProblem(req.Kind); problem != nil {
+		problem.write(w)
+		return
+	}
+	if !validTTLSeconds(req.TTLSeconds) {
+		writeJSONError(w, http.StatusBadRequest, "invalid_ttl", "ttl_seconds must be between 0 and 365 days")
 		return
 	}
 	project, key, err := s.cfg.Store.CreateProject(req.Name, req.Kind, durationSeconds(req.TTLSeconds))
@@ -175,6 +210,10 @@ func (s *Server) handleAddKey(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if !validTTLSeconds(req.TTLSeconds) {
+		writeJSONError(w, http.StatusBadRequest, "invalid_ttl", "ttl_seconds must be between 0 and 365 days")
+		return
+	}
 	project, key, err := s.cfg.Store.AddKey(r.PathValue("id"), req.Name, req.Scopes, durationSeconds(req.TTLSeconds))
 	if err != nil {
 		s.writeStoreError(w, err)
@@ -211,6 +250,10 @@ func (s *Server) handleRotateKey(w http.ResponseWriter, r *http.Request) {
 	var req rotateKeyRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if !validTTLSeconds(req.TTLSeconds) {
+		writeJSONError(w, http.StatusBadRequest, "invalid_ttl", "ttl_seconds must be between 0 and 365 days")
 		return
 	}
 	project, key, err := s.cfg.Store.RotateKey(r.PathValue("id"), r.PathValue("keyID"), durationSeconds(req.TTLSeconds))
@@ -272,6 +315,10 @@ func durationSeconds(seconds int) time.Duration {
 		return 0
 	}
 	return time.Duration(seconds) * time.Second
+}
+
+func validTTLSeconds(seconds int) bool {
+	return seconds >= 0 && seconds <= 365*24*60*60
 }
 
 func decodeJSON(r *http.Request, v any) error {

@@ -7,29 +7,36 @@
 {{end}}
 
 {{define "sidebar"}}
-<aside class="sidebar">
+<aside class="sidebar" id="site-sidebar">
   <div class="brand">
     <div class="mark">di</div>
     <div><b>diy suite</b><span>orchestrator</span></div>
   </div>
   <nav class="nav">
-    <a class="{{if eq .Active "fleet"}}on{{end}}" href="/"><span class="dot"></span>Overview</a>
-    <a class="{{if eq .Active "deployments"}}on{{end}}" href="/deployments"><span class="dot"></span>Deployments<span class="count">{{.DevicesCount}}</span></a>
-    <a class="{{if eq .Active "hosts"}}on{{end}}" href="/hosts"><span class="dot"></span>Hosts</a>
-    <a class="{{if eq .Active "alerts"}}on{{end}}" href="/alerts"><span class="dot"></span>Alerts{{if .AlertCount}}<span class="count bad">{{.AlertCount}}</span>{{end}}</a>
-    <a class="{{if eq .Active "activity"}}on{{end}}" href="/activity"><span class="dot"></span>Activity</a>
-    <a class="{{if eq .Active "settings"}}on{{end}}" href="/settings"><span class="dot"></span>Settings</a>
+    {{range .Nav}}
+    <a class="{{if .On}}on{{end}}" href="{{.Href}}"><span class="dot"></span>{{.Label}}{{if eq .Key "deployments"}}<span class="count">{{$.DevicesCount}}</span>{{end}}{{if eq .Key "alerts"}}{{if $.AlertCount}}<span class="count bad">{{$.AlertCount}}</span>{{end}}{{end}}</a>
+    {{if .Children}}
+    <div class="nav-sub">
+      {{range .Children}}<a class="{{if .On}}on{{end}}" href="{{.Href}}"><span class="dot"></span>{{.Label}}</a>{{end}}
+    </div>
+    {{end}}
+    {{end}}
   </nav>
   <div class="side-foot">
     {{if .SessionEmail}}Signed in as <b>{{.SessionEmail}}</b><br>{{end}}
     {{if .DevMode}}dev auth, loopback only<br>{{end}}
     Report API <b>v1</b>
+    {{if .SessionEmail}}<div class="side-account"><a href="/auth/password">Password</a> · <form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form></div>{{end}}
   </div>
 </aside>
+<div class="menu-backdrop" data-menu-close></div>
 {{end}}
 
 {{define "topbar"}}
 <header class="topbar">
+  <button class="icon-btn menu-btn" type="button" data-menu-toggle aria-controls="site-sidebar" aria-expanded="false" aria-label="Open navigation">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg>
+  </button>
   {{if .BackURL}}<a class="icon-btn back-btn" href="{{.BackURL}}" data-nav title="Back" aria-label="Back">
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
   </a>{{end}}
@@ -38,7 +45,7 @@
     <div class="sub">{{.Subtitle}}</div>
   </div>
   <div class="top-actions">
-    {{if .SessionEmail}}<a class="ghost" href="/auth/logout">Sign out</a>{{end}}
+    {{if .SessionEmail}}<span class="top-account"><a class="ghost" href="/auth/password">Password</a> <form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="ghost" type="submit">Sign out</button></form></span>{{end}}
     <div class="accent-dots" role="group" aria-label="Accent colour">
       <button type="button" class="accent-dot" data-accent="indigo" title="Indigo" aria-label="Indigo accent"></button>
       <button type="button" class="accent-dot" data-accent="turquoise" title="Turquoise" aria-label="Turquoise accent"></button>

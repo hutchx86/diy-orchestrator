@@ -10,8 +10,7 @@
       {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
 
       <div class="page-head">
-        <h1>Deployments</h1>
-        <p class="hint">One entry per enrolled diy-suite daemon. Keys renew automatically while it reports or polls commands.</p>
+                <p class="hint">One entry per enrolled diy-suite daemon. Keys renew automatically while it reports or polls commands.</p>
       </div>
 
       <section class="panel">
@@ -24,7 +23,7 @@
 
       <div class="section-head">
         <h2>Enrolled deployments</h2>
-        <div class="right"><a class="btn" href="/deployments/new" data-nav>New deployment</a></div>
+        <div class="right">{{if .Admin}}<a class="btn" href="/deployments/new" data-nav>New deployment</a>{{end}}</div>
       </div>
 
       {{if .Groups}}
@@ -32,7 +31,7 @@
         <div class="project-group">
           <div class="group-head">
             <h3>{{.Name}}</h3><span class="count">{{.Count}}</span>
-            {{if .AddPath}}<a class="link" href="{{.AddPath}}" data-nav>Add</a>{{end}}
+            {{if and .AddPath $.Admin}}<a class="link" href="{{.AddPath}}" data-nav>Add</a>{{end}}
           </div>
           <table class="projects-table">
             <thead><tr><th>Deployment</th><th>Last report</th></tr></thead>
@@ -51,7 +50,7 @@
       <div class="empty">
         <h3>No deployments yet</h3>
         <p>Choose a diy-suite project and issue its first keys.</p>
-        <a class="btn" href="/deployments/new" data-nav>New deployment</a>
+        {{if .Admin}}<a class="btn" href="/deployments/new" data-nav>New deployment</a>{{end}}
       </div>
       {{end}}
     </div>

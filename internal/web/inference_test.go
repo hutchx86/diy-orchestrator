@@ -3,12 +3,13 @@ package web
 import (
 	"testing"
 
+	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
 
 func TestBuildInferencePortAndKey(t *testing.T) {
-	s := &Server{}
+	s := &Server{integrations: builtin.MustNew()}
 	port := store.ProjectView{
 		Kind: "diy-port",
 		Report: &info.DeviceInfo{Metrics: []info.Metric{

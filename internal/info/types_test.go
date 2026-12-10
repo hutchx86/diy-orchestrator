@@ -1,6 +1,10 @@
 package info
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+	"time"
+)
 
 func valid() DeviceInfo {
 	return DeviceInfo{
@@ -80,5 +84,60 @@ func TestNumber(t *testing.T) {
 		if ok != c.ok || got != c.want {
 			t.Errorf("Number(%v) = %v, %v; want %v, %v", c.in, got, ok, c.want, c.ok)
 		}
+	}
+}
+
+func TestValidateBufferedSamples(t *testing.T) {
+	d := valid()
+	d.CollectedAt = time.Now().UTC()
+	d.Samples = []Sample{{
+		CollectedAt: d.CollectedAt.Add(-2 * time.Minute),
+		Metrics:     map[string]float64{"cpu.percent": 10},
+	}}
+	if err := d.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+}
+
+func TestValidateRejectsBadBufferedSamples(t *testing.T) {
+	cases := map[string]func(*DeviceInfo){
+		"empty metrics": func(d *DeviceInfo) {
+			d.Samples[0].Metrics = nil
+		},
+		"future": func(d *DeviceInfo) {
+			d.Samples[0].CollectedAt = d.CollectedAt.Add(10 * time.Minute)
+		},
+		"too old": func(d *DeviceInfo) {
+			d.Samples[0].CollectedAt = d.CollectedAt.Add(-8 * 24 * time.Hour)
+		},
+		"too many": func(d *DeviceInfo) {
+			d.Samples = make([]Sample, MaxReportSamples+1)
+			for i := range d.Samples {
+				d.Samples[i] = Sample{CollectedAt: d.CollectedAt.Add(-time.Duration(i+1) * time.Second),
+					Metrics: map[string]float64{"cpu.percent": 1}}
+			}
+		},
+		"empty key": func(d *DeviceInfo) {
+			d.Samples[0].Metrics[""] = 1
+		},
+		"too many metrics": func(d *DeviceInfo) {
+			for i := 0; i <= maxSampleMetrics; i++ {
+				d.Samples[0].Metrics["m"+strconv.Itoa(i)] = 1
+			}
+		},
+	}
+	for name, edit := range cases {
+		t.Run(name, func(t *testing.T) {
+			d := valid()
+			d.CollectedAt = time.Now().UTC()
+			d.Samples = []Sample{{
+				CollectedAt: d.CollectedAt.Add(-time.Minute),
+				Metrics:     map[string]float64{"cpu.percent": 10},
+			}}
+			edit(&d)
+			if err := d.Validate(); err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+		})
 	}
 }

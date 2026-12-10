@@ -103,7 +103,7 @@ Status codes:
 
 ## Admin endpoints
 
-All admin endpoints use the OIDC session, or dev mode on loopback, plus a CSRF
+All admin endpoints use a local administrator session or OIDC, plus a CSRF
 token for state-changing requests.
 
 ### Queue a command
@@ -161,7 +161,7 @@ Cancels a pending command. A delivered command is already in flight and returns
 | Action | Destructive | Parameters |
 | --- | --- | --- |
 | `host.update` | no, interruptive | none |
-| `host.deploy` | no, interruptive | `project_id`, `project_name`, `kind`, `token` (secret), `console`, `instance_name`, `parent_iface`, `accel`, `force` |
+| `host.deploy` | no, interruptive | `project_id`, `project_name`, `kind`, `token` (secret), `console`, `instance_name`, `parent_iface`, `accel`, `force`, plus the server-built `install` descriptor |
 | `host.undeploy` | no, interruptive | `project_id` |
 
 `host.update` downloads the orchestrator's current `diy-host` binary, verifies
@@ -170,9 +170,12 @@ same arguments.
 
 `host.deploy` installs an integration on the host. The orchestrator creates the
 deployment, assigns `HostID`, issues a one-time enrollment token and queues the
-command. The agent downloads the integration installer from the orchestrator,
-runs it with the token in `DIY_ORCHESTRATOR_TOKEN` rather than argv, and records
-a deployment marker so a redelivered command does not reinstall. `diy-port`,
+command. The command carries an `install` descriptor built from the integration
+manifest: console mode, parent/accel flags, installer path, unit pattern, source
+directory, interface, single-instance flag and result keys. The agent validates
+the descriptor, downloads the integration installer from the orchestrator, runs
+it with the token in `DIY_ORCHESTRATOR_TOKEN` rather than argv, and records a
+deployment marker so a redelivered command does not reinstall. `diy-port`,
 `diy-key` and `diy-sdwan` have host installers. The diy-key installer clones the
 project, builds a venv, creates the instance with its own instance manager and
 writes the orchestrator keys into the instance's `diykey.env`; PostgreSQL and
@@ -242,7 +245,7 @@ does not supply a fingerprint.
 | --- | --- | --- |
 | `instance.create` | no | `name`, optional `iface`, `mac` |
 | `instance.restart` | no | `name` |
-| `instance.rename` | no | `name`, `new_name` |
+| `instance.model` | no | `name`, `model` (`AI Port` or `AI Port X`) |
 | `instance.destroy` | yes | `name`, `confirm_name` |
 | `instance.list` | no | none |
 | `settings.get` | no | none |
@@ -251,7 +254,7 @@ does not supply a fingerprint.
 
 `instance.create` creates a local instance but does not enroll it in the
 orchestrator; create a separate project and key for it, or let the provisioning
-job do it. `restart`, `rename` and `destroy` only target the instance that owns
+job do it. `restart`, `model` and `destroy` only target the instance that owns
 the control key.
 
 `settings.get` returns the same catalog the local console renders:
@@ -272,10 +275,14 @@ Secret values are never returned by `settings.get`; a blank secret in
 
 `settings.restart` restarts the instance unit and posts its result first.
 
-`instance.rename` changes the advertised device name (`AI PORT X`). It does not
-move the state directory or rename the systemd unit. It must be refused by the
-agent when any camera is paired; the orchestrator also disables the form when
-the last report contains a camera entity.
+`instance.model` selects the catalogue identity the device advertises: `AI Port`
+(sysid `0xa5f1`, `UVC AI Port`) or `AI Port X` (sysid `0xa5f5`,
+`UP AI PORT X`, firmware 5.4.1). It writes the per-instance identity overrides
+and pins the advertised firmware, then restarts the instance. It never writes
+the device name: Protect owns that and pushes renames through
+`ChangeDeviceSettings`. It is refused while any camera is paired: the two
+models have different capacity and Protect does not intend a live re-type. The
+orchestrator disables the form when the last report contains a camera entity.
 
 `instance.destroy` stops and removes the instance but leaves the state
 directory in place.
@@ -302,9 +309,12 @@ restart is applied after the result is posted.
 - Separate `control:execute` scope; the report key cannot fetch or complete
   commands.
 - Capability check before queueing and before the agent executes.
-- Fixed catalog, typed parameters, unknown fields rejected. `host.deploy` runs
-  the orchestrator-served installer for a supported integration; callers cannot
-  supply a command or script.
+- Fixed catalog, typed parameters, unknown operator fields rejected. Server
+  code queues `host.deploy` through `SubmitInternal` so it can add the install
+  descriptor; the action and confirmation are still validated, and API callers
+  cannot supply the descriptor. The agent validates the installer path,
+  source directory and unit pattern before running the orchestrator-served
+  script; callers cannot supply a command or script.
 - Destructive actions require `confirm:true` in the API and a checkbox in the
   UI.
 - Secret fields are redacted in admin list, get and create responses, and never
@@ -323,7 +333,7 @@ restart is applied after the result is posted.
 - Poll `GET /api/v1/commands` every 5 seconds, with the control key.
 - Deduplicate by command ID; the channel is at-least-once.
 - Validate the action and parameters again locally.
-- Re-check preconditions, especially `instance.rename` with a paired camera.
+- Re-check preconditions; the model switch needs a writable env file and a known model.
 - Return `failed` with a short reason instead of hanging.
 - Never log the control key, command parameters that are secret, or results
   that contain private keys.

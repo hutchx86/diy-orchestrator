@@ -147,7 +147,7 @@ func (s *Store) Sync(current []Input) error {
 			dirty = true
 			opened = true
 		}
-		if a.LastSeen.IsZero() || now.Sub(a.LastSeen) > time.Second {
+		if a.LastSeen.IsZero() || now.Sub(a.LastSeen) > time.Minute {
 			a.LastSeen = now
 			dirty = true
 		}
@@ -170,6 +170,45 @@ func (s *Store) Sync(current []Input) error {
 			dirty = true
 			s.log("alert_resolved", a, "")
 			events = append(events, Event{Status: "resolved", Alert: *a, At: now})
+		}
+	}
+	// Bound the history. Resolved and dismissed entries are useful for a while,
+	// but report-controlled IDs must not grow memory and the file forever.
+	const alertRetention = 30 * 24 * time.Hour
+	const maxAlerts = 5000
+	for id, a := range s.byID {
+		end := a.ResolvedAt
+		if a.DismissedAt != nil && (end == nil || a.DismissedAt.After(*end)) {
+			end = a.DismissedAt
+		}
+		if end != nil && now.Sub(*end) > alertRetention {
+			delete(s.byID, id)
+			dirty = true
+		}
+	}
+	if len(s.byID) > maxAlerts {
+		type aged struct {
+			id string
+			at time.Time
+		}
+		old := make([]aged, 0, len(s.byID))
+		for id, a := range s.byID {
+			if a.ResolvedAt == nil && a.DismissedAt == nil {
+				continue
+			}
+			at := a.FirstSeen
+			if a.ResolvedAt != nil {
+				at = *a.ResolvedAt
+			}
+			old = append(old, aged{id, at})
+		}
+		sort.Slice(old, func(i, j int) bool { return old[i].at.Before(old[j].at) })
+		for _, entry := range old {
+			if len(s.byID) <= maxAlerts {
+				break
+			}
+			delete(s.byID, entry.id)
+			dirty = true
 		}
 	}
 	var err error

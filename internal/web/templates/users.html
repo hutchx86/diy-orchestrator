@@ -1,0 +1,222 @@
+{{define "users"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>{{template "head" .}}</head>
+<body>
+<div class="app">
+  {{template "sidebar" .}}
+  <main>
+    {{template "topbar" .}}
+    <div class="content">
+      {{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
+      {{if and .Error (not .CreateOpen)}}<div class="alert bad">{{.Error}}</div>{{end}}
+
+      <div class="user-layout">
+        <section class="user-list-panel">
+          <div class="user-list-head">
+            <div class="title">
+              <h2>People</h2>
+              <span class="n">{{len .Users}}</span>
+              <button class="btn small" type="button" data-open-user-dialog>New</button>
+            </div>
+            <form method="get" action="/users" class="user-search">
+              {{if ne .Filter "all"}}<input type="hidden" name="filter" value="{{.Filter}}">{{end}}
+              <label class="search">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input name="q" value="{{.Query}}" placeholder="Search people">
+              </label>
+              <button class="btn small" type="submit">Search</button>
+            </form>
+            <div class="tabs user-list-tabs">
+              <a class="tab {{if eq .Filter "all"}}on{{end}}" href="/users{{if .Query}}?q={{urlquery .Query}}{{end}}">Everyone <span class="hint">{{.Counts.All}}</span></a>
+              <a class="tab {{if eq .Filter "admins"}}on{{end}}" href="/users?filter=admins{{if .Query}}&amp;q={{urlquery .Query}}{{end}}">Admins <span class="hint">{{.Counts.Admins}}</span></a>
+              <a class="tab {{if eq .Filter "oidc"}}on{{end}}" href="/users?filter=oidc{{if .Query}}&amp;q={{urlquery .Query}}{{end}}">Authentik <span class="hint">{{.Counts.OIDC}}</span></a>
+              <a class="tab {{if eq .Filter "pending"}}on{{end}}" href="/users?filter=pending{{if .Query}}&amp;q={{urlquery .Query}}{{end}}">Pending <span class="hint">{{.Counts.Pending}}</span></a>
+              <a class="tab {{if eq .Filter "disabled"}}on{{end}}" href="/users?filter=disabled{{if .Query}}&amp;q={{urlquery .Query}}{{end}}">Disabled <span class="hint">{{.Counts.Disabled}}</span></a>
+            </div>
+          </div>
+          <div class="user-list">
+            {{range .Users}}
+            <a class="user-row{{if .Selected}} on{{end}}" href="{{.Href}}">
+              <div class="avatar {{.AvatarClass}}">{{.Initials}}</div>
+              <div class="meta">
+                <div class="nm">{{if .Name}}{{.Name}}{{else}}{{.Username}}{{end}}{{if .IsSelf}} <span class="badge">You</span>{{end}}</div>
+                <div class="sub">@{{.Username}}{{if .GroupNames}} · {{.GroupNames}}{{end}}</div>
+                <div class="chips">{{range .GroupChips}}<span class="gchip {{.Class}}">{{.Name}}</span>{{end}}</div>
+              </div>
+              <div class="tail">
+                <span class="status-dot {{.StatusClass}}"></span>
+                {{if .Admin}}<span class="badge admin">Admin</span>{{end}}
+                {{if .MustChangePassword}}<span class="badge warn">Pending</span>{{end}}
+              </div>
+            </a>
+            {{else}}
+            <div class="empty user-list-empty">
+              <h3>No people match</h3>
+              <p>Clear the search or filter to see every account.</p>
+            </div>
+            {{end}}
+          </div>
+        </section>
+
+        <section class="user-detail">
+          {{with .Selected}}
+          <div class="detail-head">
+            <div class="avatar {{.Row.AvatarClass}} lg">{{.Row.Initials}}</div>
+            <div>
+              <h2>{{if .Row.Name}}{{.Row.Name}}{{else}}{{.Row.Username}}{{end}}</h2>
+              <div class="handle">@{{.Row.Username}}{{if .Row.Email}} · {{.Row.Email}}{{end}}</div>
+              <div class="badges">
+                {{if eq .Row.Source "oidc"}}<span class="badge oidc">Authentik</span>{{else}}<span class="badge">Local</span>{{end}}
+                {{if .Row.Admin}}<span class="badge admin">Admin</span>{{else}}<span class="badge">Member</span>{{end}}
+                <span class="badge {{.Row.StatusClass}}">{{.Row.StatusLabel}}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="user-card-grid">
+            <section class="user-card">
+              <h3>Identity</h3>
+              <form method="post" action="/users/{{.Row.ID}}/update">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                <input type="hidden" name="account_toggle" value="1">
+                <div class="field-stack">
+                  <label>Full name<input name="name" value="{{.Row.Name}}" autocomplete="off"></label>
+                  <label>Email<input name="email" value="{{.Row.Email}}" type="email" autocomplete="off"></label>
+                </div>
+                <div class="toggle-list">
+                  <label class="toggle-row">
+                    <span class="toggle-label">Administrator</span>
+                    <span class="switch"><input type="checkbox" name="admin" {{if .Row.Admin}}checked{{end}}><span></span></span>
+                  </label>
+                  {{if .IsSelf}}
+                  <label class="toggle-row">
+                    <span class="toggle-label">Enable account</span>
+                    <span class="switch"><input type="checkbox" checked disabled><span></span></span>
+                  </label>
+                  <input type="hidden" name="account_enabled" value="on">
+                  {{else}}
+                  <label class="toggle-row">
+                    <span class="toggle-label">Enable account</span>
+                    <span class="switch"><input type="checkbox" name="account_enabled" {{if not .Row.Disabled}}checked{{end}}><span></span></span>
+                  </label>
+                  {{end}}
+                </div>
+                <button class="btn small" type="submit">Save profile</button>
+              </form>
+              <div class="account-meta">
+                ID <code>{{.Row.ID}}</code> · {{if eq .Row.Source "oidc"}}Authentik · synced{{else}}Local{{end}} ·
+                created {{.Row.CreatedAt.Format "2006-01-02"}} ·
+                {{if .Row.HasPassword}}password set{{else}}no local password{{end}}
+              </div>
+            </section>
+
+            <section class="user-card">
+              <h3>Reset password</h3>
+              <form method="post" action="/users/{{.Row.ID}}/password">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                <div class="field-stack">
+                  <label>Temporary password<input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+                </div>
+                <button class="btn small" type="submit">Set temporary password</button>
+              </form>
+            </section>
+
+            <section class="user-card">
+              <h3>Groups</h3>
+              <form method="post" action="/users/{{.Row.ID}}/groups">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                {{range .GroupOptions}}
+                <div class="group-row">
+                  <div class="g-meta">
+                    <div class="g-name">{{.Name}}</div>
+                    <div class="g-sub">{{if .Synced}}Authentik group · synced at login{{else}}Local group · survives Authentik sync{{end}}</div>
+                  </div>
+                  {{if .Synced}}
+                  <span class="badge oidc">Synced</span>
+                  {{if .Checked}}<input type="hidden" name="groups" value="{{.ID}}">{{end}}
+                  <label class="switch"><input type="checkbox" checked disabled><span></span></label>
+                  {{else}}
+                  <span class="badge">Local</span>
+                  <label class="switch"><input type="checkbox" name="groups" value="{{.ID}}" {{if .Checked}}checked{{end}}><span></span></label>
+                  {{end}}
+                </div>
+                {{else}}
+                <p class="hint">No groups exist yet. Create one on the Groups page.</p>
+                {{end}}
+                {{if .GroupOptions}}<button class="btn small" type="submit">Save groups</button>{{end}}
+              </form>
+            </section>
+
+            <section class="user-card">
+              <h3>Project reach</h3>
+              <div class="reach-stats">
+                <div class="reach-stat"><div class="k">Visible</div><div class="n">{{.Reach.Visible}}</div><div class="hint">projects</div></div>
+                <div class="reach-stat"><div class="k">Edit or higher</div><div class="n">{{.Reach.Editable}}</div><div class="hint">projects</div></div>
+                <div class="reach-stat"><div class="k">Can deploy</div><div class="n">{{.Reach.Deployable}}</div><div class="hint">projects</div></div>
+                {{if .Reach.Admin}}<div class="reach-stat"><div class="k">Role</div><div class="n reach-role">Admin</div><div class="hint">all projects</div></div>{{end}}
+              </div>
+              {{if .Reach.Projects}}
+              <div class="reach-list">
+                {{range .Reach.Projects}}
+                <div class="reach-row">
+                  <span class="nm">{{.Name}}</span>
+                  {{if .Admin}}<span class="badge admin">admin</span>{{else}}<span class="badge {{if eq .Level "decommission"}}bad{{else if eq .Level "edit"}}warn{{else}}ok{{end}}">{{.Level}}</span>{{end}}
+                  {{if .CanDeploy}}<span class="badge oidc">deploy</span>{{end}}
+                </div>
+                {{end}}
+                {{if .Reach.More}}<div class="hint reach-more">+{{.Reach.More}} more</div>{{end}}
+              </div>
+              {{else}}
+              <p class="hint">No project grants. Only administrators can see projects this account has no grant for.</p>
+              {{end}}
+            </section>
+          </div>
+
+          <div class="danger-row">
+            {{if .IsSelf}}
+            <div class="hint">You cannot delete the account you are signed in with.</div>
+            {{else}}
+            <div class="hint">Deleting removes group memberships and project grants. The audit trail stays.</div>
+            <form method="post" action="/users/{{.Row.ID}}/delete" data-confirm="Delete user {{.Row.Username}}? Group memberships and project grants will be removed.">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <button class="btn small danger" type="submit">Delete user</button>
+            </form>
+            {{end}}
+          </div>
+          {{else}}
+          <div class="empty">
+            <h3>No account selected</h3>
+            <p>Choose a person from the list, or create a new account.</p>
+          </div>
+          {{end}}
+        </section>
+      </div>
+
+      <dialog id="new-user-dialog" class="user-modal" {{if .CreateOpen}}data-auto-open{{end}}>
+        <div class="user-modal-head">
+          <h2>New user</h2>
+          <button class="icon-btn" type="button" data-close-user-dialog aria-label="Close">×</button>
+        </div>
+        {{if .CreateOpen}}{{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}{{end}}
+        <p class="hint">The first password is temporary and must be changed at first sign-in. OIDC accounts are created automatically at login.</p>
+        <form method="post" action="/users" class="user-create-form">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <label>Username<input name="username" required minlength="3" autocomplete="off"></label>
+          <label>Full name<input name="name" autocomplete="off"></label>
+          <label>Email<input name="email" type="email" autocomplete="off"></label>
+          <label>Temporary password<input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+          <div class="toggle-list">
+            <label class="toggle-row">
+              <span class="toggle-label">Administrator</span>
+              <span class="switch"><input type="checkbox" name="admin"><span></span></span>
+            </label>
+          </div>
+          <button class="btn primary" type="submit">Create user</button>
+        </form>
+      </dialog>
+    </div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

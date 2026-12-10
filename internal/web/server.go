@@ -10,16 +10,20 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations"
 	alertstore "github.com/hutchx86/diy-orchestrator/internal/alerts"
 	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
+	"github.com/hutchx86/diy-orchestrator/internal/modules"
+	"github.com/hutchx86/diy-orchestrator/internal/netpolicy"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
 )
@@ -43,10 +47,20 @@ type Config struct {
 	Auth             *authn.Manager
 	Alerts           *alertstore.Store
 	OIDC             *oidcauth.Authenticator
-	DevNoAuth        bool
-	CookieSecure     bool
-	BehindTLSProxy   bool
-	TrustedProxies   []string
+	// Modules is optional. Without it the server builds the core navigation.
+	Modules *modules.Registry
+	// Integrations is optional. Without it the built-in integrations are used.
+	Integrations *integrations.Registry
+	// IntegrationDir is rescanned by the Settings refresh button. Empty means
+	// drop-in manifests cannot be refreshed at runtime.
+	IntegrationDir string
+	// IntegrationPrefs persists the enabled/disabled state. Empty keeps the
+	// change in memory only, which tests use.
+	IntegrationPrefsPath string
+	DevNoAuth            bool
+	CookieSecure         bool
+	BehindTLSProxy       bool
+	TrustedProxies       []string
 	// AllowPlaintext adds --allow-plaintext to generated install commands
 	// when the public URL is http:// on a non-loopback host.
 	AllowPlaintext bool
@@ -57,12 +71,15 @@ type Config struct {
 
 // Server owns the HTTP surface.
 type Server struct {
-	cfg     Config
-	tmpl    *template.Template
-	static  http.Handler
-	limiter *limiter
-	oneTime *oneTime
-	now     func() time.Time
+	cfg          Config
+	tmpl         *template.Template
+	modules      *modules.Registry
+	integrations *integrations.Registry
+	static       http.Handler
+	limiter      *limiter
+	authFailures *limiter
+	oneTime      *oneTime
+	now          func() time.Time
 
 	protectMu    sync.Mutex
 	protectCache map[string]protectCacheEntry
@@ -72,13 +89,22 @@ type Server struct {
 	hostDeployMu   sync.Mutex
 	trustedProxies []*net.IPNet
 
+	// integrationMu serialises toggles and rescans with the preferences file.
+	integrationMu sync.Mutex
+
 	retryMu          sync.Mutex
 	retryRevocations map[string]retryRevocation
+
+	pluginStop     chan struct{}
+	pluginStopOnce sync.Once
+	pluginWG       sync.WaitGroup
 }
 
 type retryRevocation struct {
 	ProjectID string
-	KeyIDs    []string
+	CommandID string
+	KeyIDs    []string // replaced keys, revoked on success
+	NewKeyIDs []string // retry keys, revoked on failure or expiry
 	Actor     string
 }
 
@@ -105,9 +131,39 @@ func New(cfg Config) (*Server, error) {
 	if cfg.ProtectCameraNames == nil {
 		cfg.ProtectCameraNames = defaultProtectCameraNames
 	}
+	if cfg.Modules == nil {
+		registry, err := modules.New(coreNodes(), nil)
+		if err != nil {
+			return nil, fmt.Errorf("web: navigation: %w", err)
+		}
+		cfg.Modules = registry
+	}
+	if cfg.Integrations == nil {
+		registry, err := integrations.New()
+		if err != nil {
+			return nil, fmt.Errorf("web: integrations: %w", err)
+		}
+		cfg.Integrations = registry
+	}
+	cfg.Control.SetCatalog(cfg.Integrations)
+	for _, node := range cfg.Modules.AllNodes() {
+		if node.Kind == modules.SectionHost && reservedRoute(node.Route) {
+			return nil, fmt.Errorf("web: module route %q is reserved", node.Route)
+		}
+	}
 	tmpl, err := template.ParseFS(content, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("web: parse templates: %w", err)
+	}
+	if err := addModuleTemplates(tmpl, cfg.Modules.Modules()); err != nil {
+		return nil, fmt.Errorf("web: %w", err)
+	}
+	for _, mod := range cfg.Modules.Modules() {
+		for _, section := range mod.Sections {
+			if tmpl.Lookup(section.Template) == nil {
+				return nil, fmt.Errorf("web: module %s section %s uses unknown template %q", mod.ID, section.Key, section.Template)
+			}
+		}
 	}
 	staticFS, err := fs.Sub(content, "static")
 	if err != nil {
@@ -116,14 +172,21 @@ func New(cfg Config) (*Server, error) {
 	srv := &Server{
 		cfg:              cfg,
 		tmpl:             tmpl,
+		modules:          cfg.Modules,
+		integrations:     cfg.Integrations,
 		static:           http.FileServer(http.FS(staticFS)),
 		limiter:          newLimiter(cfg.ReportsPerMinute, cfg.Now),
+		authFailures:     newLimiter(30, cfg.Now),
 		oneTime:          newOneTime(),
 		now:              cfg.Now,
 		protectCache:     make(map[string]protectCacheEntry),
 		protectBusy:      make(map[string]bool),
 		retryRevocations: make(map[string]retryRevocation),
+		pluginStop:       make(chan struct{}),
 	}
+	srv.pluginWG.Add(1)
+	go srv.watchPlugins()
+
 	for _, raw := range cfg.TrustedProxies {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
@@ -142,16 +205,80 @@ func New(cfg Config) (*Server, error) {
 	return srv, nil
 }
 
+// Close stops process-backed integrations. The HTTP server must be drained
+// first, so no request can start a new call while a process is going away.
+func (s *Server) Close() {
+	s.pluginStopOnce.Do(func() { close(s.pluginStop) })
+	s.pluginWG.Wait()
+	if s.integrations == nil {
+		return
+	}
+	for _, managed := range s.integrations.ManagedAll() {
+		_ = managed.Stop()
+	}
+}
+
+// watchPlugins disables a process-backed integration when its sidecar has
+// exited unexpectedly. An enabled integration with no process would otherwise
+// serve empty panels and accept reports and commands it cannot render.
+func (s *Server) watchPlugins() {
+	defer s.pluginWG.Done()
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.pluginStop:
+			return
+		case <-ticker.C:
+		}
+		s.sweepRetries()
+		if s.integrations == nil {
+			continue
+		}
+		for _, status := range s.integrations.Status() {
+			if !status.Enabled {
+				continue
+			}
+			kind := status.Metadata.Kind
+			managed, ok := s.integrations.Managed(kind)
+			if !ok || managed.Running() {
+				continue
+			}
+			reason := "plugin exited unexpectedly; fix the sidecar, then enable it again"
+			if err := s.integrations.SetBlocked(kind, reason); err != nil {
+				log.Printf("web: block crashed plugin %s: %v", kind, err)
+				continue
+			}
+			if err := s.integrations.SetEnabled(kind, false); err != nil {
+				log.Printf("web: disable crashed plugin %s: %v", kind, err)
+			}
+			log.Printf("web: integration %s blocked: %s", kind, reason)
+		}
+	}
+}
+
 // Handler returns the route table.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("POST /api/v1/report", s.handleReport)
 	mux.HandleFunc("POST /api/v1/enroll", s.handleEnroll)
-	mux.HandleFunc("GET /install/diy-port.sh", s.handleQuickInstall)
-	mux.HandleFunc("GET /install/diy-key.sh", s.handleKeyInstall)
-	mux.HandleFunc("GET /install/diy-sdwan.sh", s.handleSDWANInstall)
-	mux.HandleFunc("GET /install/diy-host.sh", s.handleHostInstall)
+	// A rescan can add an installer after startup, so the script is looked up
+	// per request instead of being bound to a route when the server starts.
+	mux.HandleFunc("GET /install/{script}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("script")
+		for _, install := range s.integrations.Installs() {
+			if install.ScriptName != name {
+				continue
+			}
+			w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Disposition", `inline; filename="`+install.ScriptName+`"`)
+			_, _ = w.Write(install.Script)
+			return
+		}
+		http.NotFound(w, r)
+	})
 	mux.HandleFunc("GET /install/diy-host/{asset}", s.handleHostAsset)
 	mux.HandleFunc("GET /api/v1/commands", s.handleCommandNext)
 	mux.HandleFunc("POST /api/v1/commands/{id}/result", s.handleCommandResult)
@@ -170,69 +297,113 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /static/", http.StripPrefix("/static/", s.static))
 
-	mux.Handle("GET /", s.admin(http.HandlerFunc(s.handleFleet)))
+	mux.Handle("GET /{$}", s.admin(http.HandlerFunc(s.handleFleet)))
 
-	mux.Handle("GET /hosts", s.admin(http.HandlerFunc(s.handleHosts)))
-	mux.Handle("GET /hosts/new", s.admin(http.HandlerFunc(s.handleNewHostForm)))
-	mux.Handle("POST /hosts/new", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateHost))))
-	mux.Handle("GET /hosts/{id}", s.admin(http.HandlerFunc(s.handleHost)))
-	mux.Handle("POST /hosts/{id}/update", s.admin(s.csrfHTML(http.HandlerFunc(s.handleUpdateHost))))
-	mux.Handle("GET /hosts/{id}/rename", s.admin(http.HandlerFunc(s.handleHostRenameForm)))
-	mux.Handle("POST /hosts/{id}/rename", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRenameHost))))
-	mux.Handle("POST /hosts/{id}/delete", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeleteHost))))
-	mux.Handle("GET /hosts/{id}/deploy", s.admin(http.HandlerFunc(s.handleHostDeployForm)))
-	mux.Handle("POST /hosts/{id}/deploy", s.admin(s.csrfHTML(http.HandlerFunc(s.handleHostDeploy))))
-	mux.Handle("POST /hosts/{id}/deployments/{projectID}/uninstall", s.admin(s.csrfHTML(http.HandlerFunc(s.handleUndeployHost))))
-	mux.Handle("POST /hosts/{id}/deployments/{projectID}/retry", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRetryHostDeploy))))
+	hosts := func(handler http.HandlerFunc) http.Handler {
+		return s.requireAdmin(s.requireIntegration("diy-host", handler))
+	}
+	mux.Handle("GET /hosts", s.admin(hosts(s.handleHosts)))
+	mux.Handle("GET /hosts/new", s.admin(hosts(s.handleNewHostForm)))
+	mux.Handle("POST /hosts/new", s.admin(s.csrfHTML(hosts(s.handleCreateHost))))
+	mux.Handle("GET /hosts/{id}", s.admin(hosts(s.handleHost)))
+	mux.Handle("POST /hosts/{id}/update", s.admin(s.csrfHTML(hosts(s.handleUpdateHost))))
+	mux.Handle("POST /hosts/{id}/retry", s.admin(s.csrfHTML(hosts(s.handleRetryHost))))
+	mux.Handle("GET /hosts/{id}/rename", s.admin(hosts(s.handleHostRenameForm)))
+	mux.Handle("POST /hosts/{id}/rename", s.admin(s.csrfHTML(hosts(s.handleRenameHost))))
+	mux.Handle("POST /hosts/{id}/delete", s.admin(s.csrfHTML(hosts(s.handleDeleteHost))))
+	mux.Handle("GET /hosts/{id}/deploy", s.admin(hosts(s.handleHostDeployForm)))
+	mux.Handle("POST /hosts/{id}/deploy", s.admin(s.csrfHTML(hosts(s.handleHostDeploy))))
+	mux.Handle("POST /hosts/{id}/deployments/{projectID}/uninstall", s.admin(s.csrfHTML(hosts(s.handleUndeployHost))))
+	mux.Handle("POST /hosts/{id}/deployments/{projectID}/retry", s.admin(s.csrfHTML(hosts(s.handleRetryHostDeploy))))
 
 	mux.Handle("GET /activity", s.admin(http.HandlerFunc(s.handleActivity)))
 	mux.Handle("GET /alerts", s.admin(http.HandlerFunc(s.handleAlerts)))
 	mux.Handle("POST /alerts/{id}/dismiss", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDismissAlert))))
 
 	mux.Handle("GET /deployments", s.admin(http.HandlerFunc(s.handleDeployments)))
-	mux.Handle("GET /deployments/new", s.admin(http.HandlerFunc(s.handleDeploymentTypes)))
-	mux.Handle("GET /setup/{kind}", s.admin(http.HandlerFunc(s.handleDeploymentType)))
-	mux.Handle("POST /setup/{kind}", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateDeployment))))
-	mux.Handle("GET /deployments/{id}", s.admin(http.HandlerFunc(s.handleDeployment)))
-	mux.Handle("GET /deployments/{id}/sites/{siteID}", s.admin(http.HandlerFunc(s.handleSite)))
-	mux.Handle("GET /deployments/{id}/sites/{siteID}/routes", s.admin(http.HandlerFunc(s.handleSiteRoutes)))
-	mux.Handle("POST /deployments/{id}/sites/{siteID}/exposure", s.admin(s.csrfHTML(http.HandlerFunc(s.handleExposureForm))))
-	mux.Handle("GET /deployments/{id}/actions/{action}", s.admin(http.HandlerFunc(s.handleActionPage)))
-	mux.Handle("POST /deployments/{id}/host", s.admin(s.csrfHTML(http.HandlerFunc(s.handleAssignDeploymentHost))))
-	mux.Handle("POST /deployments/{id}/delete", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeleteDeployment))))
-	mux.Handle("POST /deployments/{id}/protect", s.admin(s.csrfHTML(http.HandlerFunc(s.handleProtectSettings))))
-	mux.Handle("POST /deployments/{id}/keys", s.admin(s.csrfHTML(http.HandlerFunc(s.handleAddKeyForm))))
-	mux.Handle("POST /deployments/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRevokeKeyForm))))
-	mux.Handle("POST /deployments/{id}/keys/{keyID}/delete", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeleteKeyForm))))
-	mux.Handle("POST /deployments/{id}/commands", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreateCommandForm))))
-	mux.Handle("POST /deployments/{id}/commands/{cmdID}/cancel", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCancelCommandForm))))
-	mux.Handle("POST /deployments/{id}/commands/{cmdID}/reveal", s.admin(s.csrfHTML(http.HandlerFunc(s.handleRevealResult))))
-	mux.Handle("GET /deployments/created/{token}", s.admin(http.HandlerFunc(s.handleCreated)))
-	mux.Handle("GET /deployments/results/{token}", s.admin(http.HandlerFunc(s.handleResultPage)))
+	mux.Handle("GET /deployments/new", s.admin(s.requireAdmin(http.HandlerFunc(s.handleDeploymentTypes))))
+	mux.Handle("GET /setup/{kind}", s.admin(s.requireAdmin(http.HandlerFunc(s.handleDeploymentType))))
+	mux.Handle("POST /setup/{kind}", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleCreateDeployment)))))
+	view := s.requireProject(store.AccessView, false)
+	edit := s.requireProject(store.AccessEdit, false)
+	decommission := s.requireProject(store.AccessDecommission, false)
+	deploy := s.requireProject(store.AccessEdit, true)
+	mux.Handle("GET /deployments/{id}", s.admin(view(s.handleDeployment)))
+	mux.Handle("GET /deployments/{id}/sites/{siteID}", s.admin(view(s.handleSite)))
+	mux.Handle("GET /deployments/{id}/sites/{siteID}/routes", s.admin(view(s.handleSiteRoutes)))
+	mux.Handle("POST /deployments/{id}/sites/{siteID}/exposure", s.admin(s.csrfHTML(edit(s.handleExposureForm))))
+	mux.Handle("GET /deployments/{id}/actions/{action}", s.admin(view(s.handleActionPage)))
+	mux.Handle("POST /deployments/{id}/host", s.admin(s.csrfHTML(deploy(s.handleAssignDeploymentHost))))
+	mux.Handle("POST /deployments/{id}/delete", s.admin(s.csrfHTML(decommission(s.handleDeleteDeployment))))
+	mux.Handle("POST /deployments/{id}/protect", s.admin(s.csrfHTML(edit(s.handleProtectSettings))))
+	mux.Handle("POST /deployments/{id}/protect-hint", s.admin(s.csrfHTML(edit(s.handleProtectHint))))
+	mux.Handle("POST /deployments/{id}/keys", s.admin(s.csrfHTML(edit(s.handleAddKeyForm))))
+	mux.Handle("POST /deployments/{id}/keys/{keyID}/revoke", s.admin(s.csrfHTML(edit(s.handleRevokeKeyForm))))
+	mux.Handle("POST /deployments/{id}/keys/{keyID}/delete", s.admin(s.csrfHTML(edit(s.handleDeleteKeyForm))))
+	mux.Handle("POST /deployments/{id}/commands", s.admin(s.csrfHTML(edit(s.handleCreateCommandForm))))
+	mux.Handle("POST /deployments/{id}/commands/{cmdID}/cancel", s.admin(s.csrfHTML(edit(s.handleCancelCommandForm))))
+	mux.Handle("POST /deployments/{id}/commands/{cmdID}/reveal", s.admin(s.csrfHTML(edit(s.handleRevealResult))))
+	mux.Handle("POST /deployments/{id}/access", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleProjectAccess)))))
+	mux.Handle("POST /deployments/{id}/access/remove", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleProjectAccessRemove)))))
+	mux.Handle("GET /deployments/created/{token}", s.admin(http.HandlerFunc(s.handleCreatedConfirm)))
+	mux.Handle("POST /deployments/created/{token}/reveal", s.admin(s.csrfHTML(http.HandlerFunc(s.handleCreated))))
+	mux.Handle("GET /deployments/results/{token}", s.admin(http.HandlerFunc(s.handleResultConfirm)))
+	mux.Handle("POST /deployments/results/{token}/reveal", s.admin(s.csrfHTML(http.HandlerFunc(s.handleResultPage))))
 
 	mux.HandleFunc("GET /projects", redirectToDeployments)
 	mux.HandleFunc("GET /projects/{rest...}", redirectToDeployments)
 
-	mux.Handle("GET /settings", s.admin(http.HandlerFunc(s.handleSettings)))
-	mux.Handle("GET /device-settings/{id}", s.admin(http.HandlerFunc(s.handleDeviceSettings)))
-	mux.Handle("POST /device-settings/{id}", s.admin(s.csrfHTML(http.HandlerFunc(s.handleDeviceSettingsForm))))
-	mux.Handle("POST /settings/security/password", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityPassword))))
-	mux.Handle("POST /settings/security/oidc", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityOIDC))))
-	mux.Handle("POST /settings/security/local", s.admin(s.csrfHTML(http.HandlerFunc(s.handleSecurityLocalLogin))))
+	mux.Handle("GET /settings", s.admin(s.requireAdmin(http.HandlerFunc(s.handleSettings))))
+	mux.Handle("GET /users", s.admin(s.requireAdmin(http.HandlerFunc(s.handleUsers))))
+	mux.Handle("POST /users", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleCreateUser)))))
+	mux.Handle("POST /users/{id}/update", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleUpdateUser)))))
+	mux.Handle("POST /users/{id}/password", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleResetUserPassword)))))
+	mux.Handle("POST /users/{id}/groups", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleUserGroups)))))
+	mux.Handle("POST /users/{id}/delete", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleDeleteUser)))))
+	mux.Handle("GET /groups", s.admin(s.requireAdmin(http.HandlerFunc(s.handleGroups))))
+	mux.Handle("POST /groups", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleCreateGroup)))))
+	mux.Handle("POST /groups/{id}/update", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleUpdateGroup)))))
+	mux.Handle("POST /groups/{id}/members", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleGroupMembers)))))
+	mux.Handle("POST /groups/{id}/delete", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleDeleteGroup)))))
+	mux.Handle("GET /device-settings/{id}", s.admin(view(s.handleDeviceSettings)))
+	mux.Handle("POST /device-settings/{id}", s.admin(s.csrfHTML(edit(s.handleDeviceSettingsForm))))
+	mux.Handle("POST /settings/security/password", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleSecurityPassword)))))
+	mux.Handle("POST /settings/security/oidc", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleSecurityOIDC)))))
+	mux.Handle("POST /settings/security/local", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleSecurityLocalLogin)))))
+	mux.Handle("POST /settings/integrations/refresh", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(s.handleIntegrationsRefresh)))))
+	mux.Handle("POST /settings/integrations/{kind}/enable", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handleIntegrationToggle(w, r, true)
+	})))))
+	mux.Handle("POST /settings/integrations/{kind}/disable", s.admin(s.csrfHTML(s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handleIntegrationToggle(w, r, false)
+	})))))
+
+	if s.modules != nil {
+		for _, node := range s.modules.AllNodes() {
+			if node.Kind == modules.SectionHost {
+				mux.Handle("GET "+node.Route, s.admin(http.HandlerFunc(s.handleSectionHost)))
+			}
+		}
+	}
 
 	mux.Handle("GET /csrf", s.admin(http.HandlerFunc(s.handleCSRF)))
 
+	apiProject := func(next http.Handler) http.Handler {
+		return s.requireLoadedProjectAPI(next)
+	}
 	mux.Handle("GET /api/v1/fleet", s.adminAPI(http.HandlerFunc(s.handleFleetJSON)))
 	mux.Handle("GET /api/v1/admin/projects", s.adminAPI(http.HandlerFunc(s.handleListProjects)))
 	mux.Handle("POST /api/v1/admin/projects", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleCreateProject))))
+	// Deleting the project stays available for cleanup even when its module is
+	// unloaded. Every other management call is gated.
 	mux.Handle("DELETE /api/v1/admin/projects/{id}", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleDeleteProject))))
-	mux.Handle("POST /api/v1/admin/projects/{id}/keys", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleAddKey))))
-	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/revoke", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleRevokeKey))))
-	mux.Handle("DELETE /api/v1/admin/projects/{id}/keys/{keyID}", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleDeleteKey))))
-	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/rotate", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleRotateKey))))
-	mux.Handle("GET /api/v1/admin/projects/{id}/commands", s.adminAPI(http.HandlerFunc(s.handleListCommands)))
-	mux.Handle("POST /api/v1/admin/projects/{id}/commands", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleCreateCommand))))
-	mux.Handle("POST /api/v1/admin/projects/{id}/commands/{cmdID}/cancel", s.adminAPI(s.csrfJSON(http.HandlerFunc(s.handleCancelCommand))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/keys", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleAddKey)))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/revoke", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleRevokeKey)))))
+	mux.Handle("DELETE /api/v1/admin/projects/{id}/keys/{keyID}", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleDeleteKey)))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/keys/{keyID}/rotate", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleRotateKey)))))
+	mux.Handle("GET /api/v1/admin/projects/{id}/commands", s.adminAPI(apiProject(http.HandlerFunc(s.handleListCommands))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/commands", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleCreateCommand)))))
+	mux.Handle("POST /api/v1/admin/projects/{id}/commands/{cmdID}/cancel", s.adminAPI(s.csrfJSON(apiProject(http.HandlerFunc(s.handleCancelCommand)))))
 
 	return s.securityHeaders(s.proxyHeaders(mux))
 }
@@ -244,57 +415,26 @@ func (s *Server) proxyHeaders(next http.Handler) http.Handler {
 	if len(s.trustedProxies) == 0 {
 		return next
 	}
+	trusted := func(ip net.IP) bool { return netpolicy.TrustedProxy(ip, s.trustedProxies) }
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		peer, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			peer = r.RemoteAddr
-		}
-		if !s.trustedProxy(net.ParseIP(peer)) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		// Each proxy appends the address it received the request from, so
-		// only the right-hand end of X-Forwarded-For is trustworthy. Walk it
-		// from the right and stop at the first hop that is not one of our
-		// proxies: that is the client. Anything further left was supplied
-		// by the client itself.
-		client := ""
-		var hops []string
-		for _, header := range r.Header.Values("X-Forwarded-For") {
-			hops = append(hops, strings.Split(header, ",")...)
-		}
-		for i := len(hops) - 1; i >= 0; i-- {
-			candidate := net.ParseIP(strings.TrimSpace(hops[i]))
-			if candidate == nil {
-				break
-			}
-			client = candidate.String()
-			if !s.trustedProxy(candidate) {
-				break
-			}
-		}
-		if client == "" {
-			if candidate := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); candidate != nil {
-				client = candidate.String()
-			}
-		}
-		if client != "" {
-			r.RemoteAddr = net.JoinHostPort(client, "0")
+		client, ok := netpolicy.ClientIP(r.RemoteAddr, r.Header.Values("X-Forwarded-For"), r.Header.Get("X-Real-IP"), trusted)
+		if ok && client != nil {
+			r.RemoteAddr = net.JoinHostPort(client.String(), "0")
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-func (s *Server) trustedProxy(ip net.IP) bool {
-	if ip == nil {
-		return false
-	}
-	for _, network := range s.trustedProxies {
-		if network.Contains(ip) {
-			return true
+// requireIntegration closes a module's routes while the module is disabled,
+// matching the nav gate.
+func (s *Server) requireIntegration(kind string, next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.integrations == nil || !s.integrations.Enabled(kind) {
+			http.NotFound(w, r)
+			return
 		}
-	}
-	return false
+		next(w, r)
+	})
 }
 
 func (s *Server) admin(h http.Handler) http.Handler {
@@ -314,10 +454,10 @@ func (s *Server) admin(h http.Handler) http.Handler {
 
 func (s *Server) adminAPI(h http.Handler) http.Handler {
 	if s.cfg.Auth != nil {
-		return s.cfg.Auth.APIMiddleware(h)
+		return s.cfg.Auth.APIMiddleware(s.requireAdminAPI(h))
 	}
 	if s.cfg.OIDC != nil {
-		return s.cfg.OIDC.APIMiddleware(h)
+		return s.cfg.OIDC.APIMiddleware(s.requireAdminAPI(h))
 	}
 	if s.cfg.DevNoAuth {
 		return h
@@ -432,15 +572,30 @@ func (s *Server) newBase(w http.ResponseWriter, r *http.Request, title, subtitle
 		Now:      s.now(),
 		DevMode:  s.cfg.DevNoAuth && s.cfg.Auth == nil && s.cfg.OIDC == nil,
 	}
-	if sess, ok := oidcauth.SessionFromContext(r.Context()); ok {
-		b.SessionEmail = sess.Email
+	if p, ok := s.principal(r); ok {
+		b.Admin = p.Admin
+		b.CurrentUser = p.User.Username
+		b.SessionEmail = p.User.Email
 		if b.SessionEmail == "" {
-			b.SessionEmail = sess.Subject
+			b.SessionEmail = p.User.Username
 		}
 	}
+	b.Nav = s.navItems(active, b.Admin)
+	b.DevicesCount = s.visibleDeploymentCount(r)
 	if s.cfg.Alerts != nil {
 		s.syncAlerts(s.cfg.Store.Snapshot())
-		b.AlertCount = s.cfg.Alerts.CountActive()
+		if b.Admin {
+			b.AlertCount = s.cfg.Alerts.CountActive()
+		} else {
+			for _, a := range s.cfg.Alerts.List() {
+				if a.ResolvedAt != nil || a.DismissedAt != nil || a.ProjectID == "" {
+					continue
+				}
+				if s.canViewProjectID(r, a.ProjectID) {
+					b.AlertCount++
+				}
+			}
+		}
 	}
 	return b
 }
@@ -464,10 +619,13 @@ type baseData struct {
 	Subtitle     string
 	BackURL      string
 	Active       string
+	Nav          []navItem
 	CSRF         string
 	DevicesCount int
 	AlertCount   int
 	SessionEmail string
+	Admin        bool
+	CurrentUser  string
 	DevMode      bool
 	Now          time.Time
 }
@@ -479,6 +637,8 @@ type oneTime struct {
 
 type oneTimeItem struct {
 	Action       string
+	ProjectID    string
+	Actor        string
 	ProjectName  string
 	Kind         string
 	Endpoint     string
@@ -498,6 +658,25 @@ func newOneTime() *oneTime {
 	return &oneTime{items: make(map[string]oneTimeItem)}
 }
 
+func (o *oneTime) sweepLocked() {
+	now := time.Now()
+	for token, item := range o.items {
+		if now.After(item.Expires) {
+			delete(o.items, token)
+		}
+	}
+	const maxItems = 128
+	if len(o.items) <= maxItems {
+		return
+	}
+	for token := range o.items {
+		delete(o.items, token)
+		if len(o.items) <= maxItems {
+			break
+		}
+	}
+}
+
 func (o *oneTime) stash(item oneTimeItem) (string, error) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
@@ -507,25 +686,26 @@ func (o *oneTime) stash(item oneTimeItem) (string, error) {
 	item.Expires = time.Now().Add(5 * time.Minute)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	for k, v := range o.items {
-		if time.Now().After(v.Expires) {
-			delete(o.items, k)
-		}
-	}
+	o.sweepLocked()
 	o.items[token] = item
 	return token, nil
 }
 
-func (o *oneTime) take(token string) (oneTimeItem, bool) {
+func (o *oneTime) take(token, actor string) (oneTimeItem, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.sweepLocked()
 	item, ok := o.items[token]
 	if !ok {
 		return oneTimeItem{}, false
 	}
-	delete(o.items, token)
 	if time.Now().After(item.Expires) {
+		delete(o.items, token)
 		return oneTimeItem{}, false
 	}
+	if item.Actor != "" && item.Actor != actor {
+		return oneTimeItem{}, false
+	}
+	delete(o.items, token)
 	return item, true
 }

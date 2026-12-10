@@ -1,0 +1,54 @@
+{
+  "schema": "diy.orchestrator.integration/v1",
+  "id": "diy-demo",
+  "kind": "diy-demo",
+  "path": "diy-demo",
+  "name": "diy-demo",
+  "category": "example",
+  "mark": "DM",
+  "class": "k-other",
+  "summary": "Example manifest-only integration.",
+  "requirements": "Nothing; this is a demonstration.",
+  "order": 100,
+  "group_order": 100,
+  "nav_nodes": ["deployments"],
+  "primary_metric": "demo.value",
+  "install": {
+    "script": "install.sh",
+    "script_name": "diy-demo.sh",
+    "console": "ignored"
+  },
+  "actions": [
+    {
+      "name": "demo.ping",
+      "group": "Demo",
+      "label": "Ping",
+      "description": "Ask the demo agent to return a value.",
+      "fields": [
+        {
+          "name": "message",
+          "label": "Message",
+          "type": "text",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "entity": {
+    "kind": "widget",
+    "label": "Widgets"
+  },
+  "panels": [
+    {
+      "title": "Widgets",
+      "sub": "From the last report",
+      "entity_kind": "widget",
+      "columns": [
+        {"label": "Name", "source": "name"},
+        {"label": "Health", "source": "health"},
+        {"label": "Status", "source": "state:status"},
+        {"label": "Value", "source": "metric:value"}
+      ]
+    }
+  ]
+}

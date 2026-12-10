@@ -7,7 +7,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"flag"
 	"fmt"
 	"log"
 	"net"
@@ -25,64 +24,27 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	if len(os.Args) > 1 && !(len(os.Args) == 2 && os.Args[1] == "retry") {
+		log.Fatal("diy-host takes no flags; use diy-host retry")
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if len(os.Args) == 2 {
+		if err := hostagent.RequestRetry(cfg.StateDir); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("retry requested; the diy-host agent reports within a second (state %s)\n", cfg.StateDir)
+		return
+	}
+	if err := run(cfg); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run() error {
-	var (
-		endpoint   = flag.String("endpoint", "", "orchestrator base URL (or DIY_ORCHESTRATOR_ENDPOINT)")
-		reportKey  = flag.String("report-key", "", "report key (or DIY_ORCHESTRATOR_KEY)")
-		controlKey = flag.String("control-key", "", "control key (or DIY_ORCHESTRATOR_CONTROL_KEY)")
-		interval   = flag.Duration("interval", 30*time.Second, "report interval")
-		stateDir   = flag.String("state-dir", "", "state directory (default: $XDG_STATE_HOME/diy-host)")
-		hostname   = flag.String("hostname", "", "hostname override")
-		version    = flag.String("version", "dev", "agent version")
-		caFile     = flag.String("ca", "", "CA bundle for the orchestrator certificate (or DIY_ORCHESTRATOR_CA)")
-		allowPlain = flag.Bool("allow-plaintext", false, "allow updates and installers from an http:// orchestrator, lab networks only (or DIY_HOST_ALLOW_PLAINTEXT=1)")
-	)
-	flag.Parse()
-
-	if *endpoint == "" {
-		*endpoint = os.Getenv("DIY_ORCHESTRATOR_ENDPOINT")
-	}
-	if *reportKey == "" {
-		*reportKey = os.Getenv("DIY_ORCHESTRATOR_KEY")
-	}
-	if *controlKey == "" {
-		*controlKey = os.Getenv("DIY_ORCHESTRATOR_CONTROL_KEY")
-	}
-	if *caFile == "" {
-		*caFile = os.Getenv("DIY_ORCHESTRATOR_CA")
-	}
-	if !flagSet("allow-plaintext") {
-		switch strings.ToLower(strings.TrimSpace(os.Getenv("DIY_HOST_ALLOW_PLAINTEXT"))) {
-		case "1", "true", "yes", "on":
-			*allowPlain = true
-		}
-	}
-	if !flagSet("interval") {
-		if value := strings.TrimSpace(os.Getenv("DIY_ORCHESTRATOR_INTERVAL")); value != "" {
-			parsed, err := parseInterval(value)
-			if err != nil {
-				return fmt.Errorf("DIY_ORCHESTRATOR_INTERVAL: %w", err)
-			}
-			*interval = parsed
-		}
-	}
-
-	if strings.TrimSpace(*endpoint) == "" {
-		return errors.New("-endpoint or DIY_ORCHESTRATOR_ENDPOINT is required")
-	}
-	if strings.TrimSpace(*reportKey) == "" {
-		return errors.New("-report-key or DIY_ORCHESTRATOR_KEY is required")
-	}
-	if *interval <= 0 {
-		return fmt.Errorf("-interval must be positive, got %s", *interval)
-	}
-
-	host := strings.TrimSpace(*hostname)
+func run(cfg config) error {
+	host := strings.TrimSpace(cfg.Hostname)
 	if host == "" {
 		var err error
 		host, err = os.Hostname()
@@ -91,54 +53,41 @@ func run() error {
 		}
 	}
 	if host == "" {
-		return errors.New("hostname is empty; pass -hostname")
+		return errors.New("hostname is empty; set DIY_HOST_HOSTNAME")
 	}
 
-	if *stateDir == "" {
-		*stateDir = defaultStateDir()
-	}
-
-	client, err := newHTTPClient(*caFile)
+	client, err := newHTTPClient(cfg.CAFile)
 	if err != nil {
 		return err
 	}
 
 	agent, err := hostagent.New(hostagent.Config{
-		Endpoint:       *endpoint,
-		ReportKey:      *reportKey,
-		ControlKey:     *controlKey,
+		Endpoint:       cfg.Endpoint,
+		ReportKey:      cfg.ReportKey,
+		ControlKey:     cfg.ControlKey,
 		Hostname:       host,
-		Version:        *version,
-		Address:        detectAddress(*endpoint),
-		Interval:       *interval,
-		StateDir:       *stateDir,
-		CAFile:         *caFile,
+		Version:        cfg.Version,
+		Address:        detectAddress(cfg.Endpoint),
+		Interval:       cfg.Interval,
+		StateDir:       cfg.StateDir,
+		ConfigFile:     cfg.ConfigPath,
+		CAFile:         cfg.CAFile,
 		HTTPClient:     client,
-		AllowPlaintext: *allowPlain,
+		AllowPlaintext: cfg.AllowPlaintext,
 	})
 	if err != nil {
 		return err
 	}
 
 	control := "disabled"
-	if strings.TrimSpace(*controlKey) != "" {
+	if strings.TrimSpace(cfg.ControlKey) != "" {
 		control = "enabled"
 	}
-	log.Printf("diy-host: %s reporting to %s every %s, control %s", host, strings.TrimRight(*endpoint, "/"), *interval, control)
+	log.Printf("diy-host: %s reporting to %s every %s, control %s", host, strings.TrimRight(cfg.Endpoint, "/"), cfg.Interval, control)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return agent.Run(ctx)
-}
-
-func flagSet(name string) bool {
-	found := false
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == name {
-			found = true
-		}
-	})
-	return found
 }
 
 func parseInterval(value string) (time.Duration, error) {

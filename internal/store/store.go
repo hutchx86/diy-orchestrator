@@ -62,6 +62,22 @@ type HostInstall struct {
 	QueuedAt time.Time `json:"queued_at"`
 }
 
+// Access levels, ordered from read-only to destructive.
+const (
+	AccessView         = "view"
+	AccessEdit         = "edit"
+	AccessDecommission = "decommission"
+)
+
+// AccessGrant gives one group or one user a level on a project. Exactly one of
+// GroupID and UserID is set. CanDeploy is granted per project.
+type AccessGrant struct {
+	GroupID   string `json:"group_id,omitempty"`
+	UserID    string `json:"user_id,omitempty"`
+	Level     string `json:"level"`
+	CanDeploy bool   `json:"can_deploy,omitempty"`
+}
+
 // Project is the persisted enrollment record.
 type Project struct {
 	ID           string       `json:"id"`
@@ -72,6 +88,8 @@ type Project struct {
 	CreatedAt    time.Time    `json:"created_at"`
 	Keys         []apikey.Key `json:"keys"`
 	LastReportAt *time.Time   `json:"last_report_at,omitempty"`
+	// Access grants group and user access to this project. Admins bypass it.
+	Access []AccessGrant `json:"access,omitempty"`
 
 	// Report is the latest report, also stored in reports/<id>.json. History is
 	// the in-memory tail of the samples table in orchestrator.db; HistoryTimes
@@ -81,6 +99,10 @@ type Project struct {
 	HistoryTimes []time.Time          `json:"-"`
 	// LastOutage is the most recent transport outage the agent reported.
 	LastOutage *info.Outage `json:"last_outage,omitempty"`
+
+	// ProtectHintDismissed hides the "no Protect API key" prompt for this
+	// deployment. Setting a key, or clearing one, resets it.
+	ProtectHintDismissed bool `json:"protect_hint_dismissed,omitempty"`
 }
 
 // ProjectView is the safe external shape.
@@ -93,6 +115,7 @@ type ProjectView struct {
 	CreatedAt    time.Time            `json:"created_at"`
 	Keys         []apikey.PublicKey   `json:"keys"`
 	LastReportAt *time.Time           `json:"last_report_at,omitempty"`
+	Access       []AccessGrant        `json:"access,omitempty"`
 	Report       *info.DeviceInfo     `json:"report,omitempty"`
 	History      []map[string]float64 `json:"-"`
 	HistoryTimes []time.Time          `json:"-"`
@@ -116,6 +139,10 @@ type Store struct {
 	mu       sync.RWMutex
 	projects map[string]*Project
 	keyIndex map[string]string // key ID -> project ID
+
+	// reportMu serializes report writers so a report can release the state lock
+	// while it writes SQLite samples without racing another report.
+	reportMu sync.Mutex
 }
 
 // Open loads the registry and every stored report.
@@ -352,6 +379,9 @@ func (s *Store) AddKey(projectID, name string, scopes []string, ttl time.Duratio
 	if len(scopes) == 0 {
 		scopes = []string{apikey.ScopeReport}
 	}
+	if len(scopes) > 1 {
+		return ProjectView{}, "", fmt.Errorf("%w: a key carries exactly one scope", ErrInvalid)
+	}
 	for _, scope := range scopes {
 		if !apikey.ValidScope(scope) {
 			return ProjectView{}, "", fmt.Errorf("%w: unknown scope %q", ErrInvalid, scope)
@@ -393,6 +423,48 @@ func (s *Store) AddKey(projectID, name string, scopes []string, ttl time.Duratio
 // escape hatch for an enrollment that was never completed, so it requires no
 // report and no advertised capability. The removed keys stop working on the
 // next request because keyIndex no longer names the project.
+// SetProjectAccess replaces the project's group and user grants. Exactly one
+// subject per grant and one grant per subject are enforced here.
+func (s *Store) SetProjectAccess(id string, grants []AccessGrant) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[id]
+	if !ok {
+		return ErrNotFound
+	}
+	clean := make([]AccessGrant, 0, len(grants))
+	seen := make(map[string]bool, len(grants))
+	for _, g := range grants {
+		g.GroupID = strings.TrimSpace(g.GroupID)
+		g.UserID = strings.TrimSpace(g.UserID)
+		g.Level = strings.TrimSpace(g.Level)
+		if (g.GroupID == "") == (g.UserID == "") {
+			return fmt.Errorf("store: grant must name exactly one group or user")
+		}
+		switch g.Level {
+		case AccessView, AccessEdit, AccessDecommission:
+		default:
+			return fmt.Errorf("store: unknown access level %q", g.Level)
+		}
+		key := "g:" + g.GroupID
+		if g.UserID != "" {
+			key = "u:" + g.UserID
+		}
+		if seen[key] {
+			return fmt.Errorf("store: duplicate grant for %s", key[2:])
+		}
+		seen[key] = true
+		clean = append(clean, g)
+	}
+	old := p.Access
+	p.Access = clean
+	if err := s.saveLocked(); err != nil {
+		p.Access = old
+		return err
+	}
+	return nil
+}
+
 func (s *Store) DeleteProject(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -586,93 +658,125 @@ func (s *Store) RecordReport(projectID, keyID string, d info.DeviceInfo, now tim
 		d.CollectedAt = now.UTC()
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// Report writers are serialized so the state lock can be released while
+	// SQLite work runs. Other readers and unrelated mutations can proceed.
+	s.reportMu.Lock()
+	defer s.reportMu.Unlock()
 
+	s.mu.Lock()
 	proj, ok := s.projects[projectID]
 	if !ok {
+		s.mu.Unlock()
 		return ErrNotFound
 	}
 	if proj.Kind != "" && !strings.EqualFold(proj.Kind, d.Kind) {
+		s.mu.Unlock()
 		return ErrKindMismatch
 	}
 	key := findKey(proj, keyID)
 	if key == nil {
+		s.mu.Unlock()
 		return ErrNotFound
 	}
 	if err := d.Validate(); err != nil {
+		s.mu.Unlock()
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 
 	at := now.UTC()
 	collected := d.CollectedAt.UTC()
 	prevReport, prevLast, prevUsed := proj.Report, proj.LastReportAt, key.LastUsedAt
-	prevOutage := proj.LastOutage
+	prevOutage, prevKind := proj.LastOutage, proj.Kind
 	prevHistory, prevTimes := proj.History, proj.HistoryTimes
+	if proj.Kind == "" {
+		proj.Kind = d.Kind
+	}
 	latest := proj.Report == nil || !collected.Before(proj.Report.CollectedAt)
 	if latest {
-		proj.Report = &d
+		stored := d
+		stored.Samples = nil
+		proj.Report = &stored
+		proj.LastReportAt = &at
+		if d.Outage != nil {
+			proj.LastOutage = d.Outage
+		}
 	}
-	proj.LastReportAt = &at
 	key.LastUsedAt = &at
-	if d.Outage != nil {
-		proj.LastOutage = d.Outage
-	}
+	samples := reportSamples(d)
+	s.mu.Unlock()
+
 	restore := func() {
+		s.mu.Lock()
 		proj.Report, proj.LastReportAt, key.LastUsedAt = prevReport, prevLast, prevUsed
-		proj.LastOutage = prevOutage
+		proj.LastOutage, proj.Kind = prevOutage, prevKind
 		proj.History, proj.HistoryTimes = prevHistory, prevTimes
+		s.mu.Unlock()
 	}
 
-	sample := numericMetrics(d)
 	tx, err := s.db.Begin()
 	if err != nil {
 		restore()
 		return fmt.Errorf("store: begin sample write: %w", err)
 	}
-	if err := s.insertSamples(tx, projectID, collected, at, sample); err != nil {
+	if err := s.insertSamples(tx, projectID, samples, at); err != nil {
 		tx.Rollback()
 		restore()
 		return err
 	}
+
+	s.mu.Lock()
+	if current, still := s.projects[projectID]; !still || current != proj {
+		s.mu.Unlock()
+		tx.Rollback()
+		return ErrNotFound
+	}
 	if latest {
 		if err := s.saveReportLocked(proj); err != nil {
+			s.mu.Unlock()
 			tx.Rollback()
 			restore()
 			return err
 		}
 	}
 	if err := s.saveLocked(); err != nil {
+		s.mu.Unlock()
 		tx.Rollback()
 		restore()
 		return err
 	}
+	s.mu.Unlock()
+
 	if err := tx.Commit(); err != nil {
 		restore()
 		return fmt.Errorf("store: commit samples: %w", err)
 	}
 
-	proj.History, proj.HistoryTimes = appendHistory(
-		proj.History, proj.HistoryTimes, sample, collected, s.opts.MaxHistory)
+	s.mu.Lock()
+	if current, still := s.projects[projectID]; still && current == proj {
+		for _, sample := range samples {
+			proj.History, proj.HistoryTimes = appendHistory(
+				proj.History, proj.HistoryTimes, sample.metrics, sample.at, s.opts.MaxHistory)
+		}
+	}
+	s.mu.Unlock()
 	return nil
 }
 
-func (s *Store) insertSamples(tx *sql.Tx, projectID string, collected, received time.Time, metrics map[string]float64) error {
+func (s *Store) insertSamples(tx *sql.Tx, projectID string, samples []reportSample, received time.Time) error {
 	stmt, err := tx.Prepare(`INSERT INTO samples (project_id, collected_at, metric, value)
 VALUES (?, ?, ?, ?)
 ON CONFLICT(project_id, metric, collected_at) DO UPDATE SET value = excluded.value`)
 	if err != nil {
 		return fmt.Errorf("store: prepare sample insert: %w", err)
 	}
-	ts := collected.UnixNano()
-	for metric, value := range metrics {
-		if _, err := stmt.Exec(projectID, ts, metric, value); err != nil {
-			stmt.Close()
-			return fmt.Errorf("store: insert sample: %w", err)
+	defer stmt.Close()
+	for _, sample := range samples {
+		ts := sample.at.UnixNano()
+		for metric, value := range sample.metrics {
+			if _, err := stmt.Exec(projectID, ts, metric, value); err != nil {
+				return fmt.Errorf("store: insert sample: %w", err)
+			}
 		}
-	}
-	if err := stmt.Close(); err != nil {
-		return fmt.Errorf("store: close sample insert: %w", err)
 	}
 	cutoff := received.Add(-s.opts.SampleRetention).UnixNano()
 	if _, err := tx.Exec(`DELETE FROM samples WHERE collected_at < ?`, cutoff); err != nil {
@@ -787,7 +891,11 @@ func (s *Store) MaybeRenewExpiry(projectID, keyID string, now time.Time) (time.T
 	if now.After(*key.ExpiresAt) {
 		return *key.ExpiresAt, false
 	}
-	newExpiry := now.Add(s.opts.KeyTTL)
+	renewFor := s.opts.KeyTTL
+	if lifetime := key.ExpiresAt.Sub(key.CreatedAt); lifetime > 0 && lifetime < renewFor {
+		renewFor = lifetime
+	}
+	newExpiry := now.Add(renewFor)
 	if !newExpiry.After(*key.ExpiresAt) {
 		return *key.ExpiresAt, false
 	}
@@ -1045,6 +1153,7 @@ func (p *Project) view() ProjectView {
 		CreatedAt:    p.CreatedAt,
 		Keys:         keys,
 		LastReportAt: p.LastReportAt,
+		Access:       append([]AccessGrant(nil), p.Access...),
 		Report:       p.Report,
 		History:      history,
 		HistoryTimes: times,
@@ -1117,13 +1226,36 @@ func cleanKind(s string) (string, error) {
 }
 
 func numericMetrics(d info.DeviceInfo) map[string]float64 {
-	m := make(map[string]float64, len(d.Metrics))
+	metrics := make(map[string]float64, len(d.Metrics))
 	for _, metric := range d.Metrics {
 		if v, ok := info.Number(metric.Value); ok {
-			m[metric.Key] = v
+			metrics[metric.Key] = v
 		}
 	}
-	return m
+	return metrics
+}
+
+type reportSample struct {
+	at      time.Time
+	metrics map[string]float64
+}
+
+// reportSamples returns the buffered samples plus the current report, ordered
+// oldest first. The current report wins if it shares a timestamp with a
+// buffered sample because it is appended last and appendHistory replaces by
+// timestamp.
+func reportSamples(d info.DeviceInfo) []reportSample {
+	out := make([]reportSample, 0, len(d.Samples)+1)
+	for _, sample := range d.Samples {
+		metrics := make(map[string]float64, len(sample.Metrics))
+		for key, value := range sample.Metrics {
+			metrics[key] = value
+		}
+		out = append(out, reportSample{at: sample.CollectedAt.UTC(), metrics: metrics})
+	}
+	out = append(out, reportSample{at: d.CollectedAt.UTC(), metrics: numericMetrics(d)})
+	sort.SliceStable(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
+	return out
 }
 
 func writeAtomic(path string, data []byte, perm os.FileMode) error {

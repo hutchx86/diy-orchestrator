@@ -7,10 +7,14 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/oidcauth"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
@@ -20,6 +24,30 @@ var (
 	errNoCapabilities    = errors.New("the agent has not advertised control capabilities")
 	errUnsupportedAction = errors.New("the agent does not advertise this action")
 )
+
+// maxCommandWait stays below the HTTP server's 30 second write timeout.
+const maxCommandWait = 25 * time.Second
+
+func commandWait(raw string) (time.Duration, error) {
+	if strings.TrimSpace(raw) == "" {
+		return 0, nil
+	}
+	wait, err := time.ParseDuration(raw)
+	if err != nil {
+		seconds, secondsErr := strconv.Atoi(raw)
+		if secondsErr != nil {
+			return 0, fmt.Errorf("wait must be a duration or number of seconds")
+		}
+		wait = time.Duration(seconds) * time.Second
+	}
+	if wait < 0 {
+		return 0, fmt.Errorf("wait must not be negative")
+	}
+	if wait > maxCommandWait {
+		wait = maxCommandWait
+	}
+	return wait, nil
+}
 
 func (s *Server) handleCommandNext(w http.ResponseWriter, r *http.Request) {
 	token, ok := bearerToken(r)
@@ -31,14 +59,28 @@ func (s *Server) handleCommandNext(w http.ResponseWriter, r *http.Request) {
 	project, key, err := s.cfg.Store.Authenticate(token, now, apikey.ScopeControl)
 	if err != nil {
 		id, _, _ := apikey.Parse(token)
-		s.cfg.Store.Audit("command_unauthorized", map[string]any{
+		s.auditAuthFailure(r, "command_unauthorized", map[string]any{
 			"remote": remoteHost(r), "key_id": id,
 		})
 		writeUnauthorized(w)
 		return
 	}
+	kind := projectKind(project)
+	if kind == "" {
+		writeJSONError(w, http.StatusConflict, "no_kind", "the project has not reported a kind yet")
+		return
+	}
+	if problem := s.integrationProblem(kind); problem != nil {
+		problem.write(w)
+		return
+	}
 	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
-	cmd, ok := s.cfg.Control.Next(project.ID)
+	wait, err := commandWait(r.URL.Query().Get("wait"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_wait", err.Error())
+		return
+	}
+	cmd, ok := s.cfg.Control.WaitNext(r.Context(), project.ID, wait)
 	if !ok {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -64,7 +106,15 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		writeUnauthorized(w)
 		return
 	}
-	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
+	kind := projectKind(project)
+	if kind == "" {
+		writeJSONError(w, http.StatusConflict, "no_kind", "the project has not reported a kind yet")
+		return
+	}
+	if problem := s.integrationProblem(kind); problem != nil {
+		problem.write(w)
+		return
+	}
 	var req commandResultRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -75,7 +125,8 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		writeControlError(w, err)
 		return
 	}
-	success := req.Status == string(control.StatusSucceeded)
+	s.cfg.Store.MaybeRenewExpiry(project.ID, key.ID, now)
+	success := cmd.Status == control.StatusSucceeded
 	s.finishRetryKeys(cmd.ID, success)
 	if success && cmd.Action == "host.undeploy" {
 		if projectID, _ := cmd.Params["project_id"].(string); projectID != "" {
@@ -114,6 +165,10 @@ func (s *Server) handleCreateCommand(w http.ResponseWriter, r *http.Request) {
 	kind := projectKind(project)
 	if kind == "" {
 		writeJSONError(w, http.StatusConflict, "no_kind", "the project has not reported a kind yet")
+		return
+	}
+	if problem := s.integrationProblem(kind); problem != nil {
+		problem.write(w)
 		return
 	}
 	var req createCommandRequest
@@ -168,25 +223,34 @@ type deploymentPage struct {
 	EntityCount      int
 	ControlKeys      int
 	SiteFirst        bool
-	Sites            []siteView
+	Sites            []integrations.Site
 	IsHub            bool
 	HubName          string
 	AddSite          bool
 	CameraFirst      bool
-	Cameras          []cameraView
+	Cameras          []integrations.Camera
 	CamerasConnected int
 	Protect          protectView
+	ShowProtectHint  bool
 	AddInstance      bool
 	SettingsParity   bool
 	ManageTitle      string
 	Groups           []actionGroup
 	Usage            []usageView
-	Inference        *inferenceView
+	Panels           []integrations.Panel
+	Inference        *integrations.Inference
 	Keys             []keyRow
 	Commands         []commandView
 	Outage           *outageView
 	Notice           string
 	Error            string
+	CanEdit          bool
+	CanDecommission  bool
+	CanDeploy        bool
+	CanManageAccess  bool
+	AccessRows       []accessRow
+	AccessGroups     []authn.Group
+	AccessUsers      []authn.UserView
 }
 
 type actionGroup struct {
@@ -200,6 +264,7 @@ type actionPage struct {
 	baseData
 	Project store.ProjectView
 	Action  actionView
+	CanEdit bool
 	Error   string
 }
 
@@ -278,16 +343,20 @@ func (s *Server) handleDeployment(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/hosts/"+project.ID, http.StatusSeeOther)
 		return
 	}
-	notice := ""
+	notice := r.URL.Query().Get("notice")
 	if q := r.URL.Query().Get("queued"); q != "" {
 		notice = "Command queued: " + q
 	}
-	s.render(w, "deployment", s.deploymentPageData(w, r, project, notice, ""))
+	s.render(w, "deployment", s.deploymentPageData(w, r, project, notice, r.URL.Query().Get("error")))
 }
 
 func (s *Server) handleAssignDeploymentHost(w http.ResponseWriter, r *http.Request) {
 	project, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok || isHostProject(project) {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.hostManagerEnabled() {
 		http.NotFound(w, r)
 		return
 	}
@@ -302,8 +371,8 @@ func (s *Server) handleAssignDeploymentHost(w http.ResponseWriter, r *http.Reque
 	hostID := strings.TrimSpace(r.PostFormValue("host_id"))
 	if hostID != "" {
 		host, ok := s.cfg.Store.Get(hostID)
-		if !ok || !isHostProject(host) {
-			http.Error(w, "host not found", http.StatusBadRequest)
+		if !ok || !isHostProject(host) || !s.canDeployToHost(r, host) {
+			http.Error(w, "host not found", http.StatusNotFound)
 			return
 		}
 	}
@@ -327,9 +396,13 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/hosts/"+project.ID, http.StatusSeeOther)
 		return
 	}
-	action, ok := control.Find(projectKind(project), r.PathValue("action"))
+	action, ok := s.integrations.FindAction(projectKind(project), r.PathValue("action"))
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if action.Name == "instance.model" {
+		http.Redirect(w, r, "/device-settings/"+project.ID, http.StatusSeeOther)
 		return
 	}
 	if err := s.checkAction(project, action.Name); err != nil {
@@ -337,7 +410,7 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if siteID := r.URL.Query().Get("site_id"); siteID != "" {
-		if _, ok := findSite(project, siteID); !ok {
+		if _, ok := s.findSite(project, siteID); !ok {
 			http.NotFound(w, r)
 			return
 		}
@@ -352,23 +425,25 @@ func (s *Server) handleActionPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) actionPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, action control.Action, errMsg string) actionPage {
 	av := s.buildActionView(project, action)
 	if siteID := r.URL.Query().Get("site_id"); siteID != "" && siteScoped(action) {
-		if site, ok := findSite(project, siteID); ok {
+		if site, ok := s.findSite(project, siteID); ok {
 			av = applySitePreselect(av, site)
 		}
 	}
 	snapshot := s.cfg.Store.Snapshot()
-	_, _, _, alerts := s.buildDevices(snapshot)
+	s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Deployment control", project.Name, "deployments")
 	base.BackURL = "/deployments/" + project.ID
 	if av.SiteID != "" {
 		base.BackURL = "/deployments/" + project.ID + "/sites/" + av.SiteID
 	}
-	base.DevicesCount = len(snapshot)
-	base.AlertCount = alerts
+	base.DevicesCount = s.visibleDeploymentCount(r)
+	principal, _ := s.principal(r)
+	level, _ := projectGrant(project, principal)
 	return actionPage{
 		baseData: base,
 		Project:  project,
 		Action:   av,
+		CanEdit:  accessRank(level) >= accessRank(store.AccessEdit),
 		Error:    errMsg,
 	}
 }
@@ -383,11 +458,6 @@ func (s *Server) buildActionView(project store.ProjectView, action control.Actio
 		Interruptive: action.Interruptive,
 		SubmitLabel:  submitLabel(action.Name),
 		Fields:       s.fieldsFor(project, action.Fields),
-	}
-	if action.Name == "instance.rename" {
-		if n := cameraCount(project); n > 0 {
-			av.Blocked = fmt.Sprintf("%d camera(s) are paired. Unpair every camera before renaming.", n)
-		}
 	}
 	for _, f := range action.Fields {
 		if f.OptionsFrom != "" && countEntities(project, f.OptionsFrom) == 0 {
@@ -449,6 +519,8 @@ func submitLabel(action string) string {
 		return "Pin certificate"
 	case "site.sync":
 		return "Sync now"
+	case "orchestrator.retry":
+		return "Retry now"
 	case "site.config":
 		return "Get config"
 	case "host.deploy":
@@ -469,6 +541,8 @@ func actionVerb(action string) string {
 		return "Delete"
 	case "site.sync":
 		return "Sync now"
+	case "orchestrator.retry":
+		return "Retry"
 	case "site.config":
 		return "View config"
 	case "routes.set_enabled":
@@ -485,8 +559,8 @@ func actionVerb(action string) string {
 		return "Create"
 	case "instance.restart":
 		return "Restart"
-	case "instance.rename":
-		return "Rename"
+	case "instance.model":
+		return "Set"
 	case "instance.destroy":
 		return "Destroy"
 	case "instance.list":
@@ -501,30 +575,6 @@ func actionVerb(action string) string {
 	return "Open"
 }
 
-func groupSummary(kind, name string) string {
-	switch name {
-	case "Sites":
-		return "Add, edit, sync, show config, delete."
-	case "Routing":
-		return "Enable or disable routes per peer."
-	case "Settings":
-		if kind == "diy-sdwan" {
-			return "Endpoint, certificate, FRITZ!Box."
-		}
-		return "Report interval."
-	case "Advanced":
-		return "Apply the hub config."
-	case "Instances":
-		return "Create, restart, rename, destroy, list."
-	case "Host":
-		if kind == "diy-key" {
-			return "Reboot the host."
-		}
-		return "Update the agent, deploy and uninstall integrations."
-	}
-	return "Deployment actions."
-}
-
 func plural(s string) string {
 	if s == "site" {
 		return "sites"
@@ -534,22 +584,79 @@ func plural(s string) string {
 
 func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, project store.ProjectView, notice, errMsg string) deploymentPage {
 	snapshot := s.cfg.Store.Snapshot()
-	_, _, _, alerts := s.buildDevices(snapshot)
 	base := s.newBase(w, r, "Deployment control", project.Name, "deployments")
 	base.BackURL = "/deployments"
-	base.DevicesCount = len(snapshot)
-	base.AlertCount = alerts
+	base.DevicesCount = s.visibleDeploymentCount(r)
 
-	kind := projectKind(project)
-	hostName := ""
-	if project.HostID != "" {
-		if host, ok := s.cfg.Store.Get(project.HostID); ok && isHostProject(host) {
-			hostName = host.Name
+	principal, _ := s.principal(r)
+	level, canDeploy := projectGrant(project, principal)
+	canEdit := accessRank(level) >= accessRank(store.AccessEdit)
+	var accessRows []accessRow
+	var accessGroups []authn.Group
+	var accessUsers []authn.UserView
+	if principal.Admin {
+		accessRows = s.accessRows(project)
+		if s.cfg.Auth != nil {
+			accessGroups = s.cfg.Auth.Groups()
+			accessUsers = s.cfg.Auth.Users()
 		}
 	}
-	siteFirst := kind == "diy-sdwan"
-	sites := siteViews(project)
-	spokes := make([]siteView, 0, len(sites))
+
+	kind := projectKind(project)
+	hostID, hostName := "", ""
+	var hosts []hostOption
+	if s.hostManagerEnabled() {
+		hostID = project.HostID
+		if project.HostID != "" {
+			if host, ok := s.cfg.Store.Get(project.HostID); ok && isHostProject(host) {
+				hostName = host.Name
+			}
+		}
+		hosts = s.assignableHostOptions(r, snapshot)
+	}
+	var (
+		sites        []integrations.Site
+		siteFirst    bool
+		cameras      []integrations.Camera
+		cameraFirst  bool
+		protectState protectView
+		entityLabel  string
+		entityCount  int
+		panels       []integrations.Panel
+		inference    *integrations.Inference
+	)
+	var pluginCalls sync.WaitGroup
+	pluginCalls.Add(4)
+	go func() {
+		defer pluginCalls.Done()
+		if provider, ok := s.integrations.Sites(kind); ok {
+			siteFirst = true
+			sites = provider.Sites(project)
+		}
+	}()
+	go func() {
+		defer pluginCalls.Done()
+		provider, ok := s.integrations.Cameras(kind)
+		if !ok {
+			return
+		}
+		cameraFirst = true
+		cameras = provider.Cameras(project)
+		names, state := s.protectNames(project)
+		provider.ApplyCameraNames(cameras, names)
+		protectState = state
+	}()
+	go func() {
+		defer pluginCalls.Done()
+		entityLabel, entityCount = s.projectEntityMeta(kind, project)
+	}()
+	go func() {
+		defer pluginCalls.Done()
+		panels = s.buildPanels(project, kind)
+		inference = s.buildInference(project)
+	}()
+	pluginCalls.Wait()
+	spokes := make([]integrations.Site, 0, len(sites))
 	isHub, hubName := false, ""
 	for _, site := range sites {
 		if site.Hub {
@@ -558,42 +665,35 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		}
 		spokes = append(spokes, site)
 	}
-	cameraFirst := kind == "diy-port"
-	cameras := cameraViews(project)
-	protectState := protectView{}
-	if cameraFirst {
-		names, state := s.protectNames(project)
-		applyCameraNames(cameras, names)
-		protectState = state
-	}
+	showProtectHint := canEdit && cameraFirst && len(cameras) > 0 && !protectState.Configured &&
+		!s.cfg.Store.ProtectHintDismissed(project.ID) && !protectHintMuted(r, project.ID)
 	caps := capabilities(project)
 	allowed := make(map[string]bool, len(caps))
 	for _, c := range caps {
 		allowed[c] = true
 	}
-	entityLabel, entityCount := projectEntityMeta(kind, project)
 
 	addSite := false
 	addInstance := false
 	settingsParity := allowed["settings.get"] && allowed["settings.set"]
 	groupOrder := make([]string, 0)
 	grouped := make(map[string][]actionView)
-	for _, a := range control.Actions(kind) {
+	for _, a := range s.integrations.Actions(kind) {
 		if !allowed[a.Name] {
 			continue
 		}
-		// The settings actions have a rendered page of their own.
-		if isDeviceSettingsAction(a.Name) {
+		// Settings and the model switch have a rendered page of their own.
+		if isDeviceSettingsAction(a.Name) || a.Name == "instance.model" {
 			continue
 		}
 		if siteFirst && siteScoped(a) {
 			continue
 		}
-		if siteFirst && a.Name == "site.create" {
+		if canEdit && siteFirst && a.Name == "site.create" {
 			addSite = true
 			continue
 		}
-		if cameraFirst && a.Name == "instance.create" {
+		if canEdit && cameraFirst && a.Name == "instance.create" {
 			addInstance = true
 		}
 		av := s.buildActionView(project, a)
@@ -608,7 +708,7 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 	}
 	groups := make([]actionGroup, 0, len(groupOrder))
 	for _, name := range groupOrder {
-		groups = append(groups, actionGroup{Name: name, Summary: groupSummary(kind, name), Count: len(grouped[name]), Actions: grouped[name]})
+		groups = append(groups, actionGroup{Name: name, Summary: s.integrations.GroupSummary(kind, name), Count: len(grouped[name]), Actions: grouped[name]})
 	}
 
 	commands := s.commandViews(project.ID, 50)
@@ -627,11 +727,11 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		baseData:         base,
 		Project:          project,
 		Kind:             kind,
-		KindClass:        kindClass(kind),
-		HostID:           project.HostID,
+		KindClass:        s.integrations.Class(kind),
+		HostID:           hostID,
 		HostName:         hostName,
-		Hosts:            hostOptions(snapshot),
-		CanReassign:      project.HostInstall == nil,
+		Hosts:            hosts,
+		CanReassign:      project.HostInstall == nil && canEdit && canDeploy,
 		Endpoint:         s.reportEndpoint(r),
 		LastReport:       last,
 		Capabilities:     caps,
@@ -646,19 +746,28 @@ func (s *Server) deploymentPageData(w http.ResponseWriter, r *http.Request, proj
 		AddSite:          addSite,
 		CameraFirst:      cameraFirst,
 		Cameras:          cameras,
-		CamerasConnected: camerasConnected(cameras),
+		CamerasConnected: integrations.CamerasConnected(cameras),
 		Protect:          protectState,
+		ShowProtectHint:  showProtectHint,
 		AddInstance:      addInstance,
 		SettingsParity:   settingsParity,
 		ManageTitle:      manageTitle,
 		Groups:           groups,
 		Usage:            s.buildUsage(project),
-		Inference:        s.buildInference(project),
+		Panels:           panels,
+		Inference:        inference,
 		Keys:             keyRows(project, s.now(), s.cfg.Store.KeyRenewWindow()),
 		Commands:         commands,
 		Outage:           s.activeOutageView(project, s.now()),
 		Notice:           notice,
 		Error:            errMsg,
+		CanEdit:          canEdit,
+		CanDecommission:  accessRank(level) >= accessRank(store.AccessDecommission),
+		CanDeploy:        canEdit && canDeploy,
+		CanManageAccess:  principal.Admin,
+		AccessRows:       accessRows,
+		AccessGroups:     accessGroups,
+		AccessUsers:      accessUsers,
 	}
 }
 
@@ -681,7 +790,7 @@ func (s *Server) handleCreateCommandForm(w http.ResponseWriter, r *http.Request)
 		s.render(w, "deployment", s.deploymentPageData(w, r, project, "", "Could not read the form."))
 		return
 	}
-	action, ok := control.Find(kind, r.PostFormValue("action"))
+	action, ok := s.integrations.FindAction(kind, r.PostFormValue("action"))
 	if !ok {
 		s.render(w, "deployment", s.deploymentPageData(w, r, project, "", "Unknown action."))
 		return
@@ -766,17 +875,20 @@ func (s *Server) checkCommandPreconditions(project store.ProjectView, actionName
 		if kind != target.Kind {
 			return errors.New("kind must match the deployment's kind")
 		}
+		if problem := s.integrationProblem(kind); problem != nil {
+			return errors.New(problem.Message)
+		}
 		if instance == "" {
 			instance = "main"
 		}
 		if accel == "" {
 			accel = "auto"
 		}
-		console := text("console")
-		if kind == "diy-sdwan" {
-			console = ""
+		install, ok := s.integrations.Install(kind)
+		if !ok {
+			return errors.New("unknown integration")
 		}
-		return validateQuickForm(kind, console, instance, text("parent_iface"), accel)
+		return validateQuickForm(install, text("console"), instance, text("parent_iface"), accel)
 	case "instance.destroy":
 		name, _ := params["name"].(string)
 		confirm, _ := params["confirm_name"].(string)
@@ -830,10 +942,6 @@ func capabilities(p store.ProjectView) []string {
 	return p.Report.Capabilities
 }
 
-func cameraCount(p store.ProjectView) int {
-	return countEntities(p, "camera")
-}
-
 func countEntities(p store.ProjectView, kind string) int {
 	if p.Report == nil {
 		return 0
@@ -847,19 +955,13 @@ func countEntities(p store.ProjectView, kind string) int {
 	return n
 }
 
-// projectEntityMeta names the sub-entities that matter for the kind. A camera
-// count is meaningful only for diy-port.
-func projectEntityMeta(kind string, p store.ProjectView) (string, int) {
+// projectEntityMeta names the sub-entities that matter for the kind.
+func (s *Server) projectEntityMeta(kind string, p store.ProjectView) (string, int) {
+	if provider, ok := s.integrations.EntityMetaFor(kind); ok {
+		return provider.EntityMeta(p)
+	}
 	if p.Report == nil {
 		return "Entities", 0
-	}
-	switch strings.ToLower(kind) {
-	case "diy-port":
-		return "Paired cameras", countEntities(p, "camera")
-	case "diy-sdwan":
-		return "Sites", countEntities(p, "site")
-	case "diy-key":
-		return "Work items", len(p.Report.Entities)
 	}
 	return "Entities", len(p.Report.Entities)
 }

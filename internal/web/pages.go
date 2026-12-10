@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
@@ -13,10 +14,10 @@ import (
 )
 
 func (s *Server) handleFleet(w http.ResponseWriter, r *http.Request) {
-	projects := integrationProjects(s.cfg.Store.Snapshot())
+	projects := s.accessibleProjects(r, s.visibleDeploymentProjects(s.cfg.Store.Snapshot()))
 	devices, healthy, degraded, alerts := s.buildDevices(projects)
 	base := s.newBase(w, r, "Fleet overview", fmt.Sprintf("%d deployments enrolled", len(projects)), "fleet")
-	base.DevicesCount = len(projects)
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	base.AlertCount = alerts
 	s.render(w, "fleet", fleetData{
 		baseData:      base,
@@ -31,8 +32,15 @@ func (s *Server) handleAddKeyForm(w http.ResponseWriter, r *http.Request) {
 		s.renderDeploymentError(w, r, "Could not read the form.")
 		return
 	}
-	days, _ := strconv.Atoi(r.PostFormValue("ttl_days"))
-	ttl := time.Duration(days) * 24 * time.Hour
+	ttl := time.Duration(0)
+	if raw := strings.TrimSpace(r.PostFormValue("ttl_days")); raw != "" {
+		days, err := strconv.Atoi(raw)
+		if err != nil || days < 1 || days > 365 {
+			s.renderDeploymentError(w, r, "Key lifetime must be between 1 and 365 days.")
+			return
+		}
+		ttl = time.Duration(days) * 24 * time.Hour
+	}
 	scopes := []string{apikey.ScopeReport}
 	if r.PostFormValue("scope") == "control" {
 		scopes = []string{apikey.ScopeControl}
@@ -48,6 +56,7 @@ func (s *Server) handleAddKeyForm(w http.ResponseWriter, r *http.Request) {
 	}
 	s.finishKey(w, r, oneTimeItem{
 		Action:      action,
+		ProjectID:   project.ID,
 		ProjectName: project.Name,
 		Kind:        project.Kind,
 		Endpoint:    s.reportEndpoint(r),
@@ -80,6 +89,11 @@ func (s *Server) handleDeleteDeployment(w http.ResponseWriter, r *http.Request) 
 	if r.PostFormValue("confirm") != "1" || r.PostFormValue("confirm_text") != "Delete" {
 		s.render(w, "deployment", s.deploymentPageData(w, r, project, "",
 			"Type Delete before deleting this deployment."))
+		return
+	}
+	if project.HostInstall != nil {
+		s.render(w, "deployment", s.deploymentPageData(w, r, project, "",
+			"Uninstall this deployment from its host before deleting it."))
 		return
 	}
 	if err := s.cfg.Store.DeleteProject(project.ID); err != nil {
@@ -117,6 +131,8 @@ func (s *Server) handleRevealResult(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := s.oneTime.stash(oneTimeItem{
 		Action:      "Secret result: " + cmd.Action,
+		ProjectID:   project.ID,
+		Actor:       s.actorID(r),
 		ProjectName: project.Name,
 		ResultJSON:  jsonText(result),
 	})
@@ -127,19 +143,36 @@ func (s *Server) handleRevealResult(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/deployments/results/"+token, http.StatusSeeOther)
 }
 
+type revealData struct {
+	baseData
+	Heading   string
+	Message   string
+	ActionURL string
+}
+
+func (s *Server) handleResultConfirm(w http.ResponseWriter, r *http.Request) {
+	base := s.newBase(w, r, "Reveal result", "This link can be used once.", "deployments")
+	base.BackURL = "/deployments"
+	s.render(w, "reveal", revealData{
+		baseData:  base,
+		Heading:   "Reveal command result",
+		Message:   "The secret result is shown once. Opening the link again will not reveal it.",
+		ActionURL: "/deployments/results/" + r.PathValue("token") + "/reveal",
+	})
+}
+
 func (s *Server) handleResultPage(w http.ResponseWriter, r *http.Request) {
-	item, ok := s.oneTime.take(r.PathValue("token"))
-	if !ok {
+	item, ok := s.oneTime.take(r.PathValue("token"), s.actorID(r))
+	if !ok || !s.tokenProjectVisible(r, item.ProjectID) {
 		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(),
 			"This result was already shown or the link expired. Run the action again for a new one."))
 		return
 	}
 	projects := s.cfg.Store.Snapshot()
-	_, _, _, alerts := s.buildDevices(projects)
+	s.buildDevices(projects)
 	base := s.newBase(w, r, item.Action, item.ProjectName, "deployments")
 	base.BackURL = "/deployments"
-	base.DevicesCount = len(projects)
-	base.AlertCount = alerts
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	s.render(w, "result_reveal", resultRevealData{
 		baseData:    base,
 		Action:      item.Action,
@@ -170,19 +203,29 @@ func (s *Server) renderDeploymentError(w http.ResponseWriter, r *http.Request, m
 	s.render(w, "deployment", s.deploymentPageData(w, r, project, "", msg))
 }
 
+func (s *Server) handleCreatedConfirm(w http.ResponseWriter, r *http.Request) {
+	base := s.newBase(w, r, "Reveal keys", "This link can be used once.", "deployments")
+	base.BackURL = "/deployments"
+	s.render(w, "reveal", revealData{
+		baseData:  base,
+		Heading:   "Reveal deployment keys",
+		Message:   "The report and control keys are shown once. Opening the link again will not reveal them.",
+		ActionURL: "/deployments/created/" + r.PathValue("token") + "/reveal",
+	})
+}
+
 func (s *Server) handleCreated(w http.ResponseWriter, r *http.Request) {
-	item, ok := s.oneTime.take(r.PathValue("token"))
-	if !ok {
+	item, ok := s.oneTime.take(r.PathValue("token"), s.actorID(r))
+	if !ok || !s.tokenProjectVisible(r, item.ProjectID) {
 		s.render(w, "deployments", s.deploymentsData(w, r, s.cfg.Store.Snapshot(),
 			"This key link expired or was already used. Issue a new key."))
 		return
 	}
 	projects := s.cfg.Store.Snapshot()
-	_, _, _, alerts := s.buildDevices(projects)
+	s.buildDevices(projects)
 	base := s.newBase(w, r, item.Action, item.ProjectName, "deployments")
 	base.BackURL = "/deployments"
-	base.DevicesCount = len(projects)
-	base.AlertCount = alerts
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	tokenExpires := ""
 	if !item.TokenExpires.IsZero() {
 		tokenExpires = item.TokenExpires.Format("2006-01-02 15:04 MST")
@@ -205,6 +248,9 @@ func (s *Server) handleCreated(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) finishKey(w http.ResponseWriter, r *http.Request, item oneTimeItem) {
+	if item.Actor == "" {
+		item.Actor = s.actorID(r)
+	}
 	token, err := s.oneTime.stash(item)
 	if err != nil {
 		http.Error(w, "could not prepare the key page", http.StatusInternalServerError)
@@ -232,4 +278,17 @@ func formError(err error) string {
 	default:
 		return "The operation failed. Check the daemon log."
 	}
+}
+
+// tokenProjectVisible keeps a one-time result or key bound to a project the
+// actor can still see. An empty ProjectID is an older/global item.
+func (s *Server) tokenProjectVisible(r *http.Request, projectID string) bool {
+	if projectID == "" {
+		return true
+	}
+	project, ok := s.cfg.Store.Get(projectID)
+	if !ok || s.integrationDisabled(projectKind(project)) {
+		return false
+	}
+	return s.canAccessProject(r, project, store.AccessView)
 }

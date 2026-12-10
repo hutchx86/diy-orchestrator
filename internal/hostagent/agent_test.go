@@ -135,7 +135,6 @@ func newTestAgent(t *testing.T, srv *httptest.Server, collector *Collector, logg
 		Interval:        10 * time.Millisecond,
 		ControlInterval: 5 * time.Millisecond,
 		StateDir:        t.TempDir(),
-		MaxBackoff:      50 * time.Millisecond,
 		HTTPClient:      srv.Client(),
 		Collector:       collector,
 		Logger:          logger,
@@ -229,11 +228,11 @@ func TestReportOnceShape(t *testing.T) {
 	if v, ok := info.Number(cpu.Value); !ok || v != 25 {
 		t.Fatalf("cpu = %v", cpu.Value)
 	}
-	memUsed := metric(t, d, "mem.used.bytes")
+	memUsed := metric(t, d, "mem.used_bytes")
 	if v, ok := info.Number(memUsed.Value); !ok || v != 600*1024 {
 		t.Fatalf("mem used = %v", memUsed.Value)
 	}
-	diskTotal := metric(t, d, "disk.total.bytes")
+	diskTotal := metric(t, d, "disk.total_bytes")
 	if v, ok := info.Number(diskTotal.Value); !ok || v != 1000*4096 {
 		t.Fatalf("disk total = %v", diskTotal.Value)
 	}
@@ -342,7 +341,7 @@ printf '%s' "${DIY_ORCHESTRATOR_TOKEN:-}" > "$DEPLOY_TOKEN_OUT"
 	t.Setenv("DEPLOY_TOKEN_OUT", tokenFile)
 
 	token := "diyoe_secret_token"
-	params := map[string]any{
+	params := withInstall(t, "diy-port", map[string]any{
 		"project_id":    "proj-1",
 		"project_name":  "Port One",
 		"kind":          "diy-port",
@@ -351,7 +350,7 @@ printf '%s' "${DIY_ORCHESTRATOR_TOKEN:-}" > "$DEPLOY_TOKEN_OUT"
 		"instance_name": "main",
 		"parent_iface":  "eth0",
 		"accel":         "rknn",
-	}
+	})
 	res := a.execute(context.Background(), command{Action: "host.deploy", Params: params})
 	if res.Status != "succeeded" {
 		t.Fatalf("deploy = %+v", res)
@@ -431,11 +430,11 @@ printf '%s\n' "$@" > "$DEPLOY_OUT"
 	}
 	argsFile := filepath.Join(t.TempDir(), "args")
 	t.Setenv("DEPLOY_OUT", argsFile)
-	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
+	res := a.execute(context.Background(), command{Action: "host.deploy", Params: withInstall(t, "diy-key", map[string]any{
 		"project_id": "proj-key", "project_name": "Key One", "kind": "diy-key",
 		"token": "diyoe_key_token", "console": "192.0.2.20", "instance_name": "main",
 		"parent_iface": "eth0", "accel": "auto",
-	}})
+	})})
 	if res.Status != "succeeded" {
 		t.Fatalf("deploy = %+v", res)
 	}
@@ -553,11 +552,11 @@ printf '%s\n' "$@" > "$DEPLOY_OUT"
 	}
 	argsFile := filepath.Join(t.TempDir(), "args")
 	t.Setenv("DEPLOY_OUT", argsFile)
-	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
+	res := a.execute(context.Background(), command{Action: "host.deploy", Params: withInstall(t, "diy-sdwan", map[string]any{
 		"project_id": "proj-sdwan", "project_name": "SD-WAN Hub", "kind": "diy-sdwan",
 		"token": "diyoe_sdwan_token", "console": "ignored", "instance_name": "main",
 		"parent_iface": "ignored", "accel": "auto",
-	}})
+	})})
 	if res.Status != "succeeded" {
 		t.Fatalf("deploy = %+v", res)
 	}
@@ -689,7 +688,7 @@ func TestDeployFailureDoesNotLeakToken(t *testing.T) {
 	}
 }
 
-func TestDeployRejectsUnsupportedKind(t *testing.T) {
+func TestDeployRejectsMissingInstallDescriptor(t *testing.T) {
 	a, err := New(Config{
 		Endpoint:   "https://orchestrator.example",
 		ReportKey:  "report-key",
@@ -703,8 +702,49 @@ func TestDeployRejectsUnsupportedKind(t *testing.T) {
 	res := a.execute(context.Background(), command{Action: "host.deploy", Params: map[string]any{
 		"project_id": "proj-1", "kind": "diy-switch", "token": "diyoe_x",
 	}})
-	if res.Status != "failed" || !strings.Contains(res.Error, "unsupported integration") {
+	if res.Status != "failed" || !strings.Contains(res.Error, "install is required") {
 		t.Fatalf("deploy = %+v", res)
+	}
+}
+
+func TestDeployRejectsInvalidInstallDescriptor(t *testing.T) {
+	a, err := New(Config{
+		Endpoint:   "https://orchestrator.example",
+		ReportKey:  "report-key",
+		ControlKey: "control-key",
+		Hostname:   "host-a",
+		StateDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]map[string]any{
+		"installer path": {
+			"console": "required",
+			"host":    map[string]any{"installer": "https://evil.example/install/x.sh"},
+		},
+		"installer traversal": {
+			"console": "required",
+			"host":    map[string]any{"installer": "/install/../etc/passwd"},
+		},
+		"source dir": {
+			"console": "required",
+			"host":    map[string]any{"installer": "/install/x.sh", "source_dir": "../../etc"},
+		},
+		"console mode": {
+			"console": "sometimes",
+			"host":    map[string]any{"installer": "/install/x.sh"},
+		},
+	}
+	for name, descriptor := range cases {
+		params := map[string]any{
+			"project_id": "proj-1", "kind": "diy-port", "token": "diyoe_x",
+			"install": descriptor,
+		}
+		res := a.execute(context.Background(), command{Action: "host.deploy", Params: params})
+		if res.Status != "failed" || !strings.Contains(res.Error, "install.") {
+			t.Errorf("%s: deploy = %+v", name, res)
+		}
 	}
 }
 
@@ -907,26 +947,6 @@ func TestKeyAndBodyRedaction(t *testing.T) {
 	}
 }
 
-func TestBackoff(t *testing.T) {
-	cases := []struct {
-		base     time.Duration
-		failures int
-		max      time.Duration
-		want     time.Duration
-	}{
-		{10 * time.Millisecond, 1, 50 * time.Millisecond, 10 * time.Millisecond},
-		{10 * time.Millisecond, 2, 50 * time.Millisecond, 20 * time.Millisecond},
-		{10 * time.Millisecond, 3, 30 * time.Millisecond, 30 * time.Millisecond},
-		{10 * time.Millisecond, 10, 50 * time.Millisecond, 50 * time.Millisecond},
-		{0, 1, 0, time.Second},
-	}
-	for _, c := range cases {
-		if got := backoff(c.base, c.failures, c.max); got != c.want {
-			t.Errorf("backoff(%s, %d, %s) = %s, want %s", c.base, c.failures, c.max, got, c.want)
-		}
-	}
-}
-
 func TestParseRetryAfter(t *testing.T) {
 	now := fixedNow()
 	if got := parseRetryAfter("5", now); got != 5*time.Second {
@@ -945,5 +965,253 @@ func TestParseRetryAfter(t *testing.T) {
 	far := now.Add(24 * time.Hour).Format(http.TimeFormat)
 	if got := parseRetryAfter(far, now); got != 15*time.Minute {
 		t.Fatalf("uncapped HTTP date = %s", got)
+	}
+}
+
+func TestIntegrationBoundaryCodes(t *testing.T) {
+	if got := integrationErrorCode([]byte(`{"error":{"code":"unknown_integration"}}`)); got != "unknown_integration" {
+		t.Fatalf("code = %q", got)
+	}
+	if got := integrationErrorCode([]byte(`not json`)); got != "" {
+		t.Fatalf("bad body code = %q", got)
+	}
+	err := &statusError{Op: "report", Code: 422, IntegrationCode: "unknown_integration"}
+	if got := integrationCode(err); got != "unknown_integration" {
+		t.Fatalf("integrationCode = %q", got)
+	}
+	if got := err.Error(); got != "report: HTTP 422 (unknown_integration)" {
+		t.Fatalf("Error() = %q", got)
+	}
+}
+
+func TestRetryCommandWakesBothLoops(t *testing.T) {
+	a := &Agent{
+		wakeReport:  make(chan struct{}, 1),
+		wakeControl: make(chan struct{}, 1),
+	}
+	res := a.execute(context.Background(), command{Action: "orchestrator.retry"})
+	if res.Status != "succeeded" || res.Result["retry"] != true {
+		t.Fatalf("result = %+v", res)
+	}
+	for name, ch := range map[string]chan struct{}{
+		"report": a.wakeReport, "control": a.wakeControl,
+	} {
+		select {
+		case <-ch:
+		default:
+			t.Fatalf("%s wake was not delivered", name)
+		}
+	}
+}
+
+func TestRequestRetryFlag(t *testing.T) {
+	dir := t.TempDir()
+	a := &Agent{stateDir: dir}
+	if a.consumeRetryFlag() {
+		t.Fatal("consumed a flag that was not there")
+	}
+	if err := RequestRetry(dir); err != nil {
+		t.Fatalf("RequestRetry: %v", err)
+	}
+	if !a.consumeRetryFlag() {
+		t.Fatal("the flag was not consumed")
+	}
+	if a.consumeRetryFlag() {
+		t.Fatal("the flag was consumed twice")
+	}
+}
+
+func TestLoopsRetryAtTheFlatInterval(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	outage, err := newOutageTracker(t.TempDir(), log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{
+		endpoint: srv.URL, reportURL: srv.URL + "/api/v1/report",
+		commandsURL: srv.URL + "/api/v1/commands",
+		reportKey:   reportKey, controlKey: controlKey,
+		hostname: "host-a", version: "test",
+		interval: 5 * time.Second, control: 5 * time.Second,
+		client: srv.Client(), collector: NewCollector(),
+		logger: log.New(io.Discard, "", 0),
+		now:    fixedNow, outage: outage,
+		wakeReport: make(chan struct{}, 1), wakeControl: make(chan struct{}, 1),
+	}
+	var reportWait, controlWait time.Duration
+	a.waitFn = func(_ context.Context, d time.Duration, wake <-chan struct{}) bool {
+		if wake == a.wakeReport {
+			reportWait = d
+		} else {
+			controlWait = d
+		}
+		return false
+	}
+	a.reportLoop(context.Background())
+	a.controlLoop(context.Background())
+	if reportWait != 5*time.Second {
+		t.Fatalf("report wait = %s, want 5s", reportWait)
+	}
+	if controlWait != 5*time.Second {
+		t.Fatalf("control wait = %s, want 5s", controlWait)
+	}
+}
+
+func TestReportBackfillsBufferedSamples(t *testing.T) {
+	f, srv := newFakeOrchestrator(t)
+	c := testCollector(t)
+	if _, err := c.Collect(); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, c.ProcStat, "cpu  200 0 200 1400 0 0 0 0 0 0\n")
+	a := newTestAgent(t, srv, c, nil)
+	base := time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC)
+	current := base
+	a.now = func() time.Time { return current }
+
+	f.mu.Lock()
+	f.reportStatus = http.StatusServiceUnavailable
+	f.mu.Unlock()
+	current = base.Add(time.Minute)
+	if err := a.reportOnce(context.Background()); err == nil {
+		t.Fatal("first report unexpectedly succeeded")
+	}
+	current = base.Add(2 * time.Minute)
+	if err := a.reportOnce(context.Background()); err == nil {
+		t.Fatal("second report unexpectedly succeeded")
+	}
+
+	f.mu.Lock()
+	f.reportStatus = http.StatusAccepted
+	f.mu.Unlock()
+	current = base.Add(3 * time.Minute)
+	if err := a.reportOnce(context.Background()); err != nil {
+		t.Fatalf("recovery report: %v", err)
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.reports) != 3 {
+		t.Fatalf("reports = %d, want 3", len(f.reports))
+	}
+	if len(f.reports[0].Samples) != 0 {
+		t.Fatalf("first failed report carried samples: %+v", f.reports[0].Samples)
+	}
+	samples := f.reports[2].Samples
+	if len(samples) != 2 {
+		t.Fatalf("recovery report samples = %d, want 2", len(samples))
+	}
+	want := []time.Time{base.Add(time.Minute), base.Add(2 * time.Minute)}
+	for i := range want {
+		if !samples[i].CollectedAt.Equal(want[i]) {
+			t.Errorf("sample[%d] at %s, want %s", i, samples[i].CollectedAt, want[i])
+		}
+		if len(samples[i].Metrics) == 0 {
+			t.Errorf("sample[%d] has no metrics", i)
+		}
+	}
+	if !f.reports[2].CollectedAt.Equal(base.Add(3 * time.Minute)) {
+		t.Errorf("recovery report collected at %s", f.reports[2].CollectedAt)
+	}
+}
+
+func TestReportHostRole(t *testing.T) {
+	f, srv := newFakeOrchestrator(t)
+	_ = f
+	a := newTestAgent(t, srv, nil, nil)
+	for _, tc := range []struct {
+		name       string
+		guest      string
+		hypervisor string
+		role       string
+	}{
+		{"vm", "kvm", "", "vm"},
+		{"hypervisor", "", "proxmox", "hypervisor"},
+		{"nested", "kvm", "libvirt", "nested"},
+		{"baremetal", "", "", "baremetal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := a.buildReport(fixedNow(), Stats{VirtKnown: true, Guest: tc.guest, Hypervisor: tc.hypervisor}, nil)
+			if got := state(t, d, "host.role").Value; got != tc.role {
+				t.Fatalf("host.role = %v, want %q", got, tc.role)
+			}
+			if tc.guest == "" {
+				if _, ok := findState(d, "host.guest"); ok {
+					t.Fatal("unexpected host.guest")
+				}
+			} else if got := state(t, d, "host.guest").Value; got != tc.guest {
+				t.Fatalf("host.guest = %v, want %q", got, tc.guest)
+			}
+			if tc.hypervisor == "" {
+				if _, ok := findState(d, "host.hypervisor"); ok {
+					t.Fatal("unexpected host.hypervisor")
+				}
+			} else if got := state(t, d, "host.hypervisor").Value; got != tc.hypervisor {
+				t.Fatalf("host.hypervisor = %v, want %q", got, tc.hypervisor)
+			}
+		})
+	}
+}
+
+func findState(d info.DeviceInfo, key string) (info.State, bool) {
+	for _, s := range d.States {
+		if s.Key == key {
+			return s, true
+		}
+	}
+	return info.State{}, false
+}
+
+func TestPendingSamplesStayWithinWireLimit(t *testing.T) {
+	f, srv := newFakeOrchestrator(t)
+	c := testCollector(t)
+	if _, err := c.Collect(); err != nil {
+		t.Fatal(err)
+	}
+	a := newTestAgent(t, srv, c, nil)
+	base := time.Date(2026, 12, 6, 4, 0, 0, 0, time.UTC)
+	current := base
+	a.now = func() time.Time { return current }
+	f.mu.Lock()
+	f.reportStatus = http.StatusServiceUnavailable
+	f.mu.Unlock()
+	for i := 0; i < info.MaxReportSamples+100; i++ {
+		current = base.Add(time.Duration(i) * time.Minute)
+		_ = a.reportOnce(context.Background())
+	}
+	if len(a.pendingSamples) > info.MaxReportSamples {
+		t.Fatalf("pending samples = %d, want at most %d", len(a.pendingSamples), info.MaxReportSamples)
+	}
+	f.mu.Lock()
+	f.reportStatus = http.StatusAccepted
+	f.mu.Unlock()
+	current = current.Add(time.Minute)
+	if err := a.reportOnce(context.Background()); err != nil {
+		t.Fatalf("recovery report: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	last := f.reports[len(f.reports)-1]
+	if len(last.Samples) > info.MaxReportSamples {
+		t.Fatalf("recovery report carried %d samples, want at most %d", len(last.Samples), info.MaxReportSamples)
+	}
+}
+
+func TestPendingSamplesMergeAndDrop(t *testing.T) {
+	a := &Agent{}
+	a.addPendingSample(info.Sample{CollectedAt: time.Unix(1, 0), Metrics: map[string]float64{"cpu": 1}})
+	a.addPendingSample(info.Sample{CollectedAt: time.Unix(2, 0), Metrics: map[string]float64{"cpu": 2}})
+	a.addPendingSample(info.Sample{CollectedAt: time.Unix(3, 0), Metrics: map[string]float64{"cpu": 3}})
+	got := a.samplesBefore(time.Unix(3, 0))
+	if len(got) != 2 || got[0].CollectedAt.Unix() != 1 || got[1].CollectedAt.Unix() != 2 {
+		t.Fatalf("samplesBefore = %+v", got)
+	}
+	a.dropPendingThrough(time.Unix(2, 0))
+	got = a.samplesBefore(time.Unix(4, 0))
+	if len(got) != 1 || got[0].CollectedAt.Unix() != 3 {
+		t.Fatalf("after drop = %+v", got)
 	}
 }

@@ -2,7 +2,6 @@ package web
 
 import (
 	"fmt"
-	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/hutchx86/diy-orchestrator/internal/info"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
+	"github.com/hutchx86/diy-orchestrator/internal/uiview"
 )
 
 type fleetData struct {
@@ -112,6 +112,8 @@ func (s *Server) buildDevices(projects []store.ProjectView) ([]deviceView, int, 
 	if s.cfg.Alerts != nil {
 		s.syncAlerts(projects)
 	}
+	// Deployments of unloaded integrations are invisible in the console.
+	projects = s.loadedProjects(projects)
 	devices := make([]deviceView, 0, len(projects))
 	healthy, degraded, alerts := 0, 0, 0
 	for _, p := range projects {
@@ -129,9 +131,6 @@ func (s *Server) buildDevices(projects []store.ProjectView) ([]deviceView, int, 
 		}
 		devices = append(devices, v)
 	}
-	if s.cfg.Alerts != nil {
-		alerts = s.cfg.Alerts.CountActive()
-	}
 	return devices, healthy, degraded, alerts
 }
 
@@ -140,7 +139,7 @@ func (s *Server) deviceView(p store.ProjectView, now time.Time) deviceView {
 		ID:          p.ID,
 		Name:        p.Name,
 		Kind:        p.Kind,
-		KindClass:   kindClass(p.Kind),
+		KindClass:   s.integrations.Class(p.Kind),
 		KindLabel:   p.Kind,
 		Health:      "unknown",
 		HealthClass: "warn",
@@ -167,7 +166,7 @@ func (s *Server) deviceView(p store.ProjectView, now time.Time) deviceView {
 		v.Sub += " · " + d.Instance.Address
 	}
 	v.Kind = d.Kind
-	v.KindClass = kindClass(d.Kind)
+	v.KindClass = s.integrations.Class(d.Kind)
 	v.KindLabel = d.Kind
 	v.Health = d.Instance.Health
 	v.HealthClass = healthClass(d.Instance.Health)
@@ -212,7 +211,7 @@ func (s *Server) deviceView(p store.ProjectView, now time.Time) deviceView {
 			v.Footer = fmt.Sprintf("%d entities, reported %s ago", v.EntityCount, v.LastReport)
 		}
 	}
-	points := series(p.History, p.HistoryTimes, primaryKey(d.Kind))
+	points := series(p.History, p.HistoryTimes, s.integrations.PrimaryMetric(d.Kind))
 	v.SparkLine, v.SparkArea, v.Gaps, v.GapLabel = spark(points)
 	return v
 }
@@ -269,9 +268,10 @@ type createdData struct {
 }
 
 func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, projects []store.ProjectView, errMsg string) deploymentsData {
+	projects = s.accessibleProjects(r, s.visibleDeploymentProjects(projects))
 	base := s.newBase(w, r, "Deployments", fmt.Sprintf("%d enrolled", len(projects)), "deployments")
 	base.BackURL = "/"
-	base.DevicesCount = len(projects)
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	rows := make([]deploymentRow, 0, len(projects))
 	now := s.now()
 	window := s.cfg.Store.KeyRenewWindow()
@@ -297,7 +297,7 @@ func (s *Server) deploymentsData(w http.ResponseWriter, r *http.Request, project
 		baseData: base,
 		Endpoint: s.reportEndpoint(r),
 		Error:    errMsg,
-		Groups:   groupDeployments(rows),
+		Groups:   s.groupDeployments(rows),
 	}
 }
 
@@ -341,8 +341,8 @@ func keyRows(project store.ProjectView, now time.Time, window time.Duration) []k
 	return rows
 }
 
-func groupDeployments(rows []deploymentRow) []deploymentGroup {
-	order := []string{"diy-sdwan", "diy-key", "diy-port", "diy-switch", "diy-phone", "Unassigned"}
+func (s *Server) groupDeployments(rows []deploymentRow) []deploymentGroup {
+	order := append(s.integrations.KindOrder(), "Unassigned")
 	known := make(map[string]bool, len(order))
 	for _, name := range order {
 		known[name] = true
@@ -359,7 +359,7 @@ func groupDeployments(rows []deploymentRow) []deploymentGroup {
 		g := groups[name]
 		if g == nil {
 			g = &deploymentGroup{Name: name}
-			if typ, ok := findDeploymentType(name); ok {
+			if typ, ok := s.deploymentType(name); ok {
 				g.AddPath = "/setup/" + typ.Path
 			}
 			groups[name] = g
@@ -385,45 +385,9 @@ func groupDeployments(rows []deploymentRow) []deploymentGroup {
 	return out
 }
 
-func kindClass(kind string) string {
-	switch kind {
-	case "diy-sdwan":
-		return "k-sdwan"
-	case "diy-key":
-		return "k-key"
-	case "diy-port":
-		return "k-port"
-	case "diy-switch":
-		return "k-switch"
-	case "diy-phone":
-		return "k-phone"
-	}
-	return "k-other"
-}
+func healthClass(h string) string { return uiview.HealthClass(h) }
 
-func healthClass(h string) string {
-	switch h {
-	case "ok":
-		return "ok"
-	case "degraded":
-		return "warn"
-	case "error":
-		return "bad"
-	}
-	return "warn"
-}
-
-func healthLabel(h string) string {
-	switch h {
-	case "ok":
-		return "Healthy"
-	case "degraded":
-		return "Degraded"
-	case "error":
-		return "Error"
-	}
-	return "Unknown"
-}
+func healthLabel(h string) string { return uiview.HealthLabel(h) }
 
 func metricLabel(m info.Metric) string {
 	if m.Label != "" {
@@ -432,104 +396,11 @@ func metricLabel(m info.Metric) string {
 	return m.Key
 }
 
-func formatMetric(m info.Metric) string {
-	f, ok := info.Number(m.Value)
-	if !ok {
-		return fmt.Sprint(m.Value)
-	}
-	switch m.Unit {
-	case "percent":
-		return num(f) + "%"
-	case "bytes":
-		return humanBytes(f)
-	case "bytes_per_second":
-		return humanRate(f)
-	case "celsius":
-		return num(f) + " °C"
-	case "seconds":
-		return shortDuration(time.Duration(f * float64(time.Second)))
-	case "hertz":
-		return num(f) + " Hz"
-	case "ratio":
-		return fmt.Sprintf("%.0f%%", f*100)
-	case "count":
-		return fmt.Sprintf("%.0f", f)
-	}
-	return num(f)
-}
+func formatMetric(m info.Metric) string { return uiview.Metric(m) }
 
-func formatState(v any) string {
-	if b, ok := v.(bool); ok {
-		if b {
-			return "yes"
-		}
-		return "no"
-	}
-	return fmt.Sprint(v)
-}
+func formatState(v any) string { return uiview.State(v) }
 
-func num(f float64) string {
-	a := math.Abs(f)
-	switch {
-	case a >= 100:
-		return fmt.Sprintf("%.0f", f)
-	case a >= 10:
-		return fmt.Sprintf("%.1f", f)
-	default:
-		return fmt.Sprintf("%.2f", f)
-	}
-}
-
-func humanBytes(f float64) string {
-	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
-	i := 0
-	for math.Abs(f) >= 1024 && i < len(units)-1 {
-		f /= 1024
-		i++
-	}
-	if i == 0 {
-		return fmt.Sprintf("%.0f %s", f, units[i])
-	}
-	return fmt.Sprintf("%.1f %s", f, units[i])
-}
-
-func humanRate(f float64) string {
-	units := []string{"B", "K", "M", "G", "T"}
-	i := 0
-	for math.Abs(f) >= 1000 && i < len(units)-1 {
-		f /= 1000
-		i++
-	}
-	if i == 0 {
-		return fmt.Sprintf("%.0f%s/s", f, units[i])
-	}
-	return fmt.Sprintf("%.1f%s/s", f, units[i])
-}
-
-func shortDuration(d time.Duration) string {
-	if d < 0 {
-		d = 0
-	}
-	switch {
-	case d >= 24*time.Hour:
-		return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
-	case d >= time.Hour:
-		return fmt.Sprintf("%dh", int(d/time.Hour))
-	case d >= time.Minute:
-		return fmt.Sprintf("%dm", int(d/time.Minute))
-	}
-	return fmt.Sprintf("%ds", int(d/time.Second))
-}
-
-func primaryKey(kind string) string {
-	switch kind {
-	case "diy-sdwan":
-		return "rx.bytes_per_second"
-	case "diy-key", "diy-port":
-		return "npu.percent"
-	}
-	return ""
-}
+func shortDuration(d time.Duration) string { return uiview.Duration(d) }
 
 func series(samples []map[string]float64, times []time.Time, key string) []seriesPoint {
 	if key == "" {
@@ -573,9 +444,12 @@ func spark(points []seriesPoint) (string, string, []sparkGap, string) {
 
 	t0, t1 := points[0].At, points[len(points)-1].At
 	timeAxis := !t0.IsZero() && t1.After(t0)
+	xAt := func(t time.Time) float64 {
+		return pad + float64(t.Sub(t0))/float64(t1.Sub(t0))*(w-2*pad)
+	}
 	x := func(i int) float64 {
 		if timeAxis {
-			return pad + float64(points[i].At.Sub(t0))/float64(t1.Sub(t0))*(w-2*pad)
+			return xAt(points[i].At)
 		}
 		return pad + float64(i)*(w-2*pad)/float64(len(points)-1)
 	}
@@ -584,7 +458,7 @@ func spark(points []seriesPoint) (string, string, []sparkGap, string) {
 	}
 
 	var gaps []sparkGap
-	gapLabel := ""
+	var widest time.Duration
 	if timeAxis {
 		deltas := make([]time.Duration, 0, len(points)-1)
 		for i := 1; i < len(points); i++ {
@@ -602,7 +476,6 @@ func spark(points []seriesPoint) (string, string, []sparkGap, string) {
 			if threshold < 60*time.Second {
 				threshold = 60 * time.Second
 			}
-			var widest time.Duration
 			for i := 1; i < len(points); i++ {
 				d := points[i].At.Sub(points[i-1].At)
 				if d <= threshold {
@@ -613,10 +486,14 @@ func spark(points []seriesPoint) (string, string, []sparkGap, string) {
 					widest = d
 				}
 			}
-			if widest > 0 {
-				gapLabel = shortDuration(widest)
-			}
 		}
+		// The actual sample gaps already mark a transport outage. Do not add a
+		// second outage rectangle: it overlays a backfilled line and makes a
+		// filled chart look like a gap.
+	}
+	gapLabel := ""
+	if widest > 0 {
+		gapLabel = shortDuration(widest)
 	}
 
 	var b strings.Builder

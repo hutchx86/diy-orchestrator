@@ -1,0 +1,29 @@
+{
+  "schema": "diy.orchestrator.integration/v1",
+  "id": "diy-switch",
+  "kind": "diy-switch",
+  "path": "diy-switch",
+  "name": "diy-switch",
+  "category": "network",
+  "mark": "SW",
+  "class": "k-switch",
+  "summary": "UniFi switch emulator backed by Open vSwitch.",
+  "requirements": "See the project's setup guide.",
+  "dependencies": null,
+  "min_version": "",
+  "guide_url": "https://github.com/hutchx86/diy-switch",
+  "order": 30,
+  "group_order": 40,
+  "hidden": false,
+  "quick": false,
+  "nav_nodes": [
+    "deployments"
+  ],
+  "group_summaries": null,
+  "primary_metric": "",
+  "install": null,
+  "actions": null,
+  "entity": null,
+  "panels": null,
+  "plugin": null
+}

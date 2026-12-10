@@ -43,6 +43,7 @@ func TestActivityPageFilters(t *testing.T) {
 	lines := []string{
 		`{"event":"project_created","project_id":"p1","name":"Project One","kind":"diy-key","ts":"2026-12-04T10:01:00Z"}`,
 		`{"event":"command_created","project_id":"p1","action":"host.reboot","requested_by":"admin","command_id":"c1","ts":"2026-12-04T10:02:00Z"}`,
+		`{"event":"alert_dismissed","project_id":"p1","title":"Report stale","alert_id":"a1","actor":"admin","ts":"2026-12-04T10:03:00Z"}`,
 	}
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -58,6 +59,9 @@ func TestActivityPageFilters(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("activity page missing %q", want)
 		}
+	}
+	if strings.Contains(body, "Alert dismissed") || strings.Contains(body, "category=alerts") {
+		t.Error("activity page still shows alert lifecycle entries")
 	}
 	rr = serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/activity?category=control", nil))
 	body = rr.Body.String()

@@ -10,9 +10,10 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.26"
           cache: true
@@ -24,3 +25,5 @@ jobs:
         run: go test -race ./...
       - name: build
         run: go build ./...
+      - name: integration bundle
+        run: scripts/build-integrations.sh /tmp/integrations-ci linux amd64

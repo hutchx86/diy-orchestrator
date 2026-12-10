@@ -194,26 +194,6 @@ func TestProjectPage(t *testing.T) {
 	}
 }
 
-func TestProjectPageRenameBlockedByCamera(t *testing.T) {
-	now := time.Now().UTC()
-	srv, st := testServer(t, 60, now)
-	p, _ := project(t, st, "port-1", "diy-port")
-	d := infoFrom(reportBody("diy-port", now))
-	d.Capabilities = []string{"instance.rename"}
-	d.Entities = []info.Entity{{ID: "cam-1", Kind: "camera", Name: "front-door", Health: "ok"}}
-	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
-		t.Fatal(err)
-	}
-
-	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID+"/actions/instance.rename", nil))
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d", rr.Code)
-	}
-	if !strings.Contains(rr.Body.String(), "camera(s) are paired") {
-		t.Fatal("rename precondition was not rendered")
-	}
-}
-
 func TestRebootIsInterruptiveNotDestructive(t *testing.T) {
 	now := time.Now().UTC()
 	srv, st := testServer(t, 60, now)
@@ -311,6 +291,9 @@ func TestProjectMetaByKind(t *testing.T) {
 		}
 		if c.kind == "diy-sdwan" && strings.Contains(body, "Paired cameras") {
 			t.Error("diy-sdwan page shows a paired camera count")
+		}
+		if c.kind == "diy-port" && !strings.Contains(body, "no Protect API key is set") {
+			t.Error("diy-port page does not explain the missing Protect key")
 		}
 	}
 }
@@ -783,5 +766,66 @@ func TestProjectPageUnknown(t *testing.T) {
 	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/missing", nil))
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rr.Code)
+	}
+}
+
+func TestCommandLongPollDeliversQueuedCommand(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	key := controlKey(t, st, p.ID)
+	h := srv.Handler()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/commands?wait=2s", nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		done <- serve(h, req)
+	}()
+	time.Sleep(25 * time.Millisecond)
+	if _, err := srv.cfg.Control.Submit(p.ID, "diy-key", "host.reboot", nil, true, "test"); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	select {
+	case rr := <-done:
+		if rr.Code != http.StatusOK {
+			t.Fatalf("long poll status = %d body=%s", rr.Code, rr.Body.String())
+		}
+		var got struct {
+			Command struct {
+				Action string `json:"action"`
+			} `json:"command"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Command.Action != "host.reboot" {
+			t.Fatalf("command = %+v", got.Command)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("long poll did not return")
+	}
+}
+
+func TestCommandWaitTimesOut(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	key := controlKey(t, st, p.ID)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/commands?wait=20ms", nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusNoContent {
+		t.Fatalf("wait timeout status = %d", rr.Code)
+	}
+}
+
+func TestCommandWaitRejectsInvalidValue(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	key := controlKey(t, st, p.ID)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/commands?wait=soon", nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	if rr := serve(srv.Handler(), req); rr.Code != http.StatusBadRequest {
+		t.Fatalf("invalid wait status = %d", rr.Code)
 	}
 }

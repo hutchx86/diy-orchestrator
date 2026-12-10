@@ -9,7 +9,6 @@
     <div class="content">
       <div class="page-head">
         <span class="detail-label">Project</span>
-        <h1>{{if eq .Mode "quick"}}Quick install{{else if eq .Mode "import"}}Import existing{{else}}Manual install{{end}}: {{.Type.Name}}</h1>
         <p class="hint">{{if eq .Mode "quick"}}The orchestrator creates the deployment, issues both keys and gives you one command to run on the target host. The command redeems a single-use token for the keys and installs the project.{{else if eq .Mode "import"}}The daemon is already running. The orchestrator creates the deployment and issues a report key and a control key; add them to its environment and restart it.{{else}}The orchestrator creates the deployment and issues a report key and a control key. The next page gives you the values and the setup guide.{{end}}</p>
       </div>
 
@@ -38,6 +37,9 @@
           {{end}}
 
           {{if eq .Mode "quick"}}
+          {{if not .Hosts}}
+          <p class="hint">{{if .HostManager}}No hosts are registered. Add one under Hosts to install automatically, or use the generated command on another machine.{{else}}The host manager is disabled, so this deployment cannot be installed through a host. The generated command works on any machine.{{end}}</p>
+          {{end}}
           <div class="field">
             <label for="console">Protect console</label>
             <input id="console" name="console" required maxlength="253" value="{{.Console}}" placeholder="192.0.2.1" autocomplete="off">

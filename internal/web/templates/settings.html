@@ -11,10 +11,48 @@
       {{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
 
       <section class="panel">
+        <div class="panel-head">
+          <h2>Integrations</h2>
+          <span class="hint">orchestrator {{.Version}}</span>
+          <div class="right">
+            <form method="post" action="/settings/integrations/refresh">
+              <input type="hidden" name="csrf" value="{{.CSRF}}">
+              <button class="btn small" type="submit">Refresh</button>
+            </form>
+          </div>
+        </div>
+        <p class="hint">Enable or disable an integration immediately, with no restart. Refresh rescans {{if .IntegrationDir}}<code>{{.IntegrationDir}}</code>{{else}}the integration directory{{end}} for new manifests. A manifest that needs a missing host command or a newer orchestrator is blocked until you install or upgrade, then restart.</p>
+        {{if .BlockedCount}}<div class="alert warn"><strong>Restart required.</strong> {{.BlockedCount}} integration(s) are waiting for a dependency or a newer build. Install or upgrade, then restart diyorchestrator.</div>{{end}}
+        <table class="projects-table integrations-table">
+          <thead><tr><th>Integration</th><th>Category</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+          {{range .Integrations}}
+            <tr>
+              <td>
+                <div class="nm">{{if .Mark}}<span class="kind {{.Class}}">{{.Mark}}</span> {{end}}{{.Name}}</div>
+                <div class="sub">{{.Type}}{{if .Summary}} · {{.Summary}}{{end}}</div>
+                {{if .Requirements}}<div class="hint">{{.Requirements}}</div>{{end}}
+                {{if .Blocked}}<div class="hint"><span class="pill warn">restart required</span> {{.Blocked}}</div>{{end}}
+              </td>
+              <td><span class="category-pill">{{.CategoryLabel}}</span></td>
+              <td>{{if .Enabled}}<span class="pill ok integration-state">enabled</span>{{else}}<span class="pill warn integration-state">disabled</span>{{end}}</td>
+              <td>
+                <form method="post" action="/settings/integrations/{{.Kind}}/{{if .Enabled}}disable{{else}}enable{{end}}"{{if .Enabled}} data-confirm="Disable integration {{.Name}}? Its deployments will be hidden from the console."{{end}}>
+                  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                  <button class="btn small integration-toggle {{if .Enabled}}danger{{else}}primary{{end}}" type="submit" {{if .Blocked}}disabled{{end}}>{{if .Enabled}}Disable{{else}}Enable{{end}}</button>
+                </form>
+              </td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </section>
+
+      <section class="panel">
         <div class="panel-head"><h2>Administrator access</h2><span class="hint">local fallback</span></div>
-        {{with .Auth}}
-        <p class="hint">Signed in as <b>{{.Username}}</b>. The password is stored as a salted PBKDF2-HMAC-SHA256 hash in the state directory, never as plaintext.</p>
-        <form method="post" action="/settings/security/password" class="grid-form">
+        {{if .AuthConfigured}}
+        <p class="hint">Signed in as <b>{{$.CurrentUser}}</b>. The password is stored as a salted PBKDF2-HMAC-SHA256 hash in the state directory, never as plaintext.</p>
+        <form method="post" action="/settings/security/password" class="grid-form four">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
           <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
           <label>New password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
@@ -26,7 +64,7 @@
         {{end}}
       </section>
 
-      {{with .Auth}}
+      {{if .AuthConfigured}}{{with .Auth}}
       <section class="panel">
         <div class="panel-head"><h2>Single sign-on</h2><span class="hint">{{if .OIDCActive}}active{{else if .OIDCConfigured}}saved, restart required{{else}}not configured{{end}}</span></div>
         <p class="hint">Authentik or another OIDC provider. The client secret is stored in the auth file with mode 0600. Changes require a restart before they take effect.</p>
@@ -52,7 +90,7 @@
           <div class="actions"><button class="btn primary" type="submit" {{if not .OIDCActive}}disabled{{end}}>Save login policy</button></div>
         </form>
       </section>
-      {{end}}
+      {{end}}{{end}}
     </div>
   </main>
 </div>

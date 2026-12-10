@@ -27,7 +27,7 @@
             <div class="hint">first seen {{.FirstSeen}} · last seen {{.LastSeen}}</div>
           </div>
           <div class="alert-actions">
-            <a class="btn small" href="/deployments/{{.ProjectID}}" data-nav>Open deployment</a>
+            {{if .ProjectExists}}<a class="btn small" href="/deployments/{{.ProjectID}}" data-nav>Open deployment</a>{{else}}<span class="hint">project deleted</span>{{end}}
             {{if .Active}}
             <form method="post" action="/alerts/{{.ID}}/dismiss">
               <input type="hidden" name="csrf" value="{{$.CSRF}}">

@@ -5,11 +5,20 @@ package info
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 )
 
 // SchemaV1 is the wire schema identifier. A breaking change gets a new value.
 const SchemaV1 = "diy.info/v1"
+
+// A report can carry a bounded history of buffered samples. The store prunes
+// by SampleRetention; these caps keep the payload below the 256 KiB body limit.
+const (
+	MaxReportSamples   = 480
+	maxSampleMetrics   = 64
+	maxReportSampleAge = 7 * 24 * time.Hour
+)
 
 var validHealth = map[string]bool{
 	"ok": true, "degraded": true, "error": true, "unknown": true,
@@ -43,6 +52,20 @@ type DeviceInfo struct {
 	// Outage is present on the first report after an agent could not reach
 	// the orchestrator. It is a transport event, not a device state.
 	Outage *Outage `json:"outage,omitempty"`
+
+	// Samples are historical metric readings the agent buffered while it could
+	// not deliver a report. The first successful report after an outage carries
+	// them so the gap can be populated retroactively. Only metrics are stored;
+	// states and entities describe the current moment.
+	Samples []Sample `json:"samples,omitempty"`
+}
+
+// Sample is one buffered metric reading. CollectedAt is when the agent took
+// it. Metrics is a flat key -> number map: historical samples feed charts and
+// do not need labels, units or states.
+type Sample struct {
+	CollectedAt time.Time          `json:"collected_at"`
+	Metrics     map[string]float64 `json:"metrics"`
 }
 
 // Outage describes a period between the agent's first failed report and the
@@ -106,6 +129,39 @@ func (d *DeviceInfo) Validate() error {
 	}
 	if !validHealth[d.Instance.Health] {
 		return fmt.Errorf("instance.health: invalid %q", d.Instance.Health)
+	}
+	if len(d.Samples) > MaxReportSamples {
+		return fmt.Errorf("samples: %d exceeds %d", len(d.Samples), MaxReportSamples)
+	}
+	reference := d.CollectedAt.UTC()
+	if reference.IsZero() {
+		reference = time.Now().UTC()
+	}
+	for i, sample := range d.Samples {
+		if sample.CollectedAt.IsZero() {
+			return fmt.Errorf("samples[%d].collected_at is empty", i)
+		}
+		at := sample.CollectedAt.UTC()
+		if at.After(reference.Add(5 * time.Minute)) {
+			return fmt.Errorf("samples[%d].collected_at is in the future", i)
+		}
+		if reference.Sub(at) > maxReportSampleAge {
+			return fmt.Errorf("samples[%d].collected_at is older than %s", i, maxReportSampleAge)
+		}
+		if len(sample.Metrics) == 0 {
+			return fmt.Errorf("samples[%d].metrics is empty", i)
+		}
+		if len(sample.Metrics) > maxSampleMetrics {
+			return fmt.Errorf("samples[%d].metrics has %d keys, max %d", i, len(sample.Metrics), maxSampleMetrics)
+		}
+		for key, value := range sample.Metrics {
+			if key == "" {
+				return fmt.Errorf("samples[%d].metrics has an empty key", i)
+			}
+			if math.IsNaN(value) || math.IsInf(value, 0) {
+				return fmt.Errorf("samples[%d].metrics[%s] is not finite", i, key)
+			}
+		}
 	}
 	return validateBody(d.Metrics, d.States, d.Entities)
 }

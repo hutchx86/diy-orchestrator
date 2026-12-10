@@ -5,7 +5,7 @@ Guidance for coding agents working in this repository. Read `README.md` and
 
 ## Build and verify
 
-`go.mod` selects Go 1.25 or newer. The host may have an older system compiler,
+`go.mod` selects Go 1.26 or newer. The host may have an older system compiler,
 so the first command can download a toolchain. An offline cache may require
 `GOTOOLCHAIN=go1.26.11`.
 
@@ -19,13 +19,25 @@ command and result.
 
 Live smoke test, no device required:
 
-    ./diyorchestrator -mock -listen 127.0.0.1:8095 &
+    cat > /tmp/orchestrator.env <<'EOF'
+    DIY_ORCH_LISTEN=127.0.0.1:8095
+    DIY_ORCH_PUBLIC_URL=http://127.0.0.1:8095
+    DIY_ORCH_PROTOCOL=http
+    DIY_ORCH_MOCK=1
+    EOF
+    DIY_ORCH_CONFIG=/tmp/orchestrator.env ./diyorchestrator &
     curl -fsS http://127.0.0.1:8095/healthz
     curl -fsS http://127.0.0.1:8095/api/v1/fleet
 
 ## Layout
 
-- `cmd/diyorchestrator/`: flags, posture checks, startup.
+- `cmd/diyorchestrator/`: config loader, posture checks, startup.
+- `integrations/`: the integration contract and one package per built-in
+  integration (`diykey`, `diyport`, `diysdwan`, `diyswitch`, `diyphone`).
+  Metadata, action catalogs, installers, site and camera views live there.
+  `integrations/manifests` is the production catalog; `integrations/builtin` remains for tests and sidecars.
+- `integrations/spec/`: manifest loader for drop-in integrations. The contract
+  is `docs/integrations.md`; a sample lives in `examples/integrations/`.
 - `internal/apikey/`: key format, generation, HMAC digest, constant-time verify.
 - `internal/control/`: typed action catalog and the in-memory command queue.
 - `internal/store/`: project registry, key lifecycle, reports, atomic
@@ -34,7 +46,7 @@ Live smoke test, no device required:
 - `internal/oidcauth/`: Authentik OIDC relying party.
 - `internal/websession/`: signed session cookie.
 - `internal/info/`: the `diy.info/v1` types and validation.
-- `internal/demo/`: synthetic projects for `-mock`.
+- `internal/demo/`: synthetic projects for `DIY_ORCH_MOCK`.
 - `packaging/`: systemd unit, container files, example report and environment.
 - `docs/api.md`: the public contract. Keep it in step with the handlers.
 
@@ -51,8 +63,10 @@ Do not weaken these without an explicit maintainer decision:
   `X-CSRF-Token`; HTML forms use the `csrf` field.
 - The OIDC session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` under TLS.
   The CSRF cookie is `HttpOnly` and `SameSite=Strict`.
-- `-dev-insecure-no-auth` is loopback only. A non-loopback listen needs TLS, a
-  trusted proxy, `-public-url`, and OIDC.
+- There is no no-auth mode; the local administrator login is always required.
+  A non-loopback listen needs `DIY_ORCH_PUBLIC_URL`. Plaintext serves only
+  loopback, private, link-local and CGNAT peers unless
+  `DIY_ORCH_ALLOW_PLAINTEXT=1` is set.
 - Report bodies are capped at 256 KiB and rate-limited per key.
 - Control uses a separate `control:execute` key. A report key must not fetch or
   complete commands.
@@ -87,7 +101,7 @@ Do not weaken these without an explicit maintainer decision:
   tags.
 - Handle errors at boundaries and fail loudly. Never swallow an error or add a
   silent fallback. Validate a report before storing it.
-- Prefer the standard library. `go-oidc` and `oauth2` are the only non-stdlib
+- Prefer the standard library. `go-oidc`, `oauth2` and `modernc.org/sqlite` are the non-stdlib
   runtime dependencies; justify anything new.
 - Add a regression test for every fix.
 

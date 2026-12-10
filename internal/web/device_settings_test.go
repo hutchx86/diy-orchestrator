@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations/builtin"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
+	"github.com/hutchx86/diy-orchestrator/internal/info"
 )
 
 func controlAction(kind, name string) (control.Action, bool) {
-	return control.Find(kind, name)
+	return builtin.MustNew().FindAction(kind, name)
 }
 
 func testSettingsSnapshot() map[string]any {
@@ -63,7 +65,8 @@ func testSettingsSnapshot() map[string]any {
 			},
 		},
 		"target": map[string]any{
-			"kind": "systemd", "env_file": "/etc/diy-port/instances/main/diyport.env",
+			"kind": "systemd", "instance": "main",
+			"env_file":     "/etc/diy-port/instances/main/diyport.env",
 			"env_writable": true, "restart": "systemctl restart aiport-instance-main.service",
 		},
 	}
@@ -103,6 +106,15 @@ func findQueuedAction(t *testing.T, srv *Server, projectID, action string) map[s
 	return nil
 }
 
+func deliveredAction(t *testing.T, srv *Server, projectID, action string) map[string]any {
+	t.Helper()
+	cmd, ok := srv.cfg.Control.Next(projectID)
+	if !ok || cmd.Action != action {
+		t.Fatalf("next command = %+v, want %s", cmd, action)
+	}
+	return cmd.Params
+}
+
 func TestDeviceSettingsCatalog(t *testing.T) {
 	for _, kind := range []string{"diy-port", "diy-key"} {
 		get, ok := controlAction(kind, "settings.get")
@@ -118,7 +130,7 @@ func TestDeviceSettingsCatalog(t *testing.T) {
 		for _, f := range set.Fields {
 			names[f.Name] = f.Type
 		}
-		if names["values"] != "text" || names["restart"] != "bool" {
+		if names["values"] != "secret" || names["restart"] != "bool" {
 			t.Errorf("%s settings.set fields = %+v", kind, set.Fields)
 		}
 		if _, ok := controlAction(kind, "settings.restart"); !ok {
@@ -192,7 +204,7 @@ func TestDeviceSettingsApplyQueuesChangedOnly(t *testing.T) {
 	if rr.Code != http.StatusSeeOther {
 		t.Fatalf("apply status = %d, body = %s", rr.Code, rr.Body.String())
 	}
-	params := findQueuedAction(t, srv, p.ID, "settings.set")
+	params := deliveredAction(t, srv, p.ID, "settings.set")
 	if params == nil {
 		t.Fatal("settings.set not queued")
 	}
@@ -227,7 +239,7 @@ func TestDeviceSettingsApplyBooleanOff(t *testing.T) {
 	if rr := settingsForm(t, srv.Handler(), p.ID, form); rr.Code != http.StatusSeeOther {
 		t.Fatalf("apply status = %d", rr.Code)
 	}
-	params := findQueuedAction(t, srv, p.ID, "settings.set")
+	params := deliveredAction(t, srv, p.ID, "settings.set")
 	raw, _ := params["values"].(string)
 	var values map[string]string
 	if err := json.Unmarshal([]byte(raw), &values); err != nil {
@@ -278,5 +290,154 @@ func TestDeviceSettingsRefreshRequiresCapability(t *testing.T) {
 	}
 	if !strings.Contains(rr.Body.String(), "does not advertise") {
 		t.Fatal("expected an unsupported action notice")
+	}
+}
+
+func TestDeviceSettingsRequiresExplicitLoad(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "key-1", "diy-key")
+	recordCaps(t, st, p, "diy-key", now, "settings.get", "settings.set", "settings.restart")
+
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("settings status = %d", rr.Code)
+	}
+	if body := rr.Body.String(); !strings.Contains(body, "No settings loaded yet") {
+		t.Fatalf("settings page did not show the explicit load state:\n%s", body)
+	}
+	for _, c := range srv.cfg.Control.List(p.ID, 20) {
+		if c.Action == "settings.get" {
+			t.Fatal("settings.get was queued by a GET")
+		}
+	}
+
+	rr = settingsForm(t, srv.Handler(), p.ID, url.Values{"op": {"refresh"}})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("refresh = %d: %s", rr.Code, rr.Body.String())
+	}
+	next, ok := srv.cfg.Control.Next(p.ID)
+	if !ok || next.Action != "settings.get" {
+		t.Fatal("explicit refresh did not queue settings.get")
+	}
+	if _, err := srv.cfg.Control.Result(p.ID, next.ID, "succeeded",
+		map[string]any{"settings": testSettingsSnapshot()}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	rr = serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil))
+	body := rr.Body.String()
+	for _, want := range []string{"Faces", "AIPORT_FACE_THRESH", "Save settings"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("loaded page missing %q", want)
+		}
+	}
+	if strings.Contains(body, "Loading settings") || strings.Contains(body, "No settings loaded yet") {
+		t.Error("loaded page still shows a loading state")
+	}
+	count := 0
+	for _, c := range srv.cfg.Control.List(p.ID, 20) {
+		if c.Action == "settings.get" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("settings.get queued %d times, want once", count)
+	}
+}
+
+func TestDeviceSettingsShowsModelSwitch(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart")
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+
+	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
+	for _, want := range []string{"Advertised model", "AI Port X", "Apply model"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("device settings missing %q", want)
+		}
+	}
+	if strings.Contains(body, "has not advertised model switching") {
+		t.Error("model switch is shown as unavailable")
+	}
+}
+
+func TestDeviceSettingsModelBlockedByCamera(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	d := infoFrom(reportBody("diy-port", now))
+	d.Capabilities = []string{"settings.get", "settings.set", "settings.restart", "instance.model"}
+	d.Entities = []info.Entity{{ID: "cam-1", Kind: "camera", Health: "ok"}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+
+	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
+	if !strings.Contains(body, "Unpair all cameras to switch model") {
+		t.Fatal("model switch does not explain the camera block")
+	}
+}
+
+func TestDeploymentPageKeepsModelUnderDeviceSettings(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "instance.model")
+	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID, nil)).Body.String()
+	if strings.Contains(body, "Set advertised model") {
+		t.Fatal("model switch is still on the deployment page")
+	}
+	rr := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/deployments/"+p.ID+"/actions/instance.model", nil))
+	if rr.Code != http.StatusSeeOther || rr.Header().Get("Location") != "/device-settings/"+p.ID {
+		t.Fatalf("model action page = %d location %q", rr.Code, rr.Header().Get("Location"))
+	}
+}
+
+func TestDeviceSettingsModelCameraWarningWins(t *testing.T) {
+	now := time.Now().UTC()
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-1", "diy-port")
+	d := infoFrom(reportBody("diy-port", now))
+	d.Capabilities = []string{"settings.get", "settings.set", "settings.restart"}
+	d.Entities = []info.Entity{{ID: "cam-1", Kind: "camera", Health: "ok"}}
+	if err := st.RecordReport(p.ID, p.Keys[0].ID, d, now); err != nil {
+		t.Fatal(err)
+	}
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+
+	body := serve(srv.Handler(), httptest.NewRequest(http.MethodGet, "/device-settings/"+p.ID, nil)).Body.String()
+	if !strings.Contains(body, "Unpair all cameras to switch model") {
+		t.Fatal("camera warning is not shown")
+	}
+}
+
+func TestDeviceSettingsSecretIsRedactedInHistory(t *testing.T) {
+	now := time.Unix(0, 0)
+	srv, st := testServer(t, 60, now)
+	p, _ := project(t, st, "port-secret", "diy-port")
+	recordCaps(t, st, p, "diy-port", now, "settings.get", "settings.set", "settings.restart")
+	installSettingsSnapshot(t, srv, p.ID, "diy-port", testSettingsSnapshot())
+	h := srv.Handler()
+	form := url.Values{
+		"op":                     {"apply"},
+		"set_AIPORT_FACE_SECRET": {"super-secret-value"},
+	}
+	rr := settingsForm(t, h, p.ID, form)
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("apply status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	if body := get(t, srv, "/deployments/"+p.ID).Body.String(); strings.Contains(body, "super-secret-value") {
+		t.Fatal("deployment page exposes the secret settings value")
+	}
+	params := findQueuedAction(t, srv, p.ID, "settings.set")
+	if params == nil {
+		t.Fatal("settings.set not queued")
+	}
+	if params["values"] != "[redacted]" {
+		t.Fatalf("queued values = %#v, want redacted", params["values"])
 	}
 }

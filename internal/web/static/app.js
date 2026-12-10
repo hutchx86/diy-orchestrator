@@ -200,6 +200,94 @@
     }
   }
 
+  function initUserDialog() {
+    var dialog = document.getElementById('new-user-dialog');
+    if (!dialog) return;
+    var openers = document.querySelectorAll('[data-open-user-dialog]');
+    Array.prototype.forEach.call(openers, function (button) {
+      if (button.dataset.bound) return;
+      button.dataset.bound = '1';
+      button.addEventListener('click', function () {
+        if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '');
+      });
+    });
+    var closers = dialog.querySelectorAll('[data-close-user-dialog]');
+    Array.prototype.forEach.call(closers, function (button) {
+      if (button.dataset.bound) return;
+      button.dataset.bound = '1';
+      button.addEventListener('click', function () {
+        if (dialog.close) dialog.close(); else dialog.removeAttribute('open');
+      });
+    });
+    if (!dialog.dataset.bound) {
+      dialog.dataset.bound = '1';
+      dialog.addEventListener('click', function (event) {
+        if (event.target !== dialog) return;
+        if (dialog.close) dialog.close(); else dialog.removeAttribute('open');
+      });
+    }
+    if (dialog.hasAttribute('data-auto-open') && !dialog.open) {
+      if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '');
+    }
+  }
+
+  function initConfirmForms() {
+    if (document.documentElement.dataset.confirmFormsBound) return;
+    document.documentElement.dataset.confirmFormsBound = '1';
+    document.addEventListener('submit', function (event) {
+      var form = event.target.closest('form[data-confirm]');
+      if (!form) return;
+      if (window.confirm(form.getAttribute('data-confirm'))) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+  }
+
+  function initExposureToggle() {
+    var all = document.getElementById('exposure-all');
+    var detail = document.getElementById('exposure-detail');
+    if (!all || !detail) return;
+    function sync() { detail.hidden = all.checked; }
+    if (!all.dataset.bound) {
+      all.dataset.bound = '1';
+      all.addEventListener('change', sync);
+    }
+    sync();
+  }
+
+  function initMenu() {
+    var app = document.querySelector('.app');
+    var toggle = document.querySelector('[data-menu-toggle]');
+    if (!app || !toggle) return;
+    function setMenu(open) {
+      app.classList.toggle('menu-open', open);
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    if (!toggle.dataset.menuBound) {
+      toggle.dataset.menuBound = '1';
+      toggle.addEventListener('click', function () {
+        setMenu(!app.classList.contains('menu-open'));
+      });
+    }
+    if (!app.dataset.menuCloseBound) {
+      app.dataset.menuCloseBound = '1';
+      app.addEventListener('click', function (event) {
+        if (event.target.closest('[data-menu-close], .sidebar .nav a')) setMenu(false);
+      });
+    }
+    if (!document.documentElement.dataset.menuEscBound) {
+      document.documentElement.dataset.menuEscBound = '1';
+      document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape') return;
+        var current = document.querySelector('.app');
+        if (!current) return;
+        current.classList.remove('menu-open');
+        var button = current.querySelector('[data-menu-toggle]');
+        if (button) button.setAttribute('aria-expanded', 'false');
+      });
+    }
+  }
+
   function initPage() {
     initTheme();
     initAccent();
@@ -207,6 +295,10 @@
     initCopy();
     initKeyActions();
     initDeleteDialog();
+    initUserDialog();
+    initMenu();
+    initConfirmForms();
+    initExposureToggle();
   }
 
   async function navigate(url, push) {

@@ -5,11 +5,13 @@
 package authn
 
 import (
+	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -54,11 +57,88 @@ type OIDCConfig struct {
 	RedirectURL  string `json:"redirect_url"`
 }
 
+// User is one account. PasswordHash is empty for OIDC-only accounts. Groups
+// holds orchestrator group IDs, not Authentik names.
+type User struct {
+	ID                 string    `json:"id"`
+	Username           string    `json:"username"`
+	Name               string    `json:"name,omitempty"`
+	Email              string    `json:"email,omitempty"`
+	PasswordHash       string    `json:"password_hash,omitempty"`
+	MustChangePassword bool      `json:"must_change_password,omitempty"`
+	Admin              bool      `json:"admin,omitempty"`
+	Disabled           bool      `json:"disabled,omitempty"`
+	Source             string    `json:"source,omitempty"` // local | oidc
+	OIDCSubject        string    `json:"oidc_subject,omitempty"`
+	SessionEpoch       uint64    `json:"session_epoch,omitempty"`
+	Groups             []string  `json:"groups,omitempty"`
+	CreatedAt          time.Time `json:"created_at,omitempty"`
+}
+
+// UserView is the safe shape for pages. It never carries the password hash or
+// the provider subject.
+type UserView struct {
+	ID                 string
+	Username           string
+	Name               string
+	Email              string
+	HasPassword        bool
+	MustChangePassword bool
+	Admin              bool
+	Disabled           bool
+	Source             string
+	Groups             []string
+	CreatedAt          time.Time
+}
+
+func (u User) view() UserView {
+	return UserView{
+		ID: u.ID, Username: u.Username, Name: u.Name, Email: u.Email,
+		HasPassword:        u.PasswordHash != "",
+		MustChangePassword: u.MustChangePassword, Admin: u.Admin,
+		Disabled: u.Disabled, Source: u.Source,
+		Groups: append([]string(nil), u.Groups...), CreatedAt: u.CreatedAt,
+	}
+}
+
+// Group is an orchestrator group. OIDC groups are created and their membership
+// synced from the provider; local groups are managed only in the console.
+type Group struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Source string `json:"source,omitempty"` // local | oidc
+	// Admin makes every member an orchestrator administrator. The initial
+	// local admin is flagged on the user instead.
+	Admin bool `json:"admin,omitempty"`
+}
+
+// Principal is the authenticated user with resolved group membership.
+type Principal struct {
+	User   UserView
+	Groups []Group
+	Admin  bool
+}
+
+type principalKey struct{}
+
+// WithPrincipal stores p on the request context.
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalKey{}, p)
+}
+
+// PrincipalFromContext returns the authenticated principal.
+func PrincipalFromContext(ctx context.Context) (Principal, bool) {
+	p, ok := ctx.Value(principalKey{}).(Principal)
+	return p, ok
+}
+
 type file struct {
 	Username           string      `json:"username,omitempty"`
 	PasswordHash       string      `json:"password_hash,omitempty"`
 	LocalLoginDisabled bool        `json:"local_login_disabled,omitempty"`
 	OIDC               *OIDCConfig `json:"oidc,omitempty"`
+	Users              []User      `json:"users,omitempty"`
+	Groups             []Group     `json:"groups,omitempty"`
 	// SessionGeneration invalidates every issued session when it changes:
 	// password set or changed, local login toggled, credential reset.
 	SessionGeneration uint64 `json:"session_generation,omitempty"`
@@ -94,9 +174,11 @@ type Manager struct {
 	cfg         file
 	oidcActive  bool
 	oidcManaged bool
+	dummyHash   string
 
-	loginPage *template.Template
-	setupPage *template.Template
+	loginPage    *template.Template
+	setupPage    *template.Template
+	passwordPage *template.Template
 
 	// setupCode must accompany the first-run setup form. It is printed to
 	// the log only, so reaching /auth/setup over the network is not enough.
@@ -113,6 +195,16 @@ type failureWindow struct {
 }
 
 func New(path string, sessionKey []byte, secure bool) (*Manager, error) {
+	return newManager(path, sessionKey, secure, false)
+}
+
+// NewForRecovery tolerates an auth file with users but no active administrator.
+// The caller must immediately run the configured recovery action.
+func NewForRecovery(path string, sessionKey []byte, secure bool) (*Manager, error) {
+	return newManager(path, sessionKey, secure, true)
+}
+
+func newManager(path string, sessionKey []byte, secure, allowHeadless bool) (*Manager, error) {
 	if path == "" {
 		return nil, errors.New("authn: auth file path is required")
 	}
@@ -120,18 +212,29 @@ func New(path string, sessionKey []byte, secure bool) (*Manager, error) {
 		return nil, errors.New("authn: session key must be at least 32 bytes")
 	}
 	m := &Manager{
-		path:       path,
-		sessionKey: sessionKey,
-		secure:     secure,
-		now:        time.Now,
-		loginPage:  template.Must(template.New("login").Parse(loginTemplate)),
-		setupPage:  template.Must(template.New("setup").Parse(setupTemplate)),
-		failures:   make(map[string]*failureWindow),
-		hashSem:    make(chan struct{}, maxConcurrentHashes),
+		path:         path,
+		sessionKey:   sessionKey,
+		secure:       secure,
+		now:          time.Now,
+		loginPage:    template.Must(template.New("login").Parse(loginTemplate)),
+		setupPage:    template.Must(template.New("setup").Parse(setupTemplate)),
+		passwordPage: template.Must(template.New("password").Parse(passwordTemplate)),
+		failures:     make(map[string]*failureWindow),
+		hashSem:      make(chan struct{}, maxConcurrentHashes),
 	}
-	if err := m.load(); err != nil {
+	if err := m.load(allowHeadless); err != nil {
 		return nil, err
 	}
+	// A valid dummy hash keeps username probing out of the timing signal.
+	dummyPass := make([]byte, 16)
+	if _, err := rand.Read(dummyPass); err != nil {
+		return nil, err
+	}
+	dummyHash, err := m.hash(base64.RawURLEncoding.EncodeToString(dummyPass))
+	if err != nil {
+		return nil, err
+	}
+	m.dummyHash = dummyHash
 	if m.NeedsSetup() {
 		if err := m.newSetupCode(); err != nil {
 			return nil, err
@@ -169,7 +272,7 @@ func (m *Manager) log(event, username string) {
 	m.logger(event, map[string]any{"actor": username})
 }
 
-func (m *Manager) load() error {
+func (m *Manager) load(allowHeadless bool) error {
 	data, err := os.ReadFile(m.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -181,7 +284,71 @@ func (m *Manager) load() error {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return fmt.Errorf("authn: parse auth file: %w", err)
 	}
+	// Migrate the original single administrator into the users list.
+	changed := false
+	if len(cfg.Users) == 0 && cfg.Username != "" && cfg.PasswordHash != "" {
+		cfg.Users = []User{{
+			ID: "u_admin", Username: cfg.Username, PasswordHash: cfg.PasswordHash,
+			Admin: true, Source: "local", CreatedAt: m.now(),
+		}}
+		changed = true
+	}
+	// Every account needs a stable, unique database ID. Backfill files written
+	// before IDs existed, and repair any duplicate by minting a fresh one.
+	seen := make(map[string]bool, len(cfg.Users))
+	for i := range cfg.Users {
+		id := strings.TrimSpace(cfg.Users[i].ID)
+		if id == "" || seen[id] {
+			for {
+				id = newID("u_")
+				if !seen[id] {
+					break
+				}
+			}
+			cfg.Users[i].ID = id
+			changed = true
+		}
+		seen[id] = true
+	}
+	// Never leave the instance without an administrator.
+	hasAdmin := false
+	for _, u := range cfg.Users {
+		if u.Admin && !u.Disabled {
+			hasAdmin = true
+			break
+		}
+	}
+	if !hasAdmin {
+		adminGroups := make(map[string]bool)
+		for _, g := range cfg.Groups {
+			if g.Admin {
+				adminGroups[g.ID] = true
+			}
+		}
+		for _, u := range cfg.Users {
+			if u.Disabled {
+				continue
+			}
+			for _, gid := range u.Groups {
+				if adminGroups[gid] {
+					hasAdmin = true
+					break
+				}
+			}
+			if hasAdmin {
+				break
+			}
+		}
+	}
+	if !hasAdmin && len(cfg.Users) > 0 && !allowHeadless {
+		return errors.New("authn: no active administrator; restore one in auth.json or start with DIY_ORCH_RESET_LOCAL_PASSWORD=1")
+	}
 	m.cfg = cfg
+	if changed {
+		if err := m.saveLocked(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -218,8 +385,8 @@ func (m *Manager) Status() Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	s := Status{
-		NeedsSetup:     m.cfg.Username == "" || m.cfg.PasswordHash == "",
-		Username:       m.cfg.Username,
+		NeedsSetup:     !m.hasLocalAdminCredentialLocked(),
+		Username:       m.primaryUsernameLocked(),
 		LocalDisabled:  m.cfg.LocalLoginDisabled,
 		OIDCConfigured: m.cfg.OIDC != nil,
 		OIDCActive:     m.oidcActive,
@@ -232,6 +399,18 @@ func (m *Manager) Status() Status {
 		s.OIDCSecretSet = m.cfg.OIDC.ClientSecret != ""
 	}
 	return s
+}
+
+func (m *Manager) primaryUsernameLocked() string {
+	for _, u := range m.cfg.Users {
+		if u.Admin {
+			return u.Username
+		}
+	}
+	if len(m.cfg.Users) > 0 {
+		return m.cfg.Users[0].Username
+	}
+	return ""
 }
 
 func (m *Manager) OIDCConfig() *OIDCConfig {
@@ -256,17 +435,632 @@ func (m *Manager) SetOIDCManaged(managed bool) {
 	m.mu.Unlock()
 }
 
+// Users returns every account without password material.
+func (m *Manager) Users() []UserView {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]UserView, 0, len(m.cfg.Users))
+	for _, u := range m.cfg.Users {
+		out = append(out, u.view())
+	}
+	return out
+}
+
+// User returns one account without password material.
+func (m *Manager) User(id string) (UserView, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, u := range m.cfg.Users {
+		if u.ID == id {
+			return u.view(), true
+		}
+	}
+	return UserView{}, false
+}
+
+// Groups returns every group in stable name order.
+func (m *Manager) Groups() []Group {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := append([]Group(nil), m.cfg.Groups...)
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out
+}
+
+// Group returns one group.
+func (m *Manager) Group(id string) (Group, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, g := range m.cfg.Groups {
+		if g.ID == id {
+			return g, true
+		}
+	}
+	return Group{}, false
+}
+
+// CreateUser adds a local account. A temporary password forces a change on
+// first sign-in.
+func (m *Manager) CreateUser(username, name, email, password string, admin, temporary bool) (UserView, error) {
+	username, err := validUsername(username)
+	if err != nil {
+		return UserView{}, err
+	}
+	if len(password) < minPassword {
+		return UserView{}, fmt.Errorf("password must be at least %d characters", minPassword)
+	}
+	hash, err := m.hash(password)
+	if err != nil {
+		return UserView{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.usernameTakenLocked(username, "") {
+		return UserView{}, fmt.Errorf("username %q already exists", username)
+	}
+	u := User{
+		ID: m.newUserIDLocked(), Username: username, Name: strings.TrimSpace(name),
+		Email: normalizeEmail(email), PasswordHash: hash,
+		MustChangePassword: temporary, Admin: admin, Source: "local",
+		CreatedAt: m.now(),
+	}
+	m.cfg.Users = append(m.cfg.Users, u)
+	if err := m.saveLocked(); err != nil {
+		m.cfg.Users = m.cfg.Users[:len(m.cfg.Users)-1]
+		return UserView{}, err
+	}
+	return u.view(), nil
+}
+
+// UpdateUser changes the profile and the admin/disabled flags. It refuses to
+// remove the last active administrator.
+func (m *Manager) UpdateUser(id, name, email string, admin, disabled bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	idx := m.userIndexLocked(id)
+	if idx < 0 {
+		return errors.New("user not found")
+	}
+	old := m.cfg.Users[idx]
+	m.cfg.Users[idx].Name = strings.TrimSpace(name)
+	m.cfg.Users[idx].Email = normalizeEmail(email)
+	m.cfg.Users[idx].Admin = admin
+	m.cfg.Users[idx].Disabled = disabled
+	if !m.effectiveAdminExistsLocked() {
+		m.cfg.Users[idx] = old
+		return errors.New("at least one administrator is required")
+	}
+	if err := m.saveLocked(); err != nil {
+		m.cfg.Users[idx] = old
+		return err
+	}
+	return nil
+}
+
+// DeleteUser removes an account and its group memberships.
+func (m *Manager) DeleteUser(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	idx := m.userIndexLocked(id)
+	if idx < 0 {
+		return errors.New("user not found")
+	}
+	old := append([]User(nil), m.cfg.Users...)
+	m.cfg.Users = append(m.cfg.Users[:idx], m.cfg.Users[idx+1:]...)
+	if !m.effectiveAdminExistsLocked() {
+		m.cfg.Users = old
+		return errors.New("at least one administrator is required")
+	}
+	if err := m.saveLocked(); err != nil {
+		m.cfg.Users = old
+		return err
+	}
+	return nil
+}
+
+// ResetUserPassword sets a new password, optionally forcing another change.
+func (m *Manager) ResetUserPassword(id, password string, temporary bool) error {
+	if len(password) < minPassword {
+		return fmt.Errorf("password must be at least %d characters", minPassword)
+	}
+	hash, err := m.hash(password)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	idx := m.userIndexLocked(id)
+	if idx < 0 {
+		return errors.New("user not found")
+	}
+	m.cfg.Users[idx].PasswordHash = hash
+	m.cfg.Users[idx].MustChangePassword = temporary
+	// A reset invalidates this user's sessions. The source conversion is an
+	// explicit administrative choice; keep it, but do not end other users.
+	m.cfg.Users[idx].SessionEpoch++
+	if m.cfg.Users[idx].Source == "oidc" && m.cfg.Users[idx].PasswordHash != "" {
+		m.cfg.Users[idx].Source = "local"
+	}
+	return m.saveLocked()
+}
+
+// SetUserGroups replaces the user's group list.
+func (m *Manager) SetUserGroups(id string, groupIDs []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	idx := m.userIndexLocked(id)
+	if idx < 0 {
+		return errors.New("user not found")
+	}
+	seen := make(map[string]bool, len(groupIDs))
+	clean := make([]string, 0, len(groupIDs))
+	for _, gid := range groupIDs {
+		if seen[gid] {
+			continue
+		}
+		if m.groupIndexLocked(gid) < 0 {
+			return fmt.Errorf("group %q not found", gid)
+		}
+		seen[gid] = true
+		clean = append(clean, gid)
+	}
+	old := append([]string(nil), m.cfg.Users[idx].Groups...)
+	m.cfg.Users[idx].Groups = clean
+	if !m.effectiveAdminExistsLocked() {
+		m.cfg.Users[idx].Groups = old
+		return errors.New("at least one administrator is required")
+	}
+	return m.saveLocked()
+}
+
+// CreateGroup adds a local group.
+func (m *Manager) CreateGroup(name string, admin bool) (Group, error) {
+	name = strings.TrimSpace(name)
+	if len(name) < 2 || len(name) > 64 {
+		return Group{}, errors.New("group name must be 2 to 64 characters")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.groupNameTakenLocked(name, "") {
+		return Group{}, fmt.Errorf("group %q already exists", name)
+	}
+	g := Group{ID: newID("g_"), Name: name, Source: "local", Admin: admin}
+	m.cfg.Groups = append(m.cfg.Groups, g)
+	if err := m.saveLocked(); err != nil {
+		m.cfg.Groups = m.cfg.Groups[:len(m.cfg.Groups)-1]
+		return Group{}, err
+	}
+	return g, nil
+}
+
+// UpdateGroup renames a group and sets the admin flag.
+func (m *Manager) UpdateGroup(id, name string, admin bool) error {
+	name = strings.TrimSpace(name)
+	if len(name) < 2 || len(name) > 64 {
+		return errors.New("group name must be 2 to 64 characters")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	idx := m.groupIndexLocked(id)
+	if idx < 0 {
+		return errors.New("group not found")
+	}
+	if m.groupNameTakenLocked(name, id) {
+		return fmt.Errorf("group %q already exists", name)
+	}
+	old := m.cfg.Groups[idx]
+	m.cfg.Groups[idx].Name = name
+	m.cfg.Groups[idx].Admin = admin
+	if !m.effectiveAdminExistsLocked() {
+		m.cfg.Groups[idx] = old
+		return errors.New("at least one administrator is required")
+	}
+	return m.saveLocked()
+}
+
+// DeleteGroup removes a group and every membership reference.
+func (m *Manager) DeleteGroup(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	idx := m.groupIndexLocked(id)
+	if idx < 0 {
+		return errors.New("group not found")
+	}
+	oldGroups := append([]Group(nil), m.cfg.Groups...)
+	members := make([]string, 0)
+	for _, u := range m.cfg.Users {
+		if containsString(u.Groups, id) {
+			members = append(members, u.ID)
+		}
+	}
+	m.cfg.Groups = append(m.cfg.Groups[:idx], m.cfg.Groups[idx+1:]...)
+	for i := range m.cfg.Users {
+		m.cfg.Users[i].Groups = withoutString(m.cfg.Users[i].Groups, id)
+	}
+	if !m.effectiveAdminExistsLocked() {
+		m.cfg.Groups = oldGroups
+		for i := range m.cfg.Users {
+			if containsString(members, m.cfg.Users[i].ID) {
+				m.cfg.Users[i].Groups = append(m.cfg.Users[i].Groups, id)
+			}
+		}
+		return errors.New("at least one administrator is required")
+	}
+	return m.saveLocked()
+}
+
+// SetGroupMembers replaces a group's membership. It is the reverse direction
+// of SetUserGroups and keeps the same invariant.
+func (m *Manager) SetGroupMembers(id string, userIDs []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.groupIndexLocked(id) < 0 {
+		return errors.New("group not found")
+	}
+	want := make(map[string]bool, len(userIDs))
+	for _, uid := range userIDs {
+		if m.userIndexLocked(uid) < 0 {
+			return fmt.Errorf("user %q not found", uid)
+		}
+		want[uid] = true
+	}
+	before := make(map[string]bool, len(m.cfg.Users))
+	for _, u := range m.cfg.Users {
+		before[u.ID] = containsString(u.Groups, id)
+	}
+	for i := range m.cfg.Users {
+		has := containsString(m.cfg.Users[i].Groups, id)
+		if want[m.cfg.Users[i].ID] && !has {
+			m.cfg.Users[i].Groups = append(m.cfg.Users[i].Groups, id)
+		}
+		if !want[m.cfg.Users[i].ID] && has {
+			m.cfg.Users[i].Groups = withoutString(m.cfg.Users[i].Groups, id)
+		}
+	}
+	if !m.effectiveAdminExistsLocked() {
+		for i := range m.cfg.Users {
+			has := containsString(m.cfg.Users[i].Groups, id)
+			if before[m.cfg.Users[i].ID] && !has {
+				m.cfg.Users[i].Groups = append(m.cfg.Users[i].Groups, id)
+			}
+			if !before[m.cfg.Users[i].ID] && has {
+				m.cfg.Users[i].Groups = withoutString(m.cfg.Users[i].Groups, id)
+			}
+		}
+		return errors.New("at least one administrator is required")
+	}
+	return m.saveLocked()
+}
+
+// Principal resolves a user and their effective admin flag. A disabled or
+// missing account has no principal, so an existing cookie stops working.
+func (m *Manager) Principal(userID string) (Principal, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	idx := m.userIndexLocked(userID)
+	if idx < 0 || m.cfg.Users[idx].Disabled {
+		return Principal{}, false
+	}
+	u := m.cfg.Users[idx]
+	p := Principal{User: u.view(), Admin: u.Admin}
+	for _, gid := range u.Groups {
+		for _, g := range m.cfg.Groups {
+			if g.ID == gid {
+				p.Groups = append(p.Groups, g)
+				if g.Admin {
+					p.Admin = true
+				}
+			}
+		}
+	}
+	return p, true
+}
+
+// PrincipalForSubject resolves either a user ID or a username, which keeps
+// pre-upgrade cookies working.
+func (m *Manager) PrincipalForSubject(subject string) (Principal, bool) {
+	if p, ok := m.Principal(subject); ok {
+		return p, true
+	}
+	m.mu.RLock()
+	id := ""
+	for _, u := range m.cfg.Users {
+		if strings.EqualFold(u.Username, subject) {
+			id = u.ID
+			break
+		}
+	}
+	m.mu.RUnlock()
+	if id == "" {
+		return Principal{}, false
+	}
+	return m.Principal(id)
+}
+
+// ProvisionOIDC creates or updates the account for an Authentik identity and
+// syncs OIDC-sourced memberships. Local group assignments are left alone.
+func (m *Manager) ProvisionOIDC(subject, email, name string, oidcGroups []string, emailVerified bool) (string, error) {
+	if strings.TrimSpace(subject) == "" {
+		return "", errors.New("OIDC subject is empty")
+	}
+	email = normalizeEmail(email)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	idx := -1
+	for i, u := range m.cfg.Users {
+		if u.OIDCSubject == subject {
+			idx = i
+			break
+		}
+	}
+	// Match the provider subject first. A verified email may link an existing
+	// local account, but an unverified email never does. Roles stay on the
+	// local user ID and its groups; the email is only the linking key.
+	if idx < 0 && emailVerified && email != "" {
+		for i, u := range m.cfg.Users {
+			if normalizeEmail(u.Email) == email {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		username := usernameFromEmail(email)
+		if username == "" {
+			username = "user"
+		}
+		base := username
+		for n := 2; m.usernameTakenLocked(username, ""); n++ {
+			username = fmt.Sprintf("%s%d", base, n)
+		}
+		m.cfg.Users = append(m.cfg.Users, User{
+			ID: m.newUserIDLocked(), Username: username, Name: strings.TrimSpace(name),
+			Email: email, Source: "oidc", OIDCSubject: subject, CreatedAt: m.now(),
+		})
+		idx = len(m.cfg.Users) - 1
+	} else {
+		m.cfg.Users[idx].OIDCSubject = subject
+		if m.cfg.Users[idx].Email == "" {
+			m.cfg.Users[idx].Email = email
+		}
+		if strings.TrimSpace(m.cfg.Users[idx].Name) == "" {
+			m.cfg.Users[idx].Name = strings.TrimSpace(name)
+		}
+	}
+	u := &m.cfg.Users[idx]
+	if u.Disabled {
+		return "", errors.New("this account is disabled")
+	}
+
+	desired := make(map[string]bool)
+	for _, raw := range oidcGroups {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		gidx := m.oidcGroupNameIndexLocked(name)
+		if gidx < 0 {
+			if local := m.groupNameIndexLocked(name); local >= 0 && m.cfg.Groups[local].Source != "oidc" {
+				m.log("oidc_group_collision", u.Username)
+				continue
+			}
+			m.cfg.Groups = append(m.cfg.Groups, Group{ID: newID("g_"), Name: name, Source: "oidc"})
+			gidx = len(m.cfg.Groups) - 1
+		}
+		desired[m.cfg.Groups[gidx].ID] = true
+	}
+	for _, gid := range append([]string(nil), u.Groups...) {
+		gidx := m.groupIndexLocked(gid)
+		if gidx >= 0 && m.cfg.Groups[gidx].Source == "oidc" && !desired[gid] {
+			u.Groups = withoutString(u.Groups, gid)
+		}
+	}
+	for gid := range desired {
+		if !containsString(u.Groups, gid) {
+			u.Groups = append(u.Groups, gid)
+		}
+	}
+	if err := m.saveLocked(); err != nil {
+		return "", err
+	}
+	return u.ID, nil
+}
+
+func (m *Manager) userIndexLocked(id string) int {
+	for i, u := range m.cfg.Users {
+		if u.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *Manager) groupIndexLocked(id string) int {
+	for i, g := range m.cfg.Groups {
+		if g.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *Manager) groupNameIndexLocked(name string) int {
+	for i, g := range m.cfg.Groups {
+		if strings.EqualFold(g.Name, name) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *Manager) oidcGroupNameIndexLocked(name string) int {
+	for i, g := range m.cfg.Groups {
+		if g.Source == "oidc" && strings.EqualFold(g.Name, name) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *Manager) usernameTakenLocked(username, exceptID string) bool {
+	for _, u := range m.cfg.Users {
+		if u.ID != exceptID && strings.EqualFold(u.Username, username) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) groupNameTakenLocked(name, exceptID string) bool {
+	for _, g := range m.cfg.Groups {
+		if g.ID != exceptID && strings.EqualFold(g.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) activeUserAdminsLocked() int {
+	n := 0
+	for _, u := range m.cfg.Users {
+		if u.Admin && !u.Disabled {
+			n++
+		}
+	}
+	return n
+}
+
+// effectiveAdminExistsLocked counts user admins and members of admin groups.
+func (m *Manager) effectiveAdminExistsLocked() bool {
+	if m.activeUserAdminsLocked() > 0 {
+		return true
+	}
+	for _, g := range m.cfg.Groups {
+		if !g.Admin {
+			continue
+		}
+		for _, u := range m.cfg.Users {
+			if u.Disabled {
+				continue
+			}
+			for _, gid := range u.Groups {
+				if gid == g.ID {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func validUsername(username string) (string, error) {
+	username = strings.TrimSpace(username)
+	if len(username) < 3 || len(username) > 64 {
+		return "", errors.New("username must be 3 to 64 characters")
+	}
+	for _, r := range username {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-' {
+			continue
+		}
+		return "", errors.New("username may only use letters, digits, dot, underscore and dash")
+	}
+	return username, nil
+}
+
+func usernameFromEmail(email string) string {
+	local, _, _ := strings.Cut(email, "@")
+	local = strings.ToLower(strings.TrimSpace(local))
+	var b strings.Builder
+	for _, r := range local {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	if len(out) < 3 {
+		return ""
+	}
+	if len(out) > 64 {
+		out = out[:64]
+	}
+	return out
+}
+
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func containsString(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func withoutString(list []string, drop string) []string {
+	out := list[:0]
+	for _, v := range list {
+		if v != drop {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func newID(prefix string) string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic("authn: crypto/rand failed: " + err.Error())
+	}
+	return prefix + hex.EncodeToString(b)
+}
+
+// newUserIDLocked mints a user ID that is not already present. Callers hold
+// m.mu, so two creates cannot race onto the same value.
+func (m *Manager) newUserIDLocked() string {
+	for {
+		id := newID("u_")
+		found := false
+		for _, u := range m.cfg.Users {
+			if u.ID == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return id
+		}
+	}
+}
+
 func (m *Manager) NeedsSetup() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.cfg.Username == "" || m.cfg.PasswordHash == ""
+	return !m.hasLocalAdminCredentialLocked()
 }
 
-// ClearLocalPassword removes the local credential and reopens onboarding. It
-// leaves the OIDC configuration and every other state file untouched.
+func (m *Manager) hasLocalAdminCredentialLocked() bool {
+	for _, u := range m.cfg.Users {
+		if u.Admin && !u.Disabled && u.PasswordHash != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ClearLocalPassword removes every local password and reopens onboarding. OIDC
+// accounts and group membership stay intact. This is the emergency recovery
+// path, not routine user management.
 func (m *Manager) ClearLocalPassword() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for i := range m.cfg.Users {
+		m.cfg.Users[i].PasswordHash = ""
+		m.cfg.Users[i].MustChangePassword = false
+	}
 	m.cfg.Username = ""
 	m.cfg.PasswordHash = ""
 	m.cfg.LocalLoginDisabled = false
@@ -282,17 +1076,16 @@ func (m *Manager) ClearLocalPassword() error {
 	return nil
 }
 
-// SetPassword sets the local credential and ends every existing session.
+// SetPassword sets the primary administrator credential. It is used by the
+// first-run setup and recovery flows; routine accounts use CreateUser.
 func (m *Manager) SetPassword(username, password string) error {
 	return m.setPassword(username, password, false)
 }
 
-// setPassword with initial set refuses to overwrite an existing credential,
-// so two racing first-run submissions cannot both succeed.
 func (m *Manager) setPassword(username, password string, initial bool) error {
-	username = strings.TrimSpace(username)
-	if len(username) < 3 {
-		return errors.New("username must be at least 3 characters")
+	username, err := validUsername(username)
+	if err != nil {
+		return err
 	}
 	if len(password) < minPassword {
 		return fmt.Errorf("password must be at least %d characters", minPassword)
@@ -303,8 +1096,28 @@ func (m *Manager) setPassword(username, password string, initial bool) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if initial && m.cfg.Username != "" && m.cfg.PasswordHash != "" {
+	if initial && m.hasLocalAdminCredentialLocked() {
 		return errSetupDone
+	}
+	idx := -1
+	for i, u := range m.cfg.Users {
+		if strings.EqualFold(u.Username, username) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		m.cfg.Users = append(m.cfg.Users, User{
+			ID: m.newUserIDLocked(), Username: username, PasswordHash: hash,
+			Admin: true, Source: "local", CreatedAt: m.now(),
+		})
+	} else {
+		m.cfg.Users[idx].PasswordHash = hash
+		m.cfg.Users[idx].Admin = true
+		m.cfg.Users[idx].Disabled = false
+		if m.cfg.Users[idx].Source == "" {
+			m.cfg.Users[idx].Source = "local"
+		}
 	}
 	m.cfg.Username = username
 	m.cfg.PasswordHash = hash
@@ -379,14 +1192,82 @@ func clientHost(r *http.Request) string {
 	return host
 }
 
+// ChangePassword changes the primary administrator password. Routine accounts
+// use ChangeUserPassword with the signed-in user ID.
 func (m *Manager) ChangePassword(current, password string) error {
 	m.mu.RLock()
-	username, hash := m.cfg.Username, m.cfg.PasswordHash
+	id := ""
+	for _, u := range m.cfg.Users {
+		if u.Admin && !u.Disabled {
+			id = u.ID
+			break
+		}
+	}
 	m.mu.RUnlock()
-	if !m.verify(hash, current) {
+	if id == "" {
+		return errors.New("no local administrator")
+	}
+	return m.ChangeUserPassword(id, current, password)
+}
+
+// ChangeUserPassword verifies the current password and replaces it. It also
+// clears the first-login flag.
+func (m *Manager) ChangeUserPassword(userID, current, password string) error {
+	if len(password) < minPassword {
+		return fmt.Errorf("password must be at least %d characters", minPassword)
+	}
+	m.mu.RLock()
+	idx := m.userIndexLocked(userID)
+	if idx < 0 {
+		m.mu.RUnlock()
+		return errors.New("user not found")
+	}
+	hash := m.cfg.Users[idx].PasswordHash
+	m.mu.RUnlock()
+	if hash == "" || !m.verify(hash, current) {
 		return errors.New("current password is incorrect")
 	}
-	return m.SetPassword(username, password)
+	newHash, err := m.hash(password)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	idx = m.userIndexLocked(userID)
+	if idx < 0 {
+		return errors.New("user not found")
+	}
+	m.cfg.Users[idx].PasswordHash = newHash
+	m.cfg.Users[idx].MustChangePassword = false
+	// A credential change ends this user's sessions. The caller mints a fresh
+	// session for the actor; other users stay signed in.
+	m.cfg.Users[idx].SessionEpoch++
+	return m.saveLocked()
+}
+
+// authenticate checks a local username and password. A valid dummy hash is
+// verified for unknown or OIDC-only accounts so timing does not reveal them.
+func (m *Manager) authenticate(username, password string) (User, bool) {
+	m.mu.RLock()
+	var found User
+	okFound := false
+	for i := range m.cfg.Users {
+		if strings.EqualFold(m.cfg.Users[i].Username, username) {
+			found = m.cfg.Users[i]
+			okFound = true
+			break
+		}
+	}
+	hash := m.dummyHash
+	if okFound && found.PasswordHash != "" {
+		hash = found.PasswordHash
+	}
+	m.mu.RUnlock()
+	ok := m.verify(hash, password)
+	if !ok || !okFound || found.PasswordHash == "" || found.Disabled {
+		return User{}, false
+	}
+	return found, true
 }
 
 func (m *Manager) SetLocalDisabled(disabled bool, oidcActive bool) error {
@@ -476,11 +1357,12 @@ func verifyPassword(encoded, password string) bool {
 
 // Register installs the local setup, login and logout routes on a mux.
 func (m *Manager) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /auth/login", m.loginPageHandler)
+	mux.HandleFunc("GET /auth/login", m.LoginPageHandler)
 	mux.HandleFunc("POST /auth/login", m.loginPostHandler)
 	mux.HandleFunc("GET /auth/setup", m.setupPageHandler)
 	mux.HandleFunc("POST /auth/setup", m.setupPostHandler)
-	mux.HandleFunc("GET /auth/logout", m.logoutHandler)
+	mux.HandleFunc("GET /auth/password", m.passwordPageHandler)
+	mux.HandleFunc("POST /auth/password", m.passwordPostHandler)
 	mux.HandleFunc("POST /auth/logout", m.logoutHandler)
 }
 
@@ -515,14 +1397,10 @@ func (m *Manager) loginPostHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "too many failed sign-in attempts; try again later", http.StatusTooManyRequests)
 		return
 	}
-	m.mu.RLock()
-	username, hash := m.cfg.Username, m.cfg.PasswordHash
-	m.mu.RUnlock()
 	formUser := strings.TrimSpace(r.FormValue("username"))
 	formPass := r.FormValue("password")
-	// Verify even for a wrong username, so timing does not reveal it.
-	passOK := m.verify(hash, formPass)
-	if username == "" || formUser != username || !passOK {
+	user, ok := m.authenticate(formUser, formPass)
+	if !ok {
 		m.recordFailure(client)
 		m.log("admin_login_failed", formUser)
 		m.renderPage(w, r, m.loginPage, pageData{
@@ -532,8 +1410,12 @@ func (m *Manager) loginPostHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.clearFailures(client)
-	m.log("admin_login", username)
-	m.setSession(w, username, "")
+	m.log("admin_login", user.Username)
+	m.setSession(w, user.ID, user.Email)
+	if user.MustChangePassword {
+		http.Redirect(w, r, "/auth/password", http.StatusFound)
+		return
+	}
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
@@ -585,11 +1467,65 @@ func (m *Manager) setupPostHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	m.clearFailures(client)
 	m.log("admin_setup", username)
-	m.setSession(w, username, "")
+	user, ok := m.authenticate(username, password)
+	if !ok {
+		http.Error(w, "account setup completed but sign-in failed", http.StatusInternalServerError)
+		return
+	}
+	m.setSession(w, user.ID, user.Email)
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func (m *Manager) passwordPageHandler(w http.ResponseWriter, r *http.Request) {
+	s, ok := m.session(r)
+	if !ok {
+		http.Redirect(w, r, "/auth/login", http.StatusFound)
+		return
+	}
+	p, ok := m.PrincipalForSubject(s.Subject)
+	if !ok {
+		http.Redirect(w, r, "/auth/login", http.StatusFound)
+		return
+	}
+	m.renderPage(w, r, m.passwordPage, pageData{Title: "Change password", Username: p.User.Username})
+}
+
+func (m *Manager) passwordPostHandler(w http.ResponseWriter, r *http.Request) {
+	if !m.checkCSRF(r) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
+	s, ok := m.session(r)
+	if !ok {
+		http.Redirect(w, r, "/auth/login", http.StatusFound)
+		return
+	}
+	p, ok := m.PrincipalForSubject(s.Subject)
+	if !ok {
+		http.Redirect(w, r, "/auth/login", http.StatusFound)
+		return
+	}
+	if r.PostFormValue("password") != r.PostFormValue("confirm") {
+		m.renderPage(w, r, m.passwordPage, pageData{Title: "Change password", Username: p.User.Username, Error: "New passwords do not match."})
+		return
+	}
+	if err := m.ChangeUserPassword(s.Subject, r.PostFormValue("current"), r.PostFormValue("password")); err != nil {
+		m.renderPage(w, r, m.passwordPage, pageData{Title: "Change password", Username: p.User.Username, Error: err.Error()})
+		return
+	}
+	if err := m.IssueSession(w, p.User.ID, p.User.Email); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	m.log("password_changed", p.User.Username)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 func (m *Manager) logoutHandler(w http.ResponseWriter, r *http.Request) {
+	if !m.checkCSRF(r) {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return
+	}
 	if s, ok := m.session(r); ok {
 		if err := m.revoke(s); err != nil {
 			http.Error(w, "could not end the session", http.StatusInternalServerError)
@@ -619,9 +1555,23 @@ func (m *Manager) NewSessionValue(subject, email string) (string, error) {
 	}
 	m.mu.RLock()
 	gen := m.cfg.SessionGeneration
+	// Accept a username as well as a user ID so pre-upgrade cookies and
+	// tests that sign a username keep resolving to the account.
+	uid, uemail := subject, email
+	var epoch uint64
+	for _, u := range m.cfg.Users {
+		if u.ID == subject || strings.EqualFold(u.Username, subject) {
+			uid = u.ID
+			epoch = u.SessionEpoch
+			if uemail == "" {
+				uemail = u.Email
+			}
+			break
+		}
+	}
 	m.mu.RUnlock()
 	return websession.Sign(m.sessionKey, websession.Session{
-		ID: id, Generation: gen, Subject: subject, Email: email,
+		ID: id, Generation: gen, UserEpoch: epoch, Subject: uid, Email: uemail,
 		Expiry: m.now().Add(sessionTTL),
 	})
 }
@@ -661,6 +1611,10 @@ func (m *Manager) session(r *http.Request) (websession.Session, bool) {
 		return websession.Session{}, false
 	}
 	if _, revoked := m.cfg.RevokedSessions[s.ID]; revoked {
+		return websession.Session{}, false
+	}
+	idx := m.userIndexLocked(s.Subject)
+	if idx < 0 || m.cfg.Users[idx].Disabled || m.cfg.Users[idx].SessionEpoch != s.UserEpoch {
 		return websession.Session{}, false
 	}
 	return s, true
@@ -704,7 +1658,31 @@ func (m *Manager) require(next http.Handler, api bool) http.Handler {
 			return
 		}
 		if s, ok := m.session(r); ok {
-			next.ServeHTTP(w, r.WithContext(oidcauth.WithSession(r.Context(), s)))
+			p, ok := m.PrincipalForSubject(s.Subject)
+			if !ok {
+				http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode})
+				if api {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = w.Write([]byte(`{"error":{"code":"unauthorized","message":"account is disabled or missing"}}`))
+					return
+				}
+				http.Redirect(w, r, "/auth/login", http.StatusFound)
+				return
+			}
+			if p.User.MustChangePassword && r.URL.Path != "/auth/password" {
+				if api {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte(`{"error":{"code":"password_change_required","message":"change the temporary password first"}}`))
+					return
+				}
+				http.Redirect(w, r, "/auth/password", http.StatusFound)
+				return
+			}
+			ctx := oidcauth.WithSession(r.Context(), s)
+			ctx = WithPrincipal(ctx, p)
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		if api {
@@ -751,7 +1729,7 @@ func (m *Manager) csrfToken(w http.ResponseWriter, r *http.Request) (string, err
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: csrfCookie, Value: token, Path: "/auth", HttpOnly: true,
-		Secure: m.secure, SameSite: http.SameSiteLaxMode, MaxAge: 600,
+		Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: 600,
 	})
 	return token, nil
 }
@@ -801,6 +1779,34 @@ const loginTemplate = `<!doctype html>
 <p class="hint">Local login is disabled. Use the OIDC provider.</p>
 {{end}}
 {{if .OIDC}}<p class="auth-separator">or</p><a class="btn" href="/auth/oidc">Sign in with OIDC</a>{{end}}
+</section>
+</main>
+</body>
+</html>`
+
+const passwordTemplate = `<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Change password - diy suite</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="auth-body">
+<main class="auth-shell">
+<section class="panel auth-card">
+<div class="brand auth-brand"><div class="mark">di</div><div><b>diy suite</b><span>orchestrator</span></div></div>
+<h1>Change password</h1>
+<p class="hint">Signed in as {{.Username}}. Set a new password to continue.</p>
+{{if .Error}}<div class="alert bad">{{.Error}}</div>{{end}}
+<form method="post" action="/auth/password">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Current password<input name="current" type="password" autocomplete="current-password" required autofocus></label>
+<label>New password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+<label>Confirm new password<input name="confirm" type="password" autocomplete="new-password" minlength="12" required></label>
+<button class="btn primary" type="submit">Update password</button>
+</form>
+<form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn ghost" type="submit">Sign out</button></form>
 </section>
 </main>
 </body>

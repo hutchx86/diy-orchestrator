@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hutchx86/diy-orchestrator/integrations"
 	"github.com/hutchx86/diy-orchestrator/internal/apikey"
+	"github.com/hutchx86/diy-orchestrator/internal/authn"
 	"github.com/hutchx86/diy-orchestrator/internal/control"
 	"github.com/hutchx86/diy-orchestrator/internal/enroll"
 	"github.com/hutchx86/diy-orchestrator/internal/store"
@@ -34,6 +36,10 @@ type hostView struct {
 	LastReport  string
 	Health      string
 	HealthClass string
+	Role        string
+	RoleClass   string
+	Guest       string
+	Hypervisor  string
 	Deployments int
 }
 
@@ -42,17 +48,29 @@ type hostsData struct {
 	Hosts []hostView
 }
 
+type hostDeploymentView struct {
+	store.ProjectView
+	KindClass   string
+	HealthLabel string
+	HealthClass string
+}
+
 type hostPage struct {
 	baseData
-	Host        hostView
-	Deployments []store.ProjectView
-	Commands    []commandView
-	Usage       []usageView
-	CanUpdate   bool
-	CanDeploy   bool
-	CanUndeploy bool
-	Notice      string
-	Error       string
+	Host              hostView
+	Deployments       []hostDeploymentView
+	Commands          []commandView
+	Usage             []usageView
+	CanUpdate         bool
+	CanRetry          bool
+	CanDeploy         bool
+	CanUndeploy       bool
+	HiddenDeployments int
+	AccessRows        []accessRow
+	AccessGroups      []authn.Group
+	AccessUsers       []authn.UserView
+	Notice            string
+	Error             string
 }
 
 type newHostData struct {
@@ -81,6 +99,13 @@ type hostDeployData struct {
 }
 
 func isHostProject(p store.ProjectView) bool { return p.Kind == "diy-host" }
+
+// hostManagerEnabled reports whether the optional host-management capability
+// is loaded. Integrations never depend on it to function; host-based install
+// and assignment UI only exist while it is enabled.
+func (s *Server) hostManagerEnabled() bool {
+	return s.integrations != nil && s.integrations.Enabled("diy-host")
+}
 
 func integrationProjects(projects []store.ProjectView) []store.ProjectView {
 	out := make([]store.ProjectView, 0, len(projects))
@@ -140,6 +165,9 @@ func hostViewFor(p store.ProjectView, now time.Time, deployments int) hostView {
 	v.Kernel = states["kernel"]
 	v.Arch = states["arch"]
 	v.Agent = states["agent.version"]
+	v.Role, v.RoleClass = hostRoleView(states["host.role"], states["host.guest"], states["host.hypervisor"])
+	v.Guest = virtLabel(states["host.guest"])
+	v.Hypervisor = virtLabel(states["host.hypervisor"])
 	metrics := make(map[string]string)
 	for _, m := range d.Metrics {
 		metrics[m.Key] = formatMetric(m)
@@ -149,13 +177,23 @@ func hostViewFor(p store.ProjectView, now time.Time, deployments int) hostView {
 	v.Load1 = metrics["load.1"]
 	v.Load5 = metrics["load.5"]
 	v.Load15 = metrics["load.15"]
-	memUsed, memTotal := metrics["mem.used.bytes"], metrics["mem.total.bytes"]
+	first := func(keys ...string) string {
+		for _, key := range keys {
+			if value := metrics[key]; value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	memUsed := first("mem.used_bytes", "mem.used.bytes")
+	memTotal := first("mem.total_bytes", "mem.total.bytes")
 	if memUsed != "" && memTotal != "" {
 		v.Memory = memUsed + " / " + memTotal
 	} else {
 		v.Memory = memUsed
 	}
-	diskUsed, diskTotal := metrics["disk.used.bytes"], metrics["disk.total.bytes"]
+	diskUsed := first("disk.used_bytes", "disk.used.bytes")
+	diskTotal := first("disk.total_bytes", "disk.total.bytes")
 	if diskUsed != "" && diskTotal != "" {
 		v.Disk = diskUsed + " / " + diskTotal
 	} else {
@@ -173,6 +211,71 @@ func hostViewFor(p store.ProjectView, now time.Time, deployments int) hostView {
 	return v
 }
 
+func hostRoleView(role, guest, hypervisor string) (string, string) {
+	switch role {
+	case "vm":
+		label := "VM"
+		if guest != "" && guest != "unknown" {
+			label += " · " + virtLabel(guest)
+		}
+		return label, "info"
+	case "hypervisor":
+		label := "Hypervisor"
+		if hypervisor != "" {
+			label += " · " + virtLabel(hypervisor)
+		}
+		return label, "accent"
+	case "nested":
+		label := "Nested hypervisor"
+		if hypervisor != "" {
+			label += " · " + virtLabel(hypervisor)
+		}
+		return label, "warn"
+	case "baremetal":
+		return "Bare metal", "muted"
+	default:
+		return "", ""
+	}
+}
+
+func virtLabel(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "":
+		return ""
+	case "kvm":
+		return "KVM"
+	case "qemu":
+		return "QEMU"
+	case "vmware":
+		return "VMware"
+	case "hyperv":
+		return "Hyper-V"
+	case "virtualbox":
+		return "VirtualBox"
+	case "proxmox":
+		return "Proxmox"
+	case "libvirt":
+		return "libvirt"
+	case "xen":
+		return "Xen"
+	case "bochs":
+		return "Bochs"
+	case "parallels":
+		return "Parallels"
+	case "gce":
+		return "GCE"
+	case "ec2":
+		return "EC2"
+	case "openstack":
+		return "OpenStack"
+	case "unknown":
+		return "Unknown"
+	default:
+		value := strings.ToLower(strings.TrimSpace(name))
+		return strings.ToUpper(value[:1]) + value[1:]
+	}
+}
+
 func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	snapshot := s.cfg.Store.Snapshot()
 	projects := hostProjects(snapshot)
@@ -181,15 +284,46 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	for _, p := range projects {
 		count := 0
 		for _, other := range snapshot {
-			if other.HostID == p.ID {
+			if other.HostID == p.ID && !s.integrationDisabled(projectKind(other)) {
 				count++
 			}
 		}
 		hosts = append(hosts, hostViewFor(p, now, count))
 	}
 	base := s.newBase(w, r, "Hosts", "Machines running the diy host agent.", "hosts")
-	base.DevicesCount = len(integrationProjects(snapshot))
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	s.render(w, "hosts", hostsData{baseData: base, Hosts: hosts})
+}
+
+func (s *Server) canDeployToHost(r *http.Request, host store.ProjectView) bool {
+	p, ok := s.principal(r)
+	if !ok {
+		return false
+	}
+	if p.Admin {
+		return true
+	}
+	_, canDeploy := projectGrant(host, p)
+	return canDeploy
+}
+
+func (s *Server) assignableHostOptions(r *http.Request, projects []store.ProjectView) []hostOption {
+	all := hostOptions(projects)
+	out := make([]hostOption, 0, len(all))
+	for _, option := range all {
+		host, ok := s.cfg.Store.Get(option.ID)
+		if ok && s.canDeployToHost(r, host) {
+			out = append(out, option)
+		}
+	}
+	return out
+}
+
+func (s *Server) projectPath(id string) string {
+	if project, ok := s.cfg.Store.Get(id); ok && isHostProject(project) {
+		return "/hosts/" + id
+	}
+	return "/deployments/" + id
 }
 
 func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
@@ -200,14 +334,20 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	}
 	snapshot := s.cfg.Store.Snapshot()
 	deployments := make([]store.ProjectView, 0)
+	hidden := 0
 	for _, p := range snapshot {
-		if p.HostID == r.PathValue("id") {
-			deployments = append(deployments, p)
+		if p.HostID != r.PathValue("id") {
+			continue
 		}
+		if s.integrationDisabled(projectKind(p)) {
+			hidden++
+			continue
+		}
+		deployments = append(deployments, p)
 	}
 	base := s.newBase(w, r, "Host", p.Name, "hosts")
 	base.BackURL = "/hosts"
-	base.DevicesCount = len(integrationProjects(snapshot))
+	base.DevicesCount = s.visibleDeploymentCount(r)
 	notice := ""
 	switch r.URL.Query().Get("queued") {
 	case "host.update":
@@ -216,25 +356,51 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		notice = "Deployment queued. The host agent will install it on its next poll."
 	case "host.undeploy":
 		notice = "Uninstall queued. The host agent will stop and remove the deployment on its next poll."
+	case "orchestrator.retry":
+		notice = "Retry queued. The host agent will report on its next poll instead of waiting out its backoff."
 	}
-	s.render(w, "host", hostPage{
-		baseData:    base,
-		Host:        hostViewFor(p, s.now(), len(deployments)),
-		Deployments: deployments,
-		Commands:    s.commandViews(p.ID, 10),
-		Usage:       s.buildUsage(p),
-		CanUpdate:   hasCapability(p, "host.update"),
-		CanDeploy:   hasCapability(p, "host.deploy"),
-		CanUndeploy: hasCapability(p, "host.undeploy"),
-		Notice:      notice,
-		Error:       r.URL.Query().Get("error"),
-	})
+	views := make([]hostDeploymentView, 0, len(deployments))
+	for _, d := range deployments {
+		v := hostDeploymentView{
+			ProjectView: d, KindClass: s.integrations.Class(projectKind(d)),
+			HealthLabel: "never reported", HealthClass: "muted",
+		}
+		if d.Report != nil {
+			v.HealthLabel = d.Report.Instance.Health
+			v.HealthClass = healthClass(d.Report.Instance.Health)
+		}
+		views = append(views, v)
+	}
+	data := hostPage{
+		baseData:          base,
+		Host:              hostViewFor(p, s.now(), len(deployments)),
+		Deployments:       views,
+		Commands:          s.commandViews(p.ID, 10),
+		Usage:             s.buildUsage(p),
+		CanUpdate:         hasCapability(p, "host.update") && s.cfg.HostBinDir != "",
+		CanRetry:          hasCapability(p, "orchestrator.retry"),
+		CanDeploy:         hasCapability(p, "host.deploy"),
+		CanUndeploy:       hasCapability(p, "host.undeploy"),
+		HiddenDeployments: hidden,
+		AccessRows:        s.accessRows(p),
+		Notice:            notice,
+		Error:             r.URL.Query().Get("error"),
+	}
+	if s.cfg.Auth != nil {
+		data.AccessGroups = s.cfg.Auth.Groups()
+		data.AccessUsers = s.cfg.Auth.Users()
+	}
+	s.render(w, "host", data)
 }
 
 func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok || !isHostProject(p) {
 		http.NotFound(w, r)
+		return
+	}
+	if s.cfg.HostBinDir == "" {
+		http.Error(w, "host assets are not configured on this orchestrator", http.StatusServiceUnavailable)
 		return
 	}
 	if !hasCapability(p, "host.update") {
@@ -247,6 +413,24 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg.Store.Audit("host_update_queued", map[string]any{"project_id": p.ID, "actor": requestActor(r)})
 	http.Redirect(w, r, "/hosts/"+p.ID+"?queued=host.update", http.StatusSeeOther)
+}
+
+func (s *Server) handleRetryHost(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.cfg.Store.Get(r.PathValue("id"))
+	if !ok || !isHostProject(p) {
+		http.NotFound(w, r)
+		return
+	}
+	if !hasCapability(p, "orchestrator.retry") {
+		http.Error(w, "this host has not advertised orchestrator.retry", http.StatusConflict)
+		return
+	}
+	if _, err := s.cfg.Control.Submit(p.ID, "diy-host", "orchestrator.retry", nil, false, requestActor(r)); err != nil {
+		http.Error(w, controlFormError(err), http.StatusBadRequest)
+		return
+	}
+	s.cfg.Store.Audit("host_retry_queued", map[string]any{"project_id": p.ID, "actor": requestActor(r)})
+	http.Redirect(w, r, "/hosts/"+p.ID+"?queued=orchestrator.retry", http.StatusSeeOther)
 }
 
 func (s *Server) handleHostRenameForm(w http.ResponseWriter, r *http.Request) {
@@ -332,7 +516,8 @@ func (s *Server) handleRetryHostDeploy(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !hostDeployKind(project.HostInstall.Kind) {
+	hostInstall, supported := s.integrations.Install(project.HostInstall.Kind)
+	if !supported || hostInstall.Host.Installer == "" {
 		http.Error(w, "this deployment's integration has no host installer", http.StatusConflict)
 		return
 	}
@@ -342,10 +527,6 @@ func (s *Server) handleRetryHostDeploy(w http.ResponseWriter, r *http.Request) {
 	}
 	install := *project.HostInstall
 	install.QueuedAt = s.now().UTC()
-	if err := s.cfg.Store.SetHostInstall(project.ID, &install); err != nil {
-		http.Error(w, "could not update the install settings", http.StatusInternalServerError)
-		return
-	}
 	// Issue new keys first. The replaced keys stay active until the host
 	// reports a successful install, so a failed or expired retry leaves the
 	// running deployment connected.
@@ -373,7 +554,12 @@ func (s *Server) handleRetryHostDeploy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.rememberRetryKeys(cmdID, project.ID, oldKeys, actor)
+	if err := s.cfg.Store.SetHostInstall(project.ID, &install); err != nil {
+		s.dropKeys(project.ID, reportID, controlID)
+		http.Error(w, "could not update the install settings", http.StatusInternalServerError)
+		return
+	}
+	s.rememberRetryKeys(cmdID, project.ID, oldKeys, []string{reportID, controlID}, actor)
 	s.cfg.Store.Audit("host_deploy_retried", map[string]any{
 		"project_id": project.ID, "host_id": host.ID, "actor": actor,
 	})
@@ -391,7 +577,7 @@ func (s *Server) handleUndeployHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deployment, ok := s.cfg.Store.Get(r.PathValue("projectID"))
-	if !ok || deployment.HostID != host.ID {
+	if !ok || deployment.HostID != host.ID || deployment.HostInstall == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -410,6 +596,25 @@ func (s *Server) handleUndeployHost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/hosts/"+host.ID+"?queued=host.undeploy", http.StatusSeeOther)
 }
 
+func hostUndeploySupported(kind string) bool {
+	switch kind {
+	case "diy-port", "diy-key", "diy-sdwan":
+		return true
+	}
+	return false
+}
+
+func (s *Server) hostDeployKinds() []string {
+	all := s.integrations.HostDeployKinds()
+	out := make([]string, 0, len(all))
+	for _, kind := range all {
+		if hostUndeploySupported(kind) {
+			out = append(out, kind)
+		}
+	}
+	return out
+}
+
 func (s *Server) handleHostDeployForm(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.cfg.Store.Get(r.PathValue("id"))
 	if !ok || !isHostProject(p) {
@@ -420,13 +625,14 @@ func (s *Server) handleHostDeployForm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this host has not advertised host.deploy", http.StatusConflict)
 		return
 	}
+	kinds := s.hostDeployKinds()
 	kind := ""
-	if len(control.HostDeployKinds) > 0 {
-		kind = control.HostDeployKinds[0]
+	if len(kinds) > 0 {
+		kind = kinds[0]
 	}
 	s.renderHostDeployPage(w, r, p, hostDeployData{
 		Host:     hostViewFor(p, s.now(), 0),
-		Kinds:    control.HostDeployKinds,
+		Kinds:    kinds,
 		Kind:     kind,
 		Instance: "main",
 		Accel:    "auto",
@@ -449,7 +655,7 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 	}
 	data := hostDeployData{
 		Host:     hostViewFor(p, s.now(), 0),
-		Kinds:    control.HostDeployKinds,
+		Kinds:    s.hostDeployKinds(),
 		Kind:     strings.TrimSpace(r.PostFormValue("kind")),
 		Name:     strings.TrimSpace(r.PostFormValue("name")),
 		Console:  strings.TrimSpace(r.PostFormValue("console")),
@@ -468,15 +674,16 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 		s.renderHostDeployPage(w, r, p, data)
 		return
 	}
-	if !hostDeployKind(data.Kind) {
+	install, supported := s.integrations.Install(data.Kind)
+	if !supported || install.Host.Installer == "" {
 		data.Error = "This host agent cannot install that integration yet."
 		s.renderHostDeployPage(w, r, p, data)
 		return
 	}
-	if data.Kind == "diy-sdwan" {
+	if install.Console == integrations.ConsoleIgnored {
 		data.Console = ""
 	}
-	if err := validateQuickForm(data.Kind, data.Console, data.Instance, data.Parent, data.Accel); err != nil {
+	if err := validateQuickForm(install, data.Console, data.Instance, data.Parent, data.Accel); err != nil {
 		data.Error = err.Error()
 		s.renderHostDeployPage(w, r, p, data)
 		return
@@ -491,16 +698,22 @@ func (s *Server) handleHostDeploy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) queueHostDeploy(host store.ProjectView, data hostDeployData, actor string) (store.ProjectView, error) {
+	if problem := s.integrationProblem(data.Kind); problem != nil {
+		return store.ProjectView{}, fmt.Errorf("%s", problem.Message)
+	}
+	if !hostUndeploySupported(data.Kind) {
+		return store.ProjectView{}, fmt.Errorf("host deployment is not supported for %s yet", data.Kind)
+	}
 	s.hostDeployMu.Lock()
 	defer s.hostDeployMu.Unlock()
 	for _, p := range s.cfg.Store.Snapshot() {
 		if p.HostID != host.ID || p.HostInstall == nil || p.HostInstall.Kind != data.Kind {
 			continue
 		}
-		// sdwand is a single system service with one /etc/sdwand/env, so a
-		// host can run only one hub whatever the instance name.
-		if data.Kind == "diy-sdwan" {
-			return store.ProjectView{}, fmt.Errorf("this host already runs the diy-sdwan hub %q", p.Name)
+		// Some integrations are a single system service with one env file, so a
+		// host can run only one whatever the instance name.
+		if install, ok := s.integrations.Install(data.Kind); ok && install.Host.SingleInstance {
+			return store.ProjectView{}, fmt.Errorf("this host already runs the %s hub %q", data.Kind, p.Name)
 		}
 		if p.HostInstall.Instance == data.Instance {
 			return store.ProjectView{}, fmt.Errorf("instance %q is already assigned to this host", data.Instance)
@@ -565,17 +778,19 @@ func (s *Server) dropKeys(projectID string, ids ...string) {
 
 // rememberRetryKeys keeps the keys that a retry will replace. They are revoked
 // only after the host reports a successful install.
-func (s *Server) rememberRetryKeys(commandID, projectID string, keyIDs []string, actor string) {
-	if len(keyIDs) == 0 {
-		return
-	}
+func (s *Server) rememberRetryKeys(commandID, projectID string, keyIDs, newKeyIDs []string, actor string) {
 	s.retryMu.Lock()
 	defer s.retryMu.Unlock()
-	s.retryRevocations[commandID] = retryRevocation{ProjectID: projectID, KeyIDs: append([]string(nil), keyIDs...), Actor: actor}
+	s.retryRevocations[commandID] = retryRevocation{
+		ProjectID: projectID, CommandID: commandID,
+		KeyIDs:    append([]string(nil), keyIDs...),
+		NewKeyIDs: append([]string(nil), newKeyIDs...),
+		Actor:     actor,
+	}
 }
 
-// finishRetryKeys revokes the replaced keys after a successful install. A
-// failed or expired retry leaves them active.
+// finishRetryKeys revokes the replaced keys after a successful install, or
+// the newly issued keys after a failed attempt.
 func (s *Server) finishRetryKeys(commandID string, success bool) {
 	s.retryMu.Lock()
 	pending, ok := s.retryRevocations[commandID]
@@ -583,21 +798,65 @@ func (s *Server) finishRetryKeys(commandID string, success bool) {
 		delete(s.retryRevocations, commandID)
 	}
 	s.retryMu.Unlock()
-	if !ok || !success {
+	if !ok {
 		return
 	}
-	for _, keyID := range pending.KeyIDs {
-		if err := s.cfg.Store.RevokeKey(pending.ProjectID, keyID); err != nil {
-			log.Printf("web: revoke replaced key %s: %v", keyID, err)
+	keys, event := pending.KeyIDs, "host_deploy_retry_key_revoked"
+	if !success {
+		keys, event = pending.NewKeyIDs, "host_deploy_retry_key_discarded"
+	}
+	s.revokeRetryKeys(pending.ProjectID, keys, pending.Actor, event, !success)
+}
+
+func (s *Server) revokeRetryKeys(projectID string, keyIDs []string, actor, event string, remove bool) {
+	for _, keyID := range keyIDs {
+		if err := s.cfg.Store.RevokeKey(projectID, keyID); err != nil {
+			log.Printf("web: revoke retry key %s: %v", keyID, err)
 			continue
 		}
-		s.cfg.Store.Audit("host_deploy_retry_key_revoked", map[string]any{
-			"project_id": pending.ProjectID, "key_id": keyID, "actor": pending.Actor,
+		if remove {
+			if err := s.cfg.Store.DeleteKey(projectID, keyID); err != nil {
+				log.Printf("web: delete retry key %s: %v", keyID, err)
+			}
+		}
+		s.cfg.Store.Audit(event, map[string]any{
+			"project_id": projectID, "key_id": keyID, "actor": actor,
 		})
 	}
 }
 
+// sweepRetries settles retries whose command expired without a result.
+func (s *Server) sweepRetries() {
+	s.retryMu.Lock()
+	pending := make([]retryRevocation, 0, len(s.retryRevocations))
+	for id, entry := range s.retryRevocations {
+		pending = append(pending, entry)
+		_ = id
+	}
+	s.retryMu.Unlock()
+	for _, entry := range pending {
+		cmd, ok := s.cfg.Control.Get(entry.ProjectID, entry.CommandID)
+		if ok {
+			switch cmd.Status {
+			case control.StatusSucceeded:
+				s.finishRetryKeys(entry.CommandID, true)
+				continue
+			case control.StatusFailed, control.StatusExpired, control.StatusCancelled:
+				s.finishRetryKeys(entry.CommandID, false)
+				continue
+			default:
+				continue
+			}
+		}
+		s.finishRetryKeys(entry.CommandID, false)
+	}
+}
+
 func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectView, install *store.HostInstall, reportKey, controlKey string, force bool, actor string) (string, error) {
+	descriptor, err := s.hostInstallDescriptor(install.Kind)
+	if err != nil {
+		return "", err
+	}
 	token, err := s.cfg.Enroll.Issue(enroll.Record{
 		ProjectID:      project.ID,
 		ProjectName:    project.Name,
@@ -619,8 +878,9 @@ func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectV
 		"parent_iface":  install.Parent,
 		"accel":         install.Accel,
 		"force":         force,
+		"install":       descriptor,
 	}
-	cmd, err := s.cfg.Control.Submit(host.ID, "diy-host", "host.deploy", params, true, actor)
+	cmd, err := s.cfg.Control.SubmitInternal(host.ID, "diy-host", "host.deploy", params, true, actor)
 	if err != nil {
 		s.cfg.Enroll.Revoke(token)
 		return "", fmt.Errorf("%s", controlFormError(err))
@@ -631,22 +891,35 @@ func (s *Server) queueHostInstall(host store.ProjectView, project store.ProjectV
 	return cmd.ID, nil
 }
 
-func (s *Server) renderHostDeployPage(w http.ResponseWriter, r *http.Request, p store.ProjectView, data hostDeployData) {
-	snapshot := s.cfg.Store.Snapshot()
-	base := s.newBase(w, r, "Add deployment", "Install an integration on "+p.Name, "hosts")
-	base.BackURL = "/hosts/" + p.ID
-	base.DevicesCount = len(integrationProjects(snapshot))
-	data.baseData = base
-	s.render(w, "host_deploy", data)
+// hostInstallDescriptor is the part of an integration's install surface the
+// host agent needs to run the deployment. Sending it with host.deploy lets the
+// agent stay free of a compiled integration catalog.
+func (s *Server) hostInstallDescriptor(kind string) (map[string]any, error) {
+	install, ok := s.integrations.Install(kind)
+	if !ok || install.Host.Installer == "" {
+		return nil, fmt.Errorf("integration %q has no host installer", kind)
+	}
+	return map[string]any{
+		"console": install.Console.String(),
+		"parent":  install.Parent,
+		"accel":   install.Accel,
+		"host": map[string]any{
+			"installer":       install.Host.Installer,
+			"unit_pattern":    install.Host.UnitPattern,
+			"source_dir":      install.Host.SourceDir,
+			"interface":       install.Host.Interface,
+			"single_instance": install.Host.SingleInstance,
+			"result":          install.Host.Result,
+		},
+	}, nil
 }
 
-func hostDeployKind(kind string) bool {
-	for _, k := range control.HostDeployKinds {
-		if k == kind {
-			return true
-		}
-	}
-	return false
+func (s *Server) renderHostDeployPage(w http.ResponseWriter, r *http.Request, p store.ProjectView, data hostDeployData) {
+	base := s.newBase(w, r, "Add deployment", "Install an integration on "+p.Name, "hosts")
+	base.BackURL = "/hosts/" + p.ID
+	base.DevicesCount = s.visibleDeploymentCount(r)
+	data.baseData = base
+	s.render(w, "host_deploy", data)
 }
 
 func (s *Server) handleNewHostForm(w http.ResponseWriter, r *http.Request) {
@@ -691,6 +964,7 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 	base := s.baseURL(r)
 	s.finishKey(w, r, oneTimeItem{
 		Action:       "Host install ready",
+		ProjectID:    project.ID,
 		ProjectName:  project.Name,
 		Kind:         "diy-host",
 		Endpoint:     s.reportEndpoint(r),
@@ -701,11 +975,12 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 }
 
 func hostInstallCommand(base, token string, allowPlain bool) string {
-	cmd := "curl -fsSL " + shellQuote(base+"/install/diy-host.sh") +
+	cmd := "umask 077; TOKEN_FILE=$(mktemp); printf '%s' " + shellQuote(token) + " > \"$TOKEN_FILE\"; " +
+		"curl -fsSL " + shellQuote(base+"/install/diy-host.sh") +
 		" | sudo sh -s -- --orchestrator " + shellQuote(base) +
-		" --token " + shellQuote(token)
+		" --token-file \"$TOKEN_FILE\""
 	if allowPlain && plaintextURL(base) {
 		cmd += " --allow-plaintext"
 	}
-	return cmd
+	return cmd + "; rc=$?; rm -f \"$TOKEN_FILE\"; exit $rc"
 }
