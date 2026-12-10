@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guidance for coding agents working in this repository. Read `README.md` and
-`docs/api.md` first; this file covers how to change the code.
+`docs/reference/api.md` first; this file covers how to change the code.
 
 ## Build and verify
 
@@ -37,7 +37,7 @@ Live smoke test, no device required:
   Metadata, action catalogs, installers, site and camera views live there.
   `integrations/manifests` is the production catalog; `integrations/builtin` remains for tests and sidecars.
 - `integrations/spec/`: manifest loader for drop-in integrations. The contract
-  is `docs/integrations.md`; a sample lives in `examples/integrations/`.
+  is `docs/reference/integrations.md`; a sample lives in `examples/integrations/`.
 - `internal/apikey/`: key format, generation, HMAC digest, constant-time verify.
 - `internal/control/`: typed action catalog and the in-memory command queue.
 - `internal/store/`: project registry, key lifecycle, reports, atomic
@@ -48,7 +48,7 @@ Live smoke test, no device required:
 - `internal/info/`: the `diy.info/v1` types and validation.
 - `internal/demo/`: synthetic projects for `DIY_ORCH_MOCK`.
 - `packaging/`: systemd unit, container files, example report and environment.
-- `docs/api.md`: the public contract. Keep it in step with the handlers.
+- `docs/reference/api.md`: the public contract. Keep it in step with the handlers.
 
 ## Security invariants
 

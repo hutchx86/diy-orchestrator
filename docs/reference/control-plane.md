@@ -212,7 +212,6 @@ succeeds.
 | `site.sync` | no | `site_id` |
 | `site.config` | no | `site_id` |
 | `routes.set_enabled` | no | `site_id`, `peer_id`, `enabled` |
-| `settings.set_topology` | no | `topology` (hub-and-spoke or mesh) |
 | `endpoint.set` | no | `site_id`, `endpoint` |
 | `cert.pin` | no | `site_id` |
 | `hub.apply` | yes | none |
@@ -351,8 +350,8 @@ Below the header, `diy-sdwan` shows the site list from the last report's `site`
 entities. Open a site to see its route table and site actions. Sync now is in
 the site header, below the health and route pills. The actions cover edit,
 WireGuard config, endpoint, certificate and delete. Project settings such as
-topology, FRITZ!Box and the hub apply stay on the deployment page. The other kinds
-use the same single inline action panel.
+hub apply stay on the deployment page. The other kinds use the same single
+inline action panel.
 
 The site header mirrors the project header's height with a site stats strip
 (peers, throughput, handshake), so moving from the project to a site does not
