@@ -316,6 +316,61 @@ func TestLoginThrottle(t *testing.T) {
 	}
 }
 
+func TestLoginThrottleParallel(t *testing.T) {
+	m := testManager(t)
+	if err := m.SetPassword("admin", "a-long-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	h := m.Handler()
+	cookie := getCSRFCookie(t, h, "/auth/login")
+	const attempts = 4 * maxLoginFailures
+	codes := make(chan int, attempts)
+	for i := 0; i < attempts; i++ {
+		go func() {
+			codes <- postForm(h, "/auth/login", url.Values{
+				"csrf": {cookie.Value}, "username": {"admin"}, "password": {"wrong-password-x"},
+			}, cookie).Code
+		}()
+	}
+	checked := 0
+	for i := 0; i < attempts; i++ {
+		if <-codes != http.StatusTooManyRequests {
+			checked++
+		}
+	}
+	if checked != maxLoginFailures {
+		t.Fatalf("%d parallel attempts had their password checked, want %d", checked, maxLoginFailures)
+	}
+}
+
+func TestOIDCEmailDoesNotRelinkAccount(t *testing.T) {
+	m := testManager(t)
+	if err := m.SetPassword("admin", "a-long-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	admin := m.Users()[0]
+	if err := m.UpdateUser(admin.ID, "", "a@example.com", true, false); err != nil {
+		t.Fatal(err)
+	}
+	first, err := m.ProvisionOIDC("subject-a", "a@example.com", "", nil, true)
+	if err != nil || first != admin.ID {
+		t.Fatalf("first link = %q, %v; want %q", first, err, admin.ID)
+	}
+	second, err := m.ProvisionOIDC("subject-b", "a@example.com", "", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == admin.ID {
+		t.Fatal("a second subject took over a linked account")
+	}
+	if p, ok := m.Principal(second); !ok || p.Admin {
+		t.Fatalf("new account = %+v, %v; want a non-admin", p, ok)
+	}
+	if again, err := m.ProvisionOIDC("subject-a", "a@example.com", "", nil, true); err != nil || again != admin.ID {
+		t.Fatalf("original subject = %q, %v", again, err)
+	}
+}
+
 func TestInitialSetupCannotOverwrite(t *testing.T) {
 	m := testManager(t)
 	if err := m.setPassword("admin", "a-long-test-password", true); err != nil {

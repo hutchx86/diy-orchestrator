@@ -348,7 +348,8 @@ implements `host.update`, `host.deploy` and `host.undeploy`.
 
 OIDC accounts are matched by provider subject first, then by email only when the
 provider marks the email verified. A verified email can link an existing local
-account by user ID; roles and groups stay on that local user. An unverified
+account by user ID; roles and groups stay on that local user. An account that is
+already linked to one subject is never re-linked to another. An unverified
 email never links and creates a separate account. The provider must mark the
 email verified unless `DIY_ORCHESTRATOR_OIDC_ALLOW_UNVERIFIED_EMAIL=1` is in the
 config file.
