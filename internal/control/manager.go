@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -301,7 +302,8 @@ func (m *Manager) Result(projectID, commandID, status string, result map[string]
 	now := m.now()
 	cmd.Status = Status(status)
 	stored := cloneMap(result)
-	if cmd.Action == "settings.get" {
+	// Every settings action may answer with a snapshot of the current values.
+	if strings.HasPrefix(cmd.Action, "settings.") {
 		redactSettingsSecrets(stored)
 	}
 	cmd.Result = stored
@@ -483,7 +485,7 @@ func scrubParams(cmd *Command) {
 }
 
 // redactSettingsSecrets removes values that a settings snapshot marks as
-// secret. It is applied to settings.get results before they enter the command
+// secret. It is applied to settings results before they enter the command
 // history, so the device-settings page and every admin response stay safe.
 func redactSettingsSecrets(value any) {
 	switch v := value.(type) {

@@ -41,9 +41,13 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.limiter.allow(key.ID) {
-		s.cfg.Store.Audit("report_rate_limited", map[string]any{
-			"remote": remoteHost(r), "project_id": project.ID, "key_id": key.ID,
-		})
+		// Sampled, so a looping agent or a leaked key cannot rotate real
+		// history out of the audit log.
+		if s.authFailures.allow("limited:" + key.ID) {
+			s.cfg.Store.Audit("report_rate_limited", map[string]any{
+				"remote": remoteHost(r), "project_id": project.ID, "key_id": key.ID,
+			})
+		}
 		w.Header().Set("Retry-After", "1")
 		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", "too many reports for this key")
 		return
@@ -190,11 +194,28 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	// The same guards as the UI: neither a running install nor a host's
+	// deployments may be orphaned.
+	if project, ok := s.cfg.Store.Get(id); ok {
+		if project.HostInstall != nil {
+			writeJSONError(w, http.StatusConflict, "host_installed", "uninstall this deployment from its host before deleting it")
+			return
+		}
+		if isHostProject(project) {
+			for _, other := range s.cfg.Store.Snapshot() {
+				if other.HostID == id {
+					writeJSONError(w, http.StatusConflict, "host_in_use", "remove or reassign every deployment on this host before deleting it")
+					return
+				}
+			}
+		}
+	}
 	if err := s.cfg.Store.DeleteProject(id); err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
 	s.cfg.Control.DeleteProject(id)
+	s.invalidateProtect(id)
 	w.WriteHeader(http.StatusNoContent)
 }
 

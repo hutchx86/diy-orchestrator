@@ -33,10 +33,13 @@ import (
 const (
 	sessionCookie = "diyo_session"
 	csrfCookie    = "diyo_auth_csrf"
-	roleAdmin     = "admin"
-	minPassword   = 12
-	pbkdf2Iter    = 600_000
-	pbkdf2KeyLen  = 32
+	// ConsoleCSRFCookie is the CSRF cookie of the signed-in console. Sign out
+	// is posted from there as well as from the password page.
+	ConsoleCSRFCookie = "diyo_csrf"
+	roleAdmin         = "admin"
+	minPassword       = 12
+	pbkdf2Iter        = 600_000
+	pbkdf2KeyLen      = 32
 
 	// Failed password attempts per client before it must wait, and the
 	// window they are counted in.
@@ -795,11 +798,12 @@ func (m *Manager) ProvisionOIDC(subject, email, name string, oidcGroups []string
 		}
 	}
 	// Match the provider subject first. A verified email may link an existing
-	// local account, but an unverified email never does. Roles stay on the
-	// local user ID and its groups; the email is only the linking key.
+	// local account, but an unverified email never does, and an account that
+	// is already linked to another subject is never re-linked. Roles stay on
+	// the local user ID and its groups; the email is only the linking key.
 	if idx < 0 && emailVerified && email != "" {
 		for i, u := range m.cfg.Users {
-			if normalizeEmail(u.Email) == email {
+			if u.OIDCSubject == "" && normalizeEmail(u.Email) == email {
 				idx = i
 				break
 			}
@@ -1162,6 +1166,24 @@ func (m *Manager) throttled(client string) bool {
 func (m *Manager) recordFailure(client string) {
 	m.failMu.Lock()
 	defer m.failMu.Unlock()
+	m.failureWindowLocked(client).count++
+}
+
+// reserveAttempt counts a sign-in attempt before the password is hashed, so
+// parallel requests cannot all pass the limit while the first is still being
+// checked. A successful sign-in clears the count.
+func (m *Manager) reserveAttempt(client string) bool {
+	m.failMu.Lock()
+	defer m.failMu.Unlock()
+	f := m.failureWindowLocked(client)
+	if f.count >= maxLoginFailures {
+		return false
+	}
+	f.count++
+	return true
+}
+
+func (m *Manager) failureWindowLocked(client string) *failureWindow {
 	now := m.now()
 	if len(m.failures) > 10000 {
 		for k, f := range m.failures {
@@ -1175,7 +1197,7 @@ func (m *Manager) recordFailure(client string) {
 		f = &failureWindow{start: now}
 		m.failures[client] = f
 	}
-	f.count++
+	return f
 }
 
 func (m *Manager) clearFailures(client string) {
@@ -1391,7 +1413,7 @@ func (m *Manager) loginPostHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client := clientHost(r)
-	if m.throttled(client) {
+	if !m.reserveAttempt(client) {
 		m.log("admin_login_throttled", strings.TrimSpace(r.FormValue("username")))
 		w.Header().Set("Retry-After", fmt.Sprint(int(loginWindow.Seconds())))
 		http.Error(w, "too many failed sign-in attempts; try again later", http.StatusTooManyRequests)
@@ -1401,7 +1423,6 @@ func (m *Manager) loginPostHandler(w http.ResponseWriter, r *http.Request) {
 	formPass := r.FormValue("password")
 	user, ok := m.authenticate(formUser, formPass)
 	if !ok {
-		m.recordFailure(client)
 		m.log("admin_login_failed", formUser)
 		m.renderPage(w, r, m.loginPage, pageData{
 			Title: "Sign in", Username: formUser, Error: "Invalid username or password.",
@@ -1522,7 +1543,7 @@ func (m *Manager) passwordPostHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) logoutHandler(w http.ResponseWriter, r *http.Request) {
-	if !m.checkCSRF(r) {
+	if !m.checkCSRF(r) && !matchCSRF(r, ConsoleCSRFCookie) {
 		http.Error(w, "invalid CSRF token", http.StatusForbidden)
 		return
 	}
@@ -1735,10 +1756,15 @@ func (m *Manager) csrfToken(w http.ResponseWriter, r *http.Request) (string, err
 }
 
 func (m *Manager) checkCSRF(r *http.Request) bool {
+	return matchCSRF(r, csrfCookie)
+}
+
+// matchCSRF compares the posted token with the named double-submit cookie.
+func matchCSRF(r *http.Request, cookie string) bool {
 	if err := r.ParseForm(); err != nil {
 		return false
 	}
-	c, err := r.Cookie(csrfCookie)
+	c, err := r.Cookie(cookie)
 	if err != nil || c.Value == "" {
 		return false
 	}

@@ -31,7 +31,7 @@ import (
 //go:embed templates/*.html static/*
 var content embed.FS
 
-const csrfCookie = "diyo_csrf"
+const csrfCookie = authn.ConsoleCSRFCookie
 const csrfHeader = "X-CSRF-Token"
 
 // Config wires the server.
@@ -65,6 +65,9 @@ type Config struct {
 	// when the public URL is http:// on a non-loopback host.
 	AllowPlaintext bool
 	Now            func() time.Time
+	// MaintenanceInterval is how often alerts, retries and plugin processes
+	// are checked. Zero means 10 seconds; tests shorten it.
+	MaintenanceInterval time.Duration
 	// ProtectCameraNames fetches MAC -> name from a console. Tests replace it.
 	ProtectCameraNames func(host, apiKey string, insecure bool) (map[string]string, error)
 }
@@ -127,6 +130,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.MaintenanceInterval <= 0 {
+		cfg.MaintenanceInterval = 10 * time.Second
 	}
 	if cfg.ProtectCameraNames == nil {
 		cfg.ProtectCameraNames = defaultProtectCameraNames
@@ -218,12 +224,14 @@ func (s *Server) Close() {
 	}
 }
 
-// watchPlugins disables a process-backed integration when its sidecar has
-// exited unexpectedly. An enabled integration with no process would otherwise
-// serve empty panels and accept reports and commands it cannot render.
+// watchPlugins runs the periodic checks. Alerts are evaluated here so that a
+// webhook fires when nobody has a page open. It also disables a process-backed
+// integration when its sidecar has exited unexpectedly: an enabled integration
+// with no process would otherwise serve empty panels and accept reports and
+// commands it cannot render.
 func (s *Server) watchPlugins() {
 	defer s.pluginWG.Done()
-	ticker := time.NewTicker(10 * time.Second)
+	ticker := time.NewTicker(s.cfg.MaintenanceInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -235,6 +243,7 @@ func (s *Server) watchPlugins() {
 		if s.integrations == nil {
 			continue
 		}
+		s.syncAlerts(nil)
 		for _, status := range s.integrations.Status() {
 			if !status.Enabled {
 				continue

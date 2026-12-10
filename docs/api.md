@@ -414,6 +414,9 @@ Removes the project, revokes its keys and deletes its stored report. This is the
 way to clear an enrollment that was never completed, so no report or capability
 is required. Returns `204` on success and `404` for an unknown project.
 
+Returns `409 host_installed` for a deployment that a host agent installed and has
+not uninstalled, and `409 host_in_use` for a host that still has deployments.
+
 ### Add a key
 
     POST /api/v1/admin/projects/{id}/keys
